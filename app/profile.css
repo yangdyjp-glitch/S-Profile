@@ -1027,13 +1027,15 @@ summary:hover {
 .services-table.with-closures :is(.major-col, .closure-col) {
   width: 9.5%;
 }
-.services-table .contract-col {
+.services-table :is(.contract-col, .choice-col) {
   box-sizing: content-box;
+  text-align: center;
+}
+.services-table .contract-col {
   width: 7ic;
 }
 .services-table .choice-col {
-  box-sizing: content-box;
-  width: calc(var(--choice-text-width, 4ic) + 2 * var(--choice-padding));
+  width: calc(var(--choice-text-width, 5ic) + 2 * var(--choice-padding));
 }
 .services-table .risk-col {
   --choice-text-width: 6ic;
@@ -1094,12 +1096,12 @@ summary:hover {
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: center;
+  text-align: center;
   padding: 2px var(--choice-padding);
   overflow-wrap: anywhere;
 }
 .progress-choice {
-  justify-content: center;
-  text-align: center;
   border-radius: 6px;
   background-color: var(--neutral);
   color: var(--muted);
@@ -1145,6 +1147,7 @@ summary:hover {
 }
 .services-table .project-list {
   display: block;
+  text-align: center;
 }
 .services-table .project-list > span {
   display: inline-block;
@@ -1203,6 +1206,18 @@ summary:hover {
   width: 0.8em;
   height: 0.8em;
   flex: none;
+}
+.services-table :is(.contract-col, .choice-col) .table-sort {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  width: calc(100% + 2 * var(--cell-inset));
+  margin-inline: calc(-1 * var(--cell-inset));
+}
+.services-table :is(.contract-col, .choice-col) .table-sort::before {
+  content: "";
+}
+.services-table :is(.contract-col, .choice-col) .table-sort svg {
+  max-width: 100%;
 }
 .table-sort[aria-pressed="true"],
 .table-sort:is(:hover, :focus-visible) {
