@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs/dist/exceljs.min.js";
 import type { Cell, Worksheet } from "exceljs";
 import * as SSF from "ssf";
-import { choices, hasLanguageScore, identity, initialCatalogs, type Phase } from "./model";
+import { choices, hasLanguageScore, identity, initialCatalogs, requiresActiveStatus, retiredProgress, type Phase } from "./model";
 import { day, intake, month } from "./validation";
 import { dateOfEntryLabel, entryDateLabel, withoutRepeatedEntryDate } from "./entry-text.mjs";
 import type {
@@ -86,7 +86,9 @@ function propose(
   const safe = (k: keyof typeof choices, raw: string) => {
     const v = raw.trim();
     if (!v || choices[k].includes(v)) return v;
-    issues.push(v + " 的字段含义待核");
+    issues.push(k === "progress" && retiredProgress.includes(v)
+      ? "原申请进度「" + v + "」已停用，请核对服务阶段和申请进度"
+      : v + " 的字段含义待核");
     return "";
   };
   const name = by(headerName),
@@ -285,7 +287,7 @@ function propose(
   if (status === "延期") issues.push("需确认延期后的目标");
   if (
     p.status === "未开始" &&
-    (["发邮件中", "拿到内诺", "出愿中", "完成申请"].includes(p.progress) ||
+    (requiresActiveStatus(p.progress) ||
       p.schools.some((a) => a.submitted))
   )
     issues.push("学生状况与实际申请进度冲突");

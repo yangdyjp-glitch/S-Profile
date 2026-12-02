@@ -18,6 +18,7 @@ import {
   labelOf,
   labels,
   phases,
+  retiredProgress,
   upcomingIntakes,
   type Account,
   type Catalog,
@@ -443,17 +444,21 @@ export function Select({
   disabled?: boolean;
   autoFocus?: boolean;
 }) {
+  const value = b.v[k] ?? "";
   return (
     <Field label={title || labels[k] || k} required={required}>
       <select
         name={k}
         required={required}
-        value={b.v[k] ?? ""}
+        value={value}
+        data-progress={k === "progress" && value ? value : undefined}
         disabled={disabled}
         autoFocus={autoFocus}
         onChange={(e) => b.set(k, e.target.value)}
       >
         <option value="">{placeholder}</option>
+        {k === "progress" && retiredProgress.includes(value) &&
+          <option value={value} disabled>{value}（历史进度）</option>}
         {items.map((o) => {
           const [value, name] = typeof o === "string" ? [o, o] : o;
           return (

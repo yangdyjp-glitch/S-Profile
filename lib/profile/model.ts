@@ -73,10 +73,7 @@ export const choices = {
     "发邮件中",
     "研究计划",
     "拿到内诺",
-    "出愿中",
     "出现问题",
-    "完成申请",
-    "确定退款",
   ],
   risk: [
     "语言风险",
@@ -89,10 +86,12 @@ export const choices = {
   ],
   publication: ["未发布", "已发布"],
 };
+export const retiredProgress = ["出愿中", "完成申请", "确定退款"];
 export const entryKinds = {
   progress: "常规进度",
   application: "出愿情况",
 } as const;
+// Previously saved services may still contain the two retired milestones.
 export const requiresActiveStatus = (progress: string) =>
   ["发邮件中", "拿到内诺", "出愿中", "完成申请"].includes(progress);
 export type EntryKind = keyof typeof entryKinds;

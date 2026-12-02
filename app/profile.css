@@ -1116,9 +1116,36 @@ summary:hover {
 }
 .progress-choice {
   border-radius: 6px;
-  background-color: var(--neutral);
-  color: var(--muted);
   font-size: 0.82rem;
+}
+[data-progress],
+select[name="progress"] option {
+  color: var(--progress-ink, var(--muted));
+  background-color: var(--progress-bg, var(--neutral));
+}
+select[name="progress"] option {
+  --progress-ink: var(--ink);
+  --progress-bg: white;
+}
+[data-progress="未开始"], select[name="progress"] option[value="未开始"] {
+  --progress-ink: #626262;
+  --progress-bg: #f0f1f3;
+}
+[data-progress="发邮件中"], select[name="progress"] option[value="发邮件中"] {
+  --progress-ink: #1d568a;
+  --progress-bg: #e3effb;
+}
+[data-progress="研究计划"], select[name="progress"] option[value="研究计划"] {
+  --progress-ink: #69418a;
+  --progress-bg: #f2eafa;
+}
+[data-progress="拿到内诺"], select[name="progress"] option[value="拿到内诺"] {
+  --progress-ink: #176442;
+  --progress-bg: #e2f3e9;
+}
+[data-progress="出现问题"], select[name="progress"] option[value="出现问题"] {
+  --progress-ink: #a32c2c;
+  --progress-bg: #fde9e8;
 }
 .cell-select {
   position: absolute;
@@ -1172,8 +1199,8 @@ summary:hover {
 }
 .services-table :is(.cell-edit, .name-edit, .row-name):is(:hover, :focus-visible),
 .services-table .cell-choice:has(:focus-visible) {
-  color: white;
-  background: var(--primary);
+  color: var(--progress-ink, white);
+  background: var(--progress-bg, var(--primary));
   box-shadow: 0 0 0 2px var(--primary);
 }
 .services-table .cell-edit:is(:hover, :focus-visible) :is(.tag, small, [data-project-level]) {
@@ -1493,8 +1520,8 @@ summary:hover {
 .detail-field-value:is(:hover, :focus-visible),
 .detail-field-choice:has(:focus-visible),
 .facts > div:has(> dt label:hover) .detail-field-value {
-  background: var(--primary);
-  color: white;
+  background: var(--progress-bg, var(--primary));
+  color: var(--progress-ink, white);
   box-shadow: 0 0 0 2px var(--primary);
 }
 .detail-field-value [data-project-level] {

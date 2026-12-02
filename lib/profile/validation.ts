@@ -1,6 +1,6 @@
 import {
   choices, currentClosure, englishExams, hasLanguageScore, hasLaterTargets,
-  identity, isExamScore, labels, languageScoreKeys, requiresActiveStatus,
+  identity, isExamScore, labels, languageScoreKeys, requiresActiveStatus, retiredProgress,
 } from "./model";
 import type { Application, Catalog, Service, Student } from "./model";
 export class Problem extends Error {
@@ -119,11 +119,11 @@ export function validateService(
   for (const k of [
     "collection",
     "production",
-    "progress",
     "risk",
     "publication",
   ] as const)
     option(k, s[k]);
+  option("progress", s.progress, old && retiredProgress.includes(old.progress) ? [old.progress] : []);
   option("status", s.status, ["暂停中"]);
   for (const key of ["original", "targets"] as const)
     if (s[key].some((v) => !intake(v)))
@@ -145,13 +145,6 @@ export function validateService(
     (requiresActiveStatus(s.progress) || apps.some((a) => !a.voided))
   )
     fail("status", "已经开始联系教授或正式申请，请改选当期申请或延期");
-  if (
-    s.progress === "完成申请" &&
-    old?.progress !== s.progress &&
-    !apps.some((a) => !a.voided && a.admitted) &&
-    !s.missing?.includes("admission")
-  )
-    fail("progress", "完成申请需要至少一条正式合格记录");
 }
 export function validateApplication(
   a: Application,

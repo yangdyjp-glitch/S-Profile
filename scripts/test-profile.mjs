@@ -281,6 +281,13 @@ async function run() {
   await editService({ targets: ["2027-10"] });
   assert.equal((await svc()).status, "未开始");
   await editService({ status: "当期申请" });
+  for (const progress of ["出愿中", "完成申请", "确定退款"]) {
+    assert.equal((await editService({ progress }, 422)).field, "progress");
+    const rejected = await call("students/" + sid + "/services", "POST", {
+      service: { ...service, status: "当期申请", progress },
+    }, { status: 422 });
+    assert.equal(rejected.field, "progress");
+  }
   assert.deepEqual((await svc()).targets, ["2027-10"]);
   await editService({ targets: ["2028-10", "2028-04"] });
   await editService({ notes: "已核对目标" });
@@ -530,6 +537,8 @@ async function run() {
   sheet.getCell("G2").value = "无日无英";
   sheet.getCell("R2").value = "04.15：早期进度（程）\n第二行补充\n04.16: 5月底前补材料";
   sheet.getCell("A3").value = "跨表同名";
+  sheet.getCell("P1").value = "申请进度";
+  sheet.getCell("P3").value = "出愿中";
   sheet.getCell("G3").value = "日英都有";
   sheet.getCell("S3").value = "04.18：缺年份\n04.19：仍待确认";
   sheet.getCell("R3").value = "05.18：与列头月份冲突";
@@ -580,6 +589,9 @@ async function run() {
   assert.ok(raw.raw.hidden);
   assert.equal(raw.proposal.declaration, "");
   assert.ok(raw.issues.some((issue) => issue.includes("语言成绩")));
+  assert.equal(raw.proposal.progress, "");
+  assert.ok(raw.issues.some((issue) => issue.includes("原申请进度「出愿中」已停用")));
+  assert.ok(raw.raw.cells.some((cell) => cell.a === "P3" && cell.text === "出愿中"));
   assert.equal(raw.proposal.entries[0].precision, "unknown");
   assert.deepEqual(raw.proposal.entries.map(({ date, body }) => [date, body]),
     [["", "05.18：与列头月份冲突"], ["", "04.18：缺年份\n04.19：仍待确认"]]);

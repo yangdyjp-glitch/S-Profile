@@ -609,8 +609,10 @@ export function Workbench({
             {filters.map(({ k, title, items }) => (
               <Field label={title} key={k}>
                 <select
+                  name={k}
                   value={f[k]}
                   onChange={(e) => set(k, e.target.value)}
+                  data-progress={k === "progress" && f[k] ? f[k] : undefined}
                   data-project-level={k === "project" ? projectLevel(names.get(f[k])) : undefined}
                 >
                   <option value="">全部</option>

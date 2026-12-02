@@ -151,12 +151,13 @@ export function DetailValue(props: Source & { label: string; describedBy?: strin
     } finally { setPending(null); }
   }
   return (
-    <span className="detail-field-value detail-field-choice">
+    <span className="detail-field-value detail-field-choice" data-progress={field === "progress" ? value : undefined}>
       <span aria-hidden="true">{display}</span>
       <select id={id} name={field} aria-label={label} className="cell-select" value={value}
         disabled={pending !== null} aria-busy={pending !== null}
         onChange={(event) => void choose(event.currentTarget.value, event.currentTarget)}>
-        <option value="" disabled={!optional || (field === "status" && service?.phase === "completed")}>{placeholder}</option>
+        {(field !== "progress" || !value || optional) &&
+          <option value="" disabled={!optional || (field === "status" && service?.phase === "completed")}>{placeholder}</option>}
         {value && !options.some(([v]) => v === value) && <option value={value} disabled>{display}</option>}
         {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
       </select>

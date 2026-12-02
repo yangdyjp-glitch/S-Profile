@@ -487,12 +487,6 @@ export async function resolve(
         ...apps,
       ]
     : apps;
-  if (
-    !previous &&
-    s.progress === "完成申请" &&
-    !allApps.some((a) => a.admitted && !a.voided)
-  )
-    s.missing?.push("admission");
   validateService(s, list, allApps, previous || undefined);
   if (s.phase === "completed" && s.closures.at(-1)?.kind === "admission")
     activeAdmission(s, allApps);

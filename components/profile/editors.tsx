@@ -256,10 +256,7 @@ export function ServiceEditor({
     }),
     cl = useValues({ kind: "", note: "", confirmed: false }),
     app = useValues(emptyApplication);
-  const needApp =
-    !old &&
-    (b.v.progress === "完成申请" ||
-      (mode.v.phase === "completed" && cl.v.kind === "admission"));
+  const needApp = !old && mode.v.phase === "completed" && cl.v.kind === "admission";
   const editedField = progressChange ? "progress" : field;
   const keys = serviceFormKeys(b.v, editedField);
   const quick = !!editedField;

@@ -69,6 +69,7 @@ export function WorkbenchChoices({ group, service, student, staff, actions, draf
     const draft = field === "progress" ? draftProgress : undefined;
     const value = saving?.field === field ? saving.value : draft ?? stored;
     const personnel = field === "teacher" || field === "manager";
+    const allowEmpty = personnel || !!service.missing?.includes(field);
     const person = personnel && value ? staff.find((c) => c.kind === field && c.id === value) : undefined;
     const display = person ? catalogOptionLabel(person) : (personnel ? placeholder : value || placeholder);
     const options = !opened[field] ? [] : personnel
@@ -76,7 +77,8 @@ export function WorkbenchChoices({ group, service, student, staff, actions, draf
       : choices[field].map((item) => [item, item]);
     return (
       <td key={field}>
-        <div className={"cell-edit cell-choice" + (field === "progress" ? " progress-choice" : "")}>
+        <div className={"cell-edit cell-choice" + (field === "progress" ? " progress-choice" : "")}
+          data-progress={field === "progress" ? value : undefined}>
           <span aria-hidden="true">{display}</span>
           <select
             className="cell-select"
@@ -89,7 +91,8 @@ export function WorkbenchChoices({ group, service, student, staff, actions, draf
             onPointerDown={() => populate(field)}
             onChange={(e) => void change(choice, e.currentTarget.value)}
           >
-            {(!value || opened[field]) && <option value="" disabled={!personnel && !service.missing?.includes(field)}>{placeholder}</option>}
+            {(!value || (opened[field] && (field !== "progress" || allowEmpty))) &&
+              <option value="" disabled={!allowEmpty}>{placeholder}</option>}
             {value && !options.some(([id]) => id === value) && <option value={value} disabled={!!opened[field]}>{display}</option>}
             {options.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
