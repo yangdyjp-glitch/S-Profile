@@ -770,7 +770,7 @@ summary:hover {
 }
 .phase-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(max-content, 1fr));
+  grid-template-columns: repeat(5, minmax(max-content, 1fr));
   gap: 10px;
   margin-bottom: 10px;
 }

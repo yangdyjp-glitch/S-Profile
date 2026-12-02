@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs/dist/exceljs.min.js";
 import type { ExportData } from "./exports";
-import { serviceSortLabels } from "./list";
+import { serviceSortLabels, workbenchGroups } from "./list";
 import {
   closureKinds,
   currentClosure,
@@ -138,7 +138,7 @@ function workbook(data: ExportData) {
       [
         "服务编号",
         "姓名",
-        "阶段",
+        data.scope === "filtered" ? "工作台分类" : "阶段",
         "所在地",
         "首次签单年月",
         "当前学管",
@@ -177,7 +177,7 @@ function workbook(data: ExportData) {
         return [
           s.id,
           st?.name,
-          phases[s.phase],
+          data.scope === "filtered" ? workbenchGroups[data.filters.phase] : phases[s.phase],
           st?.location,
           st?.orderMonth,
           cat(st?.manager || ""),
@@ -228,17 +228,18 @@ function workbook(data: ExportData) {
         .map(([k, v]) => [
           (
             {
+              phase: "工作台分类",
               q: "搜索",
               sort: "排序",
               sortDirection: "排序方向",
               intake: "入学目标",
-              closure: "完成情况",
+              closure: "结单情况",
             } as Record<string, string>
           )[k] ||
             labels[k] ||
             k,
-          k === "sort" ? serviceSortLabels[data.filters.sort] : cat(v) ||
-            phases[v as keyof typeof phases] ||
+          k === "phase" ? workbenchGroups[data.filters.phase] :
+            k === "sort" ? serviceSortLabels[data.filters.sort] : cat(v) ||
             closureKinds[v as keyof typeof closureKinds] ||
             (
               {

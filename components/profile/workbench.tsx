@@ -11,6 +11,7 @@ import {
   CirclePause,
   CirclePlay,
   Download,
+  GraduationCap,
   ListFilter,
   Pencil,
   Plus,
@@ -25,23 +26,27 @@ import {
   compareNewestEntry,
   currentClosure,
   languageStatus,
-  phases,
   tokyoDay,
   type Application,
   type Catalog,
   type Entry,
-  type Phase,
   type Service,
   type Student,
 } from "../../lib/profile/model";
 import {
   activeWorkbenchFilters,
+  admissionsByService,
+  canSortWorkbench,
   defaultFilters,
+  isResultGroup,
   serviceRows,
   serviceSortLabels,
   showsWorkbenchProgress,
+  workbenchGroup,
+  workbenchGroups,
   type Filters,
   type ServiceSortField,
+  type WorkbenchGroup,
 } from "../../lib/profile/list";
 import { studentColumns, studentListRows, studentNameOrder, type StudentSort } from "../../lib/profile/student-list";
 import { Empty, ErrorBox, Field, request, studentPath, useSite } from "./ui";
@@ -52,12 +57,13 @@ type ListActions = Pick<ReturnType<typeof useSite>, "open" | "go" | "write" | "r
 type ListField = ServiceListField | "name" | "entry";
 const fieldNames: Record<ListField, string> = {
   name: "姓名", major: "专业", projects: "合同项目", statusTargets: "学生状况与目标时间",
-  entry: "最新跟进",
+  targets: "目标时间", entry: "最新跟进",
 };
 const phaseIcons = {
   progress: CirclePlay,
   paused: CirclePause,
   applying: Send,
+  admitted: GraduationCap,
   completed: CheckCheck,
 };
 const updateMonthDay = new Intl.DateTimeFormat("zh-CN", {
@@ -161,7 +167,7 @@ export function ExportDialog({ filters }: { filters: Filters }) {
       a.href = url;
       a.download =
         "S-Profile_" +
-        (scope === "full" ? "完整资料" : phases[filters.phase]) +
+        (scope === "full" ? "完整资料" : workbenchGroups[filters.phase]) +
         "_" +
         tokyoDay() +
         ".xlsx";
@@ -183,7 +189,7 @@ export function ExportDialog({ filters }: { filters: Filters }) {
           [
             "filtered",
             "当前筛选列表",
-            "保留当前阶段、筛选条件及服务列表信息。",
+            "保留当前工作台分类、筛选条件及服务列表信息。",
           ],
           [
             "full",
@@ -296,7 +302,8 @@ function SortButton({ label, title = label, direction, initial = "ascending", on
     </button>
   );
 }
-const ServiceRow = memo(function ServiceRow({ service: s, student: st, log, admissions, staff, nameOf, actions }: {
+const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, log, admissions, staff, nameOf, actions }: {
+  group: WorkbenchGroup;
   service: Service;
   student: Student;
   log?: Entry;
@@ -308,11 +315,11 @@ const ServiceRow = memo(function ServiceRow({ service: s, student: st, log, admi
   const { open, go } = actions;
   const row = useRef<HTMLTableRowElement>(null);
   const [progressChange, setProgressChange] = useState<{ service: Service; value: string } | null>(null);
-  const completed = s.phase === "completed";
-  const closure = completed ? currentClosure(s) : undefined;
+  const closure = group === "completed" ? currentClosure(s) : undefined;
+  const result = isResultGroup(group);
   const entryKind = s.phase === "applying" ? "application" : "progress";
   const projects = s.projects.map((p) => nameOf(p));
-  const status = s.status || "状况待补";
+  const status = result ? workbenchGroups[group] : s.status || "状况待补";
   const targets = s.targets.join(" / ") || "目标待补";
   const updatedAt = Date.parse(s.updatedAt);
 
@@ -370,17 +377,17 @@ const ServiceRow = memo(function ServiceRow({ service: s, student: st, log, admi
           </div>
         </td>
         <td className="status-target-cell">
-          {fieldButton("statusTargets", status + " · " + targets, undefined, <>{status}<small>{targets}</small></>)}
+          {fieldButton(result ? "targets" : "statusTargets", status + " · " + targets, undefined, <>{status}<small>{targets}</small></>)}
         </td>
         <td>{fieldButton("major", s.major || "专业待补", "two-lines")}</td>
         <td>
           {fieldButton("projects", projects.join("、") || "待补", "project-list", <ProjectNames names={projects} />)}
         </td>
-        <WorkbenchChoices service={s} student={st} staff={staff} actions={actions} draftProgress={progressChange?.value}
+        <WorkbenchChoices group={group} service={s} student={st} staff={staff} actions={actions} draftProgress={progressChange?.value}
           setDraftProgress={(value) => setProgressChange(value ? { service: s, value } : null)} />
-        {completed && (
+        {result && (
           <td>
-            {closure?.kind === "admission" ? (
+            {group === "admitted" || closure?.kind === "admission" ? (
               <AdmittedSchools service={s} admissions={admissions} nameOf={nameOf} open={open} />
             ) : closure ? (
               <button className="cell-edit" aria-haspopup="dialog" title="更正结案情况"
@@ -390,7 +397,6 @@ const ServiceRow = memo(function ServiceRow({ service: s, student: st, log, admi
             ) : (
               <span className="tag">待补</span>
             )}
-            {!!closure?.targets.length && <small>{closure.targets.join("、")}</small>}
           </td>
         )}
         <td>{fieldButton("entry", log?.body || "暂无记录", "two-lines")}</td>
@@ -400,7 +406,7 @@ const ServiceRow = memo(function ServiceRow({ service: s, student: st, log, admi
           ) : "待核"}
         </td>
       </tr>
-      {progressChange && showsWorkbenchProgress(s.phase) && (
+      {progressChange && showsWorkbenchProgress(group) && (
         <tr className="progress-status-row">
           <td colSpan={10}>
             <section className="progress-status-editor" aria-label={st.name + "的申请进度与学生状况"}>
@@ -454,6 +460,7 @@ export function Workbench({
   };
   const set = (k: keyof Filters, v: string) => changeFilters({ ...f, [k]: v });
   const completed = f.phase === "completed";
+  const resultColumn = completed ? "结单情况" : f.phase === "admitted" ? "合格学校" : "";
   const activeFilters = useMemo(() => activeWorkbenchFilters(f), [f]);
   const directionFor = (field: ServiceSortField) => activeFilters.sort === field ? activeFilters.sortDirection : undefined;
   const sortBy = (sort: ServiceSortField, sortDirection?: StudentSort["direction"]) => changeFilters({ ...f, sort, sortDirection });
@@ -467,7 +474,8 @@ export function Workbench({
   const sameOrder = deferred.phase === activeFilters.phase && deferred.sort === activeFilters.sort
     && deferred.sortDirection === activeFilters.sortDirection;
   const listFilters = sameOrder ? deferred : activeFilters;
-  const rows = useMemo(() => serviceRows(w, listFilters), [w, listFilters]);
+  const admissions = useMemo(() => admissionsByService(w.applications), [w.applications]);
+  const rows = useMemo(() => serviceRows(w, listFilters, admissions), [w, listFilters, admissions]);
   const hasRows = rows.length > 0;
   useLayoutEffect(() => {
     viewport.current?.scrollTo(scrollPositionRef.current);
@@ -481,24 +489,14 @@ export function Workbench({
     }
     return index;
   }, [w.entries]);
-  const admissions = useMemo(() => {
-    const grouped = new Map<string, Application[]>();
-    for (const app of w.applications) {
-      if (!app.admitted || app.voided) continue;
-      const items = grouped.get(app.serviceId);
-      if (items) items.push(app);
-      else grouped.set(app.serviceId, [app]);
-    }
-    return grouped;
-  }, [w.applications]);
   const students = useMemo(() => new Map(w.students.map((s) => [s.id, s])), [w.students]);
   const names = useMemo(() => new Map(w.catalogs.map((c) => [c.id, c.name])), [w.catalogs]);
   const staff = useMemo(() => w.catalogs.filter((c) => c.kind === "teacher" || c.kind === "manager"), [w.catalogs]);
   const counts = useMemo(() => {
-    const result = { progress: 0, applying: 0, paused: 0, completed: 0 };
-    for (const service of w.services) result[service.phase]++;
+    const result = { progress: 0, paused: 0, applying: 0, admitted: 0, completed: 0 };
+    for (const service of w.services) result[workbenchGroup(service, admissions)]++;
     return result;
-  }, [w.services]);
+  }, [w.services, admissions]);
   const cat = useCallback((v: string, blank = "待补") => names.get(v) || blank, [names]),
     nFilters = Object.entries(activeFilters).filter(
       ([k, v]) => !["phase", "q", "sort", "sortDirection"].includes(k) && v,
@@ -518,7 +516,7 @@ export function Workbench({
           .map((c) => [c.id, catalogOptionLabel(c)]),
       ],
     })),
-    { k: "status", title: "学生状况", items: [...choices.status, "暂停中"] },
+    ...(resultColumn ? [] : [{ k: "status" as const, title: "学生状况", items: [...choices.status, "暂停中"] }]),
     ...(showsWorkbenchProgress(f.phase) ? [
       { k: "risk" as const, title: "潜在风险", items: choices.risk },
       { k: "progress" as const, title: "申请进度", items: choices.progress },
@@ -533,7 +531,7 @@ export function Workbench({
       ? [
           {
             k: "closure" as const,
-            title: "完成情况",
+            title: "结单情况",
             items: Object.entries(closureKinds),
           },
         ]
@@ -541,8 +539,8 @@ export function Workbench({
   ];
   return (
     <>
-      <div className="phase-grid" role="group" aria-label="服务阶段">
-        {(Object.keys(phases) as Phase[]).map((k) => {
+      <div className="phase-grid" role="group" aria-label="工作台服务分类">
+        {(Object.keys(workbenchGroups) as WorkbenchGroup[]).map((k) => {
           const Icon = phaseIcons[k];
           return (
             <button
@@ -557,7 +555,7 @@ export function Workbench({
                 })
               }
             >
-              <span className="phase-label">{phases[k]}</span>
+              <span className="phase-label">{workbenchGroups[k]}</span>
               <strong>{counts[k]}</strong>
               <span className="phase-icon"><Icon size={16} /></span>
             </button>
@@ -567,7 +565,7 @@ export function Workbench({
       <section className="panel list-panel" aria-labelledby="service-list-heading">
         <header className="workbench-toolbar">
           <h1 id="service-list-heading">
-            {phases[f.phase]}服务 <span>{rows.length}</span>
+            {workbenchGroups[f.phase]}服务 <span>{rows.length}</span>
           </h1>
           <SearchBox
             value={f.q}
@@ -589,7 +587,7 @@ export function Workbench({
             value={activeFilters.sort}
             onChange={(e) => sortBy(e.target.value as ServiceSortField)}
           >
-            {Object.entries(sortMenuLabels).filter(([key]) => key !== "progress" || showsWorkbenchProgress(f.phase))
+            {Object.entries(sortMenuLabels).filter(([key]) => canSortWorkbench(f.phase, key))
               .map(([key, label]) => (
                 <option key={key} value={key}>{label}</option>
               ))}
@@ -637,7 +635,7 @@ export function Workbench({
             ref={viewport}
             className="table-scroll"
             role="region"
-            aria-label={phases[f.phase] + "服务表格"}
+            aria-label={workbenchGroups[f.phase] + "服务表格"}
             tabIndex={0}
             onFocus={(e) => {
               if (e.currentTarget.scrollWidth > e.currentTarget.clientWidth && e.target.matches(":focus-visible")) {
@@ -649,12 +647,15 @@ export function Workbench({
               scrollPositionRef.current = { top: scrollTop, left: scrollLeft };
             }}
           >
-            <table className={"data-table sticky services-table" + (completed ? " with-closures" : "")} data-phase={f.phase}>
+            <table className={"data-table sticky services-table" + (resultColumn ? " with-closures" : "")} data-phase={f.phase}>
               <thead>
                 <tr>
                   <th scope="col" className="name-col">姓名</th>
                   <th scope="col" className="status-target-col" aria-sort={directionFor("status") ?? directionFor("target")}>
-                    <div className="status-target-sort">{sortButton("status")}<span aria-hidden="true">/</span>{sortButton("target")}</div>
+                    <div className="status-target-sort">
+                      {resultColumn ? <span>服务状态</span> : sortButton("status")}
+                      <span aria-hidden="true">/</span>{sortButton("target")}
+                    </div>
                   </th>
                   <th scope="col" className="major-col">专业</th>
                   <th scope="col" className="contract-col" aria-sort={directionFor("project")}>{sortButton("project")}</th>
@@ -664,14 +665,14 @@ export function Workbench({
                     <th key={key} scope="col" className={"choice-col" + (key === "progress" ? " progress-sort-col" : "")}
                       aria-sort={directionFor(key)}>{sortButton(key, label)}</th>
                   ))}
-                  {completed && <th scope="col" className="closure-col">完成情况</th>}
+                  {resultColumn && <th scope="col" className="closure-col">{resultColumn}</th>}
                   <th scope="col">最新跟进</th>
                   <th scope="col" className="updated-col" aria-label="更新时间" aria-sort={directionFor("updated")}>{sortButton("updated", "更新")}</th>
                 </tr>
               </thead>
               <ServiceTableBody key={f.phase} rows={rows} restoringScroll={scrollPositionRef.current.top > 0}
                 renderRow={(s) => (
-                  <ServiceRow key={s.id} service={s} student={students.get(s.studentId)!}
+                  <ServiceRow key={s.id} group={f.phase} service={s} student={students.get(s.studentId)!}
                     log={latest.get(s.studentId + (s.phase === "applying" ? "|application" : "|progress"))}
                     admissions={admissions.get(s.id)} staff={staff} nameOf={cat} actions={actions} />
                 )} />
@@ -682,7 +683,7 @@ export function Workbench({
             title={
               f.q || nFilters
                 ? "没有符合条件的服务"
-                : "暂无" + phases[f.phase] + "服务"
+                : "暂无" + workbenchGroups[f.phase] + "服务"
             }
             action={
               f.q || nFilters ? (
@@ -709,7 +710,9 @@ export function Workbench({
               ? "调整搜索词或筛选条件后再试。"
               : f.phase === "progress"
                 ? "新建服务时可选择已有学生，也可以同时建立学生档案。"
-                : "进入此阶段的服务会显示在这里。"}
+                : f.phase === "admitted"
+                  ? "在学校申请中登记收到合格通知书后，这份服务会显示在这里。"
+                  : "进入此阶段的服务会显示在这里。"}
           </Empty>
         )}
       </section>

@@ -109,8 +109,8 @@ export function StudentEditor({ old, field, onDismiss }: {
     </FormShell>
   );
 }
-export type ServiceListField = "major" | "projects" | "statusTargets";
-export type ServiceEditField = ServiceListField | "original" | "targets";
+export type ServiceListField = "major" | "projects" | "statusTargets" | "targets";
+export type ServiceEditField = ServiceListField | "original";
 type ServiceFormKey = keyof typeof emptyService;
 const serviceEditHeadings: Partial<Record<ServiceFormKey, string>> = {
   channel: "合同与目标",
@@ -171,7 +171,7 @@ function SchoolFields({ b, old }: { b: Binder; old?: Application }) {
       <Text b={b} k="deadline" type="date" />
       <Text b={b} k="workMonth" type="month" />
       <div className="wide-field">
-        <Toggle b={b} k="admitted" title="已收到正式合格消息" />
+        <Toggle b={b} k="admitted" title="已收到合格通知书" />
       </div>
       {b.v.admitted && (
         <>

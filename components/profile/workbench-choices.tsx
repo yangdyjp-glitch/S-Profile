@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
 import { flushSync } from "react-dom";
-import { showsWorkbenchProgress } from "../../lib/profile/list";
-import { catalogOptionLabel, choices, requiresActiveStatus, type Catalog, type Phase, type Service, type Student } from "../../lib/profile/model";
+import { showsWorkbenchProgress, type WorkbenchGroup } from "../../lib/profile/list";
+import { catalogOptionLabel, choices, requiresActiveStatus, type Catalog, type Service, type Student } from "../../lib/profile/model";
 import { ApiError, type useSite } from "./ui";
 
 const staffFields = [
@@ -16,11 +16,12 @@ const fields = [
 ] as const;
 type Choice = (typeof fields)[number];
 
-export function workbenchChoiceFields(phase: Phase): readonly Choice[] {
-  return showsWorkbenchProgress(phase) ? fields : staffFields;
+export function workbenchChoiceFields(group: WorkbenchGroup): readonly Choice[] {
+  return showsWorkbenchProgress(group) ? fields : staffFields;
 }
 
-export function WorkbenchChoices({ service, student, staff, actions, draftProgress, setDraftProgress }: {
+export function WorkbenchChoices({ group, service, student, staff, actions, draftProgress, setDraftProgress }: {
+  group: WorkbenchGroup;
   service: Service;
   student: Student;
   staff: Catalog[];
@@ -62,7 +63,7 @@ export function WorkbenchChoices({ service, student, staff, actions, draftProgre
     }
   }
 
-  return workbenchChoiceFields(service.phase).map((choice) => {
+  return workbenchChoiceFields(group).map((choice) => {
     const { key: field, label, placeholder } = choice;
     const stored = current(field);
     const draft = field === "progress" ? draftProgress : undefined;

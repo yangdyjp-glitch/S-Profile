@@ -337,8 +337,14 @@ async function run() {
       needsOffer: true,
       offer: "2025-06",
     });
-  const a1 = await add("研究科甲"),
-    a2 = await add("研究科乙");
+  const a1 = await add("研究科甲");
+  await add("研究科乙");
+  const groupIds = async (phase) => {
+    const list = await call("exports", "POST", { scope: "filtered", filters: { phase } });
+    return list.services.map((s) => s.id);
+  };
+  assert.deepEqual(await groupIds("admitted"), [vid]);
+  assert.deepEqual(await groupIds("applying"), []);
   await call(
     "applications/" + a1.id,
     "PATCH",
@@ -384,6 +390,8 @@ async function run() {
   const beforeClosure = await svc();
   assert.equal(beforeClosure.version, version + 1);
   await act("close", { kind: "admission" });
+  assert.deepEqual(await groupIds("admitted"), [vid]);
+  assert.deepEqual(await groupIds("completed"), []);
   await editService({ targets: ["2029-04"] });
   assert.deepEqual((await svc()).closures.at(-1).targets, ["2028-04"]);
   await call("students/" + sid, "PATCH", {
@@ -392,10 +400,29 @@ async function run() {
     location: "日本",
   });
   const second = await call("students/" + sid + "/services", "POST", {
-    service: { ...service, status: "当期申请", targets: ["2027-10"] },
+    service: { ...service, status: "当期申请", progress: "拿到内诺", targets: ["2027-10"] },
   });
   assert.notEqual(second.id, vid);
   assert.deepEqual((await call("services/" + second.id)).targets, ["2027-10"]);
+  const secondPath = "services/" + second.id;
+  const secondVersion = async () => (await call(secondPath)).version;
+  const nextApplication = await call(secondPath + "/applications", "POST", {
+    expectedVersion: await secondVersion(), school: S.id, project: cat("project"),
+  });
+  assert.deepEqual(await groupIds("progress"), [second.id]);
+  await call("applications/" + nextApplication.id, "PATCH", {
+    expectedVersion: 1, serviceVersion: await secondVersion(), admitted: true, received: "2026-11-10",
+  });
+  assert.deepEqual(new Set(await groupIds("admitted")), new Set([vid, second.id]));
+  await call("applications/" + nextApplication.id + "/void", "POST", {
+    expectedVersion: 2, serviceVersion: await secondVersion(),
+  });
+  await call(secondPath + "/actions/close", "POST", {
+    expectedVersion: await secondVersion(), kind: "refund", note: "已退清", confirmed: true,
+  });
+  assert.deepEqual(await groupIds("completed"), [second.id]);
+  assert.deepEqual(await groupIds("admitted"), [vid]);
+  await call(secondPath + "/actions/reopen", "POST", { expectedVersion: await secondVersion() });
   await act("reopen");
   assert.equal((await svc()).phase, "applying");
   assert.equal((await call("students/" + sid)).name, "验收新姓名");
@@ -405,6 +432,8 @@ async function run() {
     422,
   );
   await act("close", { kind: "refund", note: "已全部退清", confirmed: true });
+  assert.deepEqual(await groupIds("admitted"), [vid]);
+  assert.deepEqual(await groupIds("completed"), []);
   await act("reopen");
   await act("close", { kind: "abandoned", confirmed: true });
   await act("reopen");
@@ -660,7 +689,14 @@ async function run() {
     scope: "filtered",
     filters: { phase: "progress", q: "年度记录", sort: "target", sortDirection: "descending" },
   });
-  assert.equal(filtered.services.length, 2);
+  assert.deepEqual(filtered.services.map((s) => s.id), [second.id]);
+  const admittedList = await call("exports", "POST", {
+    scope: "filtered", filters: { phase: "admitted", q: "年度记录", closure: "refund", status: "暂停中", sort: "status" },
+  });
+  assert.deepEqual(admittedList.services.map((s) => s.id), [vid]);
+  assert.equal(admittedList.filters.closure, "");
+  assert.equal(admittedList.filters.status, "");
+  assert.equal(admittedList.filters.sort, "updated");
   const frontendFiles = await readdir(clientDirectory, { recursive: true }),
     workerName = frontendFiles.find((x) => /export\.worker-.*\.js$/.test(x));
   assert.ok(workerName);
@@ -696,11 +732,14 @@ async function run() {
     assert.equal(archives.find((row) => row?.[1] === "独立历史档案")[languageCol], "暂无语言成绩");
     const filteredReport = await renderReport(filtered);
     assert.equal(filteredReport.getWorksheet("当前筛选").getCell("B2").text, "验收新姓名");
-    assert.equal(filteredReport.getWorksheet("当前筛选").getCell("A2").text, vid);
-    assert.equal(filteredReport.getWorksheet("当前筛选").getCell("A3").text, second.id);
+    assert.equal(filteredReport.getWorksheet("当前筛选").getCell("A2").text, second.id);
     const filterSummary = new Map(filteredReport.getWorksheet("筛选条件").getSheetValues().slice(2).map((row) => row.slice(1)));
     assert.equal(filterSummary.get("排序"), "目标时间");
     assert.equal(filterSummary.get("排序方向"), "降序");
+    const admittedReport = await renderReport(admittedList);
+    assert.equal(admittedReport.getWorksheet("当前筛选").getCell("C2").text, "已合格");
+    const groupFilter = admittedReport.getWorksheet("筛选条件").getSheetValues().find((row) => row?.[1] === "工作台分类");
+    assert.equal(groupFilter[2], "已合格");
     const roster = output.getWorksheet("业务名册").getSheetValues();
     assert.ok(deletedItems.every((item) => !roster.some((r) => r?.[1] === item.id)));
     assert.ok(roster.some((r) => r?.[1] === replacement.id));
