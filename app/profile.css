@@ -1092,6 +1092,19 @@ summary:hover {
   position: absolute;
   inset: 0;
 }
+.status-target-cell [data-student-status="当期申请"] {
+  color: #176442;
+}
+.status-target-cell [data-student-status="延期"] {
+  color: #a32c2c;
+}
+.status-target-cell [data-student-status="未开始"] {
+  color: #626262;
+}
+.status-target-cell .cell-edit:has([data-student-status]):is(:hover, :focus-visible) {
+  color: var(--muted);
+  background: var(--selected);
+}
 .cell-choice {
   position: relative;
   display: flex;

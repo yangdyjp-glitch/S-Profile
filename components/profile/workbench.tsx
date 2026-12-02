@@ -377,7 +377,10 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
           </div>
         </td>
         <td className="status-target-cell">
-          {fieldButton(result ? "targets" : "statusTargets", status + " · " + targets, undefined, <>{status}<small>{targets}</small></>)}
+          {fieldButton(result ? "targets" : "statusTargets", status + " · " + targets, undefined, <>
+            <span data-student-status={choices.status.includes(status) ? status : undefined}>{status}</span>
+            <small>{targets}</small>
+          </>)}
         </td>
         <td>{fieldButton("major", s.major || "专业待补", "two-lines")}</td>
         <td>
