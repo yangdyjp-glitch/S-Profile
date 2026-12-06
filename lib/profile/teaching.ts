@@ -1,4 +1,4 @@
-import { taughtMinutes, tokyoDay, type Account, type Service, type Teaching } from "./model";
+import { taughtMinutes, tokyoDay, type Account, type Lesson, type Service, type Teaching } from "./model";
 import type { Input } from "./store";
 import { day, fail, id, string } from "./validation";
 
@@ -36,7 +36,7 @@ export function editTeaching(s: Service, path: string[], method: string, input: 
   const creating = !key && method === "POST" && path.length === 3;
   if (!creating && !voiding && !(prior && method === "PATCH" && path.length === 4)) fail("lesson", "课次操作无效");
   if (creating && s.phase !== "progress") fail("phase", "请先恢复授课再登记新课次");
-  const lesson = prior ? { ...prior } : { id: id("LS"), date: tokyoDay(), body: "", teacher: actor.name, minutes: 0, voided: false };
+  const lesson: Lesson = prior ? { ...prior } : { id: id("LS"), date: tokyoDay(), body: "", teacher: actor.name, minutes: 0, voided: false };
   if (voiding) lesson.voided = true;
   else {
     lesson.date = string(input.date ?? lesson.date);
@@ -44,6 +44,9 @@ export function editTeaching(s: Service, path: string[], method: string, input: 
     lesson.minutes = minutes(input.minutes ?? lesson.minutes, "minutes", 1);
     if (!day(lesson.date) || lesson.date > tokyoDay()) fail("date", "请填写今天或过去的授课日期");
     if (!lesson.body) fail("body", "请填写授课总结");
+  }
+  if (!prior || lesson.body !== prior.body || lesson.date !== prior.date || lesson.minutes !== prior.minutes || lesson.voided !== prior.voided) {
+    lesson.updatedAt = s.updatedAt;
   }
   const lessons = prior ? teaching.lessons.map(l => l.id === prior.id ? lesson : l) : [...teaching.lessons, lesson];
   s.teaching = checkBalance({ ...teaching, lessons });

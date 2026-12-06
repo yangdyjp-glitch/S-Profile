@@ -209,6 +209,7 @@ export interface Entry extends Row {
 }
 export interface Lesson {
   id: string;
+  updatedAt?: string;
   date: string;
   minutes: number;
   teacher: string;

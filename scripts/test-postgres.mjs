@@ -40,27 +40,52 @@ async function checkRecentFeedback(connectionString) {
       ['other','2026-12-01','1',{serviceId:'other-service'}], ['unassigned','2026-12-01','1',{serviceId:''}],
       ['app','2026-11-01','1',{kind:'application'}],
     ]) {
-      const note = {serviceId:'notes-service',kind:'progress',date,recorded,body:'跟进 '+id,...extra};
-      await client.query("INSERT INTO entries(id,data,version,updated_at,student_id) VALUES($1,$2,1,'','notes-student')",
-        ['test-'+id,JSON.stringify(note)]);
+      const stamp = '2026-11-01T00:00:0' + recorded + '.000Z';
+      const note = {serviceId:'notes-service',kind:'progress',date,recorded:stamp,body:'跟进 '+id,...extra};
+      await client.query("INSERT INTO entries(id,data,version,updated_at,student_id) VALUES($1,$2,1,$3,'notes-student')",
+        ['test-'+id,JSON.stringify(note),stamp]);
     }
-    const read = async () => (await client.query("SELECT feedback FROM crm_service_feedback WHERE service_id='notes-service'")).rows[0].feedback;
+    const read = async (id = 'notes-service') => (await client.query("SELECT feedback FROM crm_service_feedback WHERE service_id=$1", [id])).rows[0].feedback;
+    const revision = (entity, id, version, at, before, after) => client.query(
+      `INSERT INTO revisions(entity,entity_id,student_id,service_id,version,action,actor,actor_id,at,before,after)
+       VALUES($1,$2,'notes-student',$3,$4,'test','test','test',$5,$6,$7)`,
+      [entity, id, entity === 'services' ? id : 'notes-service', version, at, before && JSON.stringify(before), JSON.stringify(after)]);
     const history = await read();
     assert.deepEqual(history.recentFollowUps.map(n => n.id), ['test-7','test-6','test-5','test-4','test-3']);
     assert.deepEqual(history.latest, history.recentFollowUps[0]);
     assert.equal(history.latest.date, '2026-10-05');
+    assert.equal(history.latest.updatedAt, '2026-11-01T00:00:02.000Z');
     await client.query("UPDATE entries SET data=jsonb_set(data::jsonb,'{voided}','true')::text WHERE id='test-7'");
     assert.deepEqual((await read()).recentFollowUps.map(n => n.id), ['test-6','test-5','test-4','test-3','test-2']);
     await client.query("UPDATE services SET data=jsonb_set(data::jsonb,'{phase}','\"applying\"')::text WHERE id='notes-service'");
     assert.deepEqual((await read()).recentFollowUps.map(n => n.id), ['test-app']);
-    await client.query("UPDATE entries SET data=(data::jsonb || $1::jsonb)::text WHERE id='test-app'",
-      [JSON.stringify({date:'', rawDate:'出愿情况 · 原文月日，年份待核'})]);
+    const importedAt = '2026-11-01T00:00:01.000Z', linkedAt = '2026-11-02T01:00:00.000Z', editedAt = '2026-11-03T02:00:00.000Z';
+    const imported = {date:'', rawDate:'出愿情况 · 原文月日，年份待核', body:'跟进 app', source:'sheet!A1'};
+    const linked = {...imported, serviceId:'notes-service'};
+    await revision('entries', 'test-app', 1, importedAt, null, imported);
+    await revision('entries', 'test-app', 2, linkedAt, imported, linked);
+    await client.query("UPDATE entries SET data=(data::jsonb || $1::jsonb)::text,version=2,updated_at=$2 WHERE id='test-app'",
+      [JSON.stringify(linked), linkedAt]);
     const undated = await read();
-    assert.deepEqual(undated.latest, {id:'test-app', date:'', body:'跟进 app'});
+    assert.deepEqual(undated.latest, {id:'test-app', date:'', body:'跟进 app', updatedAt:importedAt, updatedByImport:true});
     assert.deepEqual(undated.recentFollowUps, [undated.latest]);
+    const edited = {...linked, body:'已更正'};
+    await revision('entries', 'test-app', 3, editedAt, linked, edited);
+    await client.query("UPDATE entries SET data=(data::jsonb || $1::jsonb)::text,version=3,updated_at=$2 WHERE id='test-app'",
+      [JSON.stringify(edited), editedAt]);
+    assert.deepEqual((await read()).latest, {id:'test-app', date:'', body:'已更正', updatedAt:editedAt, updatedByImport:false});
     await client.query("UPDATE entries SET data=jsonb_set(data::jsonb,'{voided}','true')::text WHERE id='test-app'");
     assert.deepEqual((await read()).recentFollowUps, []);
     assert.equal((await read()).latest, null);
+    const lesson = {id:'lesson-1',date:'2026-10-01',body:'授课总结',minutes:45,teacher:'测试',voided:false};
+    const first = {serviceType:'teaching',teaching:{lessons:[lesson]}};
+    const second = {...first,teaching:{lessons:[lesson,{...lesson,id:'lesson-2',updatedAt:editedAt}]}};
+    await revision('services', 'other-service', 1, importedAt, null, first);
+    await revision('services', 'other-service', 2, editedAt, first, second);
+    await client.query("UPDATE services SET data=$1,version=2,updated_at=$2 WHERE id='other-service'",
+      [JSON.stringify(second), editedAt]);
+    assert.deepEqual((await read('other-service')).lessons.map(l => [l.id,l.updatedAt]),
+      [['lesson-2',editedAt],['lesson-1',importedAt]]);
   } finally {
     await client.query("ROLLBACK");
     await client.end();

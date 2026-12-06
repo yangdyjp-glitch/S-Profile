@@ -893,11 +893,15 @@ async function run() {
   const course = await call(coursePath);
   assert.equal(course.teaching.lessons.length,1);
   assert.equal(course.teaching.lessons[0].teacher,(await call("access")).user.name);
+  assert.equal(course.teaching.lessons[0].updatedAt,course.updatedAt);
   const lessonPath = coursePath+"/lessons/"+course.teaching.lessons[0].id;
   await call(lessonPath,"PATCH",{minutes:200,expectedVersion:2},{status:422});
   await call(lessonPath,"PATCH",{minutes:60,body:"本节更正",expectedVersion:2});
+  const correctedCourse = await call(coursePath);
+  assert.equal(correctedCourse.teaching.lessons[0].updatedAt,correctedCourse.updatedAt);
   await call(coursePath+"/actions/pause","POST",{expectedVersion:3},{status:422});
   await call(coursePath+"/actions/finish-teaching","POST",{expectedVersion:3});
+  assert.equal((await call(coursePath)).teaching.lessons[0].updatedAt,correctedCourse.updatedAt);
   await call(coursePath+"/lessons","POST",{...lessonBody,expectedVersion:4},{status:422});
   await call(lessonPath+"/void","POST",{expectedVersion:4});
   await call(coursePath+"/actions/resume-teaching","POST",{expectedVersion:5});
