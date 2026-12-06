@@ -133,12 +133,13 @@ export async function api(
         throw new Problem(403, "签约订单需要同时拥有 S Profile 和 CRM 权限", "crmOrderNo");
     };
     if (section === "crm-orders") await requireCrmAccess();
-    if (section === "crm-orders" && method === "GET") return json(await crmOrders(db, key));
+    if (section === "crm-orders" && method === "GET")
+      return json(await crmOrders(db, key, url.searchParams.get("available") === "teaching"));
     if (section === "crm-orders" && key && child === "link" && method === "POST") {
       const input = await body();
       return json(await commit(db, actor, request.headers.get("idempotency-key"), url.pathname, input, async () => {
         const s = await one(db, "services", String(input.serviceId));
-        const stmt = await attachCrmOrder(db, { crmOrderNo: key }, s.id, actor.name, false);
+        const stmt = await attachCrmOrder(db, key, s.id, actor.name, "link");
         return { sql: [stmt], result: { id: s.id } };
       }));
     }
@@ -228,6 +229,9 @@ export async function api(
       throw new Problem(404, "接口不存在");
     }
     const input = await body();
+    const importingTeaching = section === "crm-orders" && p.length === 3 && child === "teaching-service" && method === "POST";
+    if (importingTeaching && (input.service as Input | undefined)?.serviceType !== "teaching")
+      throw new Problem(422, "请选择授课服务", "serviceType");
     const creatingFromOrder = section === "services" && !key && method === "POST" && Boolean(input.crmOrderNo);
     if (creatingFromOrder) await requireCrmAccess();
     return json(
@@ -238,9 +242,10 @@ export async function api(
         method + " " + url.pathname,
         input,
         async () => {
-          const plan = await business(db, actor, method, p, input);
-          if (creatingFromOrder)
-            plan.sql.push(await attachCrmOrder(db, input, plan.result.id, actor.name, true));
+          const plan = await business(db, actor, method, importingTeaching ? ["services"] : p, input);
+          if (importingTeaching || creatingFromOrder)
+            plan.sql.push(await attachCrmOrder(db, importingTeaching ? key : input.crmOrderNo,
+              plan.result.id, actor.name, importingTeaching ? "import-teaching" : "create"));
           return plan;
         },
         cursorValue(request.headers.get("x-workspace-since")),

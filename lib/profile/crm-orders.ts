@@ -1,5 +1,4 @@
 import type { Catalog } from "./model";
-import type { Input } from "./store";
 import { fail, Problem, string } from "./validation";
 
 export interface CrmOrder {
@@ -31,17 +30,25 @@ export async function canViewCrmOrders(db: D1Database, crmLocalId?: string) {
     throw new Problem(503, "暂时无法核对 CRM 权限，请稍后重试");
   }
 }
-export async function crmOrders(db: D1Database, no?: string) {
+export async function crmOrders(db: D1Database, no?: string, availableTeaching = false) {
   try {
-    const q = no ? " WHERE order_no=?" : " ORDER BY signed_day DESC, order_no DESC";
-    const stmt = db.prepare("SELECT * FROM crm.profile_sync_orders" + q);
+    const where = no ? " WHERE order_no=?" : availableTeaching ? " WHERE category='授课' AND cardinality(service_ids)=0" : "";
+    const stmt = db.prepare("SELECT * FROM crm.profile_sync_orders" + where + " ORDER BY signed_day DESC, order_no DESC");
     return (await (no ? stmt.bind(no) : stmt).all<CrmOrder>()).results;
   } catch { throw new Problem(503, "CRM 签约单暂不可用，请稍后刷新"); }
 }
-export async function attachCrmOrder(db: D1Database, input: Input, serviceId: string, teacher: string, creating: boolean) {
-  const no = string(input.crmOrderNo);
+export async function attachCrmOrder(db: D1Database, orderNo: unknown, serviceId: string, teacher: string, mode: "link" | "create" | "import-teaching") {
+  const no = string(orderNo);
+  if (!no) fail("crmOrderNo", "请选择 CRM 订单");
   const [order] = await crmOrders(db, no);
   if (!order) fail("crmOrderNo", "订单已关闭同步或不存在");
+  const creating = mode !== "link";
   if (creating && order.service_ids.length) fail("crmOrderNo", "订单已有关联服务，请刷新查看");
+  if (mode === "import-teaching") {
+    if (order.category !== "授课") fail("crmOrderNo", "请选择授课类订单，请刷新订单后重试");
+    // Recheck the category in the same transaction that creates the service and locks the order.
+    return db.prepare(`SELECT crm.attach_profile_service(
+      (SELECT order_no FROM crm.profile_sync_orders WHERE order_no=? AND category='授课'),?,?,?)`).bind(no, serviceId, true, teacher);
+  }
   return db.prepare("SELECT crm.attach_profile_service(?,?,?,?)").bind(no, serviceId, creating, teacher);
 }

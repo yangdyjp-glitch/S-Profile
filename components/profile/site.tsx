@@ -282,8 +282,8 @@ export default function Site() {
     setMenu(false);
   }, []);
   const close = useCallback(() => setView(null), []);
-  const site = useMemo(() => user && ({ w, user, refresh, write, open, close, notice, go }),
-    [w, user, refresh, write, open, close, go]);
+  const site = useMemo(() => user && ({ w, user, canViewCrmOrders, refresh, write, open, close, notice, go }),
+    [w, user, canViewCrmOrders, refresh, write, open, close, go]);
   async function logout() {
     try {
       if (usesTyai()) {
