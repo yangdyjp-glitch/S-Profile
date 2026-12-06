@@ -48,10 +48,16 @@ async function checkRecentFeedback(connectionString) {
     const history = await read();
     assert.deepEqual(history.recentFollowUps.map(n => n.id), ['test-7','test-6','test-5','test-4','test-3']);
     assert.deepEqual(history.latest, history.recentFollowUps[0]);
+    assert.equal(history.latest.date, '2026-10-05');
     await client.query("UPDATE entries SET data=jsonb_set(data::jsonb,'{voided}','true')::text WHERE id='test-7'");
     assert.deepEqual((await read()).recentFollowUps.map(n => n.id), ['test-6','test-5','test-4','test-3','test-2']);
     await client.query("UPDATE services SET data=jsonb_set(data::jsonb,'{phase}','\"applying\"')::text WHERE id='notes-service'");
     assert.deepEqual((await read()).recentFollowUps.map(n => n.id), ['test-app']);
+    await client.query("UPDATE entries SET data=(data::jsonb || $1::jsonb)::text WHERE id='test-app'",
+      [JSON.stringify({date:'', rawDate:'出愿情况 · 原文月日，年份待核'})]);
+    const undated = await read();
+    assert.deepEqual(undated.latest, {id:'test-app', date:'', body:'跟进 app'});
+    assert.deepEqual(undated.recentFollowUps, [undated.latest]);
     await client.query("UPDATE entries SET data=jsonb_set(data::jsonb,'{voided}','true')::text WHERE id='test-app'");
     assert.deepEqual((await read()).recentFollowUps, []);
     assert.equal((await read()).latest, null);

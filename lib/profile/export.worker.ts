@@ -112,7 +112,8 @@ function workbook(data: ExportData) {
   function reportSnapshot(raw: string | null) {
     if (!raw) return "";
     try {
-      return JSON.stringify(JSON.parse(raw, (_key, record) => {
+      return JSON.stringify(JSON.parse(raw, (key, record) => {
+        if (key === "rawDate" || key === "version") return undefined;
         if (!record || typeof record !== "object") return record;
         if (typeof record.studentId === "string") {
           record.studentName = studentName(record.studentId);
@@ -345,15 +346,7 @@ function workbook(data: ExportData) {
         const buckets = groups.get(e.studentId) || new Map<string, string[]>(),
           m = e.date.slice(0, 7) || "日期待确认",
           list = buckets.get(m) || [];
-        list.push(
-          [
-            e.date || e.rawDate || "日期待确认",
-            e.body,
-            e.source,
-          ]
-            .filter(Boolean)
-            .join("  "),
-        );
+        list.push([e.date, e.body, e.source].filter(Boolean).join("  "));
         buckets.set(m, list);
         groups.set(e.studentId, buckets);
       }
@@ -375,7 +368,6 @@ function workbook(data: ExportData) {
         "正文",
         "业务日期",
         "精度",
-        "原日期文字",
         "登记时刻",
         "来源",
         "作废",
@@ -387,7 +379,6 @@ function workbook(data: ExportData) {
         e.body,
         e.date,
         e.precision,
-        e.rawDate,
         e.recorded,
         e.source,
         e.voided ? "已作废" : "",
@@ -402,7 +393,6 @@ function workbook(data: ExportData) {
         "编号",
         "学生姓名",
         "服务编号",
-        "版本",
         "动作",
         "操作人",
         "时间",
@@ -415,7 +405,6 @@ function workbook(data: ExportData) {
         r.entity === "students" ? "" : r.entityId,
         studentName(r.studentId),
         r.serviceId,
-        r.version,
         r.action,
         r.actor,
         timeLabel(r.at),

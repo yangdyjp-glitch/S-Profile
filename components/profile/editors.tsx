@@ -608,7 +608,6 @@ export function EntryEditor({
             <input id={dateId} name="date" required={dateRequired} value={b.v.date}
               type={old?.precision === "month" && old.date === b.v.date ? "text" : "date"}
               onChange={(e) => b.set("date", e.currentTarget.value)} />
-            {old?.rawDate && <small>原日期文字 {old.rawDate}</small>}
           </div>
           <Text b={b} k="body" type="area" title="跟进内容" required />
         </div>

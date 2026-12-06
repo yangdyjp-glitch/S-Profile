@@ -407,7 +407,6 @@ export const labels: Record<string, string> = {
   active: "启用",
   aliases: "别名",
   missing: "历史待补字段",
-  rawDate: "原日期文字",
   source: "来源",
   precision: "日期精度",
   recorded: "登记时间",

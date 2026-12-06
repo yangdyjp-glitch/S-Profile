@@ -122,11 +122,12 @@ function Timeline({
         <div className="timeline">
           {shown.slice(0, limit).map((e) => (
             <article key={e.id}>
-              <div className="timeline-meta">
-                <strong>{e.date || e.rawDate || "日期待确认"}</strong>
-                <span>第 {e.version} 版</span>
-                {!e.serviceId && <span>历史记录 · 待确认所属服务</span>}
-              </div>
+              {(e.date || !e.serviceId) && (
+                <div className="timeline-meta">
+                  {e.date && <strong>{e.date}</strong>}
+                  {!e.serviceId && <span>历史记录 · 待确认所属服务</span>}
+                </div>
+              )}
               {e.body && <p>{e.body}</p>}
               <div className="actions end">
                 <button
@@ -232,7 +233,7 @@ function History({ type, id }: { type: "students" | "services"; id: string }) {
               <div>
                 <strong>{r.action}</strong>
                 <small>
-                  {r.actor} · {timeLabel(r.at)} · 第 {r.version} 版
+                  {r.actor} · {timeLabel(r.at)}
                 </small>
               </div>
               <ChevronDown size={16} />

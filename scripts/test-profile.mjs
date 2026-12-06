@@ -783,6 +783,7 @@ async function run() {
     const details = output.getWorksheet("记录明细");
     const columns = details.getRow(1).values;
     assert.ok(!columns.includes("原录入人"));
+    assert.ok(!columns.includes("原日期文字"));
     const detail = details.getSheetValues().find((r) => r?.[1] === april[0].id);
     assert.equal(detail[columns.indexOf("学生姓名")], "独立历史档案");
     assert.equal(detail[columns.indexOf("正文")], april[0].body);
@@ -790,11 +791,18 @@ async function run() {
     assert.equal(detail[columns.indexOf("来源")], april[0].source);
     const pendingDetail = details.getSheetValues().find((r) => r?.[1] === yearMissing.id);
     assert.equal(pendingDetail[columns.indexOf("正文")], yearMissing.body);
-    const monthly = logs.getSheetValues().find((r) => r?.[1] === "独立历史档案")[headers.indexOf("2024-04")];
+    const monthlyRows = logs.getSheetValues();
+    const pendingName = pendingDetail[columns.indexOf("学生姓名")];
+    const undatedColumn = headers.indexOf("日期待确认");
+    assert.ok(monthlyRows.some((r) => r?.[1] === pendingName &&
+      r[undatedColumn]?.split("\n\n").includes(yearMissing.body + "  " + yearMissing.source)));
+    const monthly = monthlyRows.find((r) => r?.[1] === "独立历史档案")[headers.indexOf("2024-04")];
     assert.match(monthly, /2024-04-15  早期进度（程）/u);
     assert.doesNotMatch(monthly, /作者未知|04\.15：/u);
     assert.ok(output.getWorksheet("来源单元格").rowCount > 10);
-    assert.ok(output.getWorksheet("历史变更").rowCount > 10);
+    const revisions = output.getWorksheet("历史变更");
+    assert.ok(revisions.rowCount > 10);
+    assert.ok(!revisions.getRow(1).values.includes("版本"));
   } finally {
     await worker.terminate();
   }

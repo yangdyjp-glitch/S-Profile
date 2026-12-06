@@ -1826,10 +1826,12 @@ select[name="progress"] option {
   overflow-wrap: anywhere;
 }
 .timeline article p {
-  grid-column: 1 / -1;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.45;
+}
+.timeline .timeline-meta + p {
+  grid-column: 1 / -1;
 }
 .timeline .actions {
   grid-column: -2 / -1;
@@ -1837,10 +1839,10 @@ select[name="progress"] option {
   gap: 6px;
 }
 @container (min-width: 30rem) {
-  .timeline article {
+  .timeline article:has(> .timeline-meta) {
     grid-template-columns: 8.5rem minmax(0, 1fr) max-content;
   }
-  .timeline article p {
+  .timeline .timeline-meta + p {
     grid-column: 2;
   }
 }
