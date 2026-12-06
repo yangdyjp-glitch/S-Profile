@@ -47,6 +47,7 @@ const RewardsPage = lazy(() => import("./rewards-page"));
 const StatisticsPage = lazy(() => import("./statistics-page"));
 const servicePages = ["services", "teaching", "crm-orders"];
 const detailSources = [...servicePages, "students", "statistics", "rewards"];
+type SiteAccess = { user: Account | null; canSetup: boolean; canViewCrmOrders: boolean; workspace?: WorkspaceUpdate };
 const nav = [
   { key: "services", name: "服务工作台", en: "Services", icon: LayoutDashboard },
   { key: "students", name: "学生档案", en: "Students", icon: UsersRound },
@@ -58,6 +59,7 @@ const nav = [
 export default function Site() {
   const [user, setUser] = useState<Account | null>(null),
     [canSetup, setCan] = useState(false),
+    [canViewCrmOrders, setCanViewCrmOrders] = useState(false),
     [w, setW] = useState<Workspace>(emptyWorkspace),
     [loaded, setLoaded] = useState(false),
     [checking, setChecking] = useState(true),
@@ -165,6 +167,7 @@ export default function Site() {
     setMenu(false);
     setProfile(false);
     setCan(false);
+    setCanViewCrmOrders(false);
     setFilters(defaultFilters);
     setStudentQuery("");
     setStudentListPage(1);
@@ -175,13 +178,14 @@ export default function Site() {
     const generation = session.current;
     setError("");
     try {
-      const a = await request<{ user: Account | null; canSetup: boolean; workspace?: WorkspaceUpdate }>("access?workspace=1");
+      const a = await request<SiteAccess>("access?workspace=1");
       if (session.current !== generation) return;
       if (!a.user && usesTyai()) {
         openTyaiLogin();
         return;
       }
       setCan(a.canSetup);
+      setCanViewCrmOrders(a.canViewCrmOrders === true);
       setUser(a.user);
       if (a.workspace) apply(a.workspace, null, generation);
       else if (a.user) await refresh();
@@ -229,13 +233,39 @@ export default function Site() {
   }, [access, clear]);
   useEffect(() => {
     if (!user) return;
-    const focus = () => {
-      if (document.visibilityState === "visible")
-        refresh().catch((e) => setError(e.message));
+    let sequence = 0;
+    const checkCrmAccess = async () => {
+      if (!usesTyai() || document.visibilityState !== "visible") return;
+      const current = ++sequence;
+      const allowed = await request<SiteAccess>("access")
+        .then(a => a.user?.id === user.id && a.canViewCrmOrders === true)
+        .catch(() => false);
+      if (current === sequence) setCanViewCrmOrders(allowed);
     };
+    const denied = () => {
+      sequence++;
+      setCanViewCrmOrders(false);
+    };
+    const focus = () => {
+      if (document.visibilityState === "visible") {
+        refresh().catch((e) => setError(e.message));
+        void checkCrmAccess();
+      }
+    };
+    const timer = usesTyai() ? window.setInterval(checkCrmAccess, 30000) : undefined;
     window.addEventListener("focus", focus);
-    return () => window.removeEventListener("focus", focus);
+    window.addEventListener("profile-crm-access-denied", denied);
+    return () => {
+      sequence++;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("profile-crm-access-denied", denied);
+    };
   }, [user, refresh]);
+  const blockedOrderRoute = !!user && !canViewCrmOrders && route.split("/")[0] === "crm-orders";
+  useEffect(() => {
+    if (blockedOrderRoute) window.location.replace("#services");
+  }, [blockedOrderRoute]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => notice(""), 3500);
@@ -273,7 +303,7 @@ export default function Site() {
     return <Empty title={error || "正在前往 TYAI 登录"} action={<a className="btn" href="/">返回 TYAI 工作台</a>} />;
   if (!user || !site)
     return <Login canSetup={canSetup} refresh={access} accessError={error} />;
-  const [page, id, child, selectedServiceId] = route.split("/"),
+  const [page, id, child, selectedServiceId] = (blockedOrderRoute ? "services" : route).split("/"),
     adminImports = route === adminImportsRoute && user.role === "admin",
     studentDetail = page === "student" || page === "service",
     legacyService = page === "service" ? w.services.find((s) => s.id === id) : undefined,
@@ -383,7 +413,8 @@ export default function Site() {
             </button>
             <ErrorBox message={error} />
             {loaded && servicePages.includes(page) && <nav aria-label="服务类型" className="segmented">
-              {[["services","申请服务"],["teaching","授课服务"],["crm-orders","CRM 签约订单"]].map(([p,label]) =>
+              {[["services","申请服务"],["teaching","授课服务"],["crm-orders","CRM 签约订单"]]
+                .filter(([p]) => p !== "crm-orders" || canViewCrmOrders).map(([p,label]) =>
                 <button key={p} className={p===page ? "selected" : ""} aria-current={p===page ? "page" : undefined} onClick={()=>go(p)}>{label}</button>)}
             </nav>}
             {!loaded ? (
@@ -438,7 +469,7 @@ export default function Site() {
           </main>
         </div>
       </div>
-      {view && <Dialog view={view} close={() => setView(null)} />}{" "}
+      {view && !blockedOrderRoute && <Dialog view={view} close={() => setView(null)} />}{" "}
       {toast && (
         <div role="status" className="toast">
           {toast}

@@ -6,7 +6,7 @@ import {
   setupAvailable,
 } from "./auth";
 import { business } from "./business";
-import { attachCrmOrder, crmOrders } from "./crm-orders";
+import { attachCrmOrder, canViewCrmOrders, crmOrders } from "./crm-orders";
 import {
   automatic,
   batches,
@@ -47,7 +47,7 @@ export async function api(
   request: Request,
   env: Cloudflare.Env,
   isSetupOwner?: boolean,
-  portalMember?: Account,
+  portal?: { member: Account; crmLocalId?: string },
 ) {
   try {
     const url = new URL(request.url),
@@ -66,7 +66,7 @@ export async function api(
     )
       throw new Problem(403, "请求来源无效，请刷新后再试");
     const auth = authentication(env, url.origin);
-    if (portalMember && (section === "auth" || section === "setup" || (section === "admin" && key === "users")))
+    if (portal && (section === "auth" || section === "setup" || (section === "admin" && key === "users")))
       throw new Problem(403, "请在 TYAI 管理账号和密码");
     if (section === "auth") {
       const path = p.slice(1).join("/");
@@ -118,15 +118,21 @@ export async function api(
       return json(
         await bootstrap(request, env, auth, key, await body(), isSetupOwner),
       );
-    const actor = portalMember || await member(auth, request.headers);
+    const actor = portal?.member || await member(auth, request.headers);
     if (section === "access" && method === "GET")
       return json({
         user: actor,
+        canViewCrmOrders: await canViewCrmOrders(db, portal?.crmLocalId).catch(() => false),
         canSetup: !actor && (await setupAvailable(request, env, isSetupOwner)),
         ...(actor && url.searchParams.get("workspace") === "1"
           ? { workspace: await workspaceUpdate(db, null) } : {}),
       });
     if (!actor) throw new Problem(401, "请先使用内部账号登录");
+    const requireCrmAccess = async () => {
+      if (!await canViewCrmOrders(db, portal?.crmLocalId))
+        throw new Problem(403, "签约订单需要同时拥有 S Profile 和 CRM 权限", "crmOrderNo");
+    };
+    if (section === "crm-orders") await requireCrmAccess();
     if (section === "crm-orders" && method === "GET") return json(await crmOrders(db, key));
     if (section === "crm-orders" && key && child === "link" && method === "POST") {
       const input = await body();
@@ -222,6 +228,8 @@ export async function api(
       throw new Problem(404, "接口不存在");
     }
     const input = await body();
+    const creatingFromOrder = section === "services" && !key && method === "POST" && Boolean(input.crmOrderNo);
+    if (creatingFromOrder) await requireCrmAccess();
     return json(
       await commit(
         db,
@@ -231,7 +239,7 @@ export async function api(
         input,
         async () => {
           const plan = await business(db, actor, method, p, input);
-          if (input.crmOrderNo && section === "services" && !key && method === "POST")
+          if (creatingFromOrder)
             plan.sql.push(await attachCrmOrder(db, input, plan.result.id, actor.name, true));
           return plan;
         },

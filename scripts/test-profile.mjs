@@ -217,6 +217,14 @@ async function run() {
   const memberCookie = cookie;
   const sessionWorkspace = await call("access?workspace=1");
   assert.equal(sessionWorkspace.user.id, staff.id);
+  assert.equal(sessionWorkspace.canViewCrmOrders, false);
+  for (const local of [memberCookie, adminCookie]) {
+    const denied = { cookie: local, status: 403 };
+    await call("crm-orders", "GET", undefined, denied);
+    await call("crm-orders/DD000001", "GET", undefined, denied);
+    await call("crm-orders/DD000001/link", "POST", { serviceId: "sample" }, denied);
+    await call("services", "POST", { crmOrderNo: "DD000001" }, denied);
+  }
   const initial = sessionWorkspace.workspace;
   assert.equal(initial.full, true);
   assert.equal(initial.data.catalogs.length, 34);

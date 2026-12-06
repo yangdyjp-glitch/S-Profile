@@ -68,6 +68,8 @@ export async function request<T = any>(
   });
   const v: any = await r.json().catch(() => ({ message: "服务器响应异常" }));
   if (!r.ok) {
+    if (r.status === 403 && (v.field === "crmOrderNo" || url.split("/")[0] === "crm-orders"))
+      window.dispatchEvent(new Event("profile-crm-access-denied"));
     if (r.status === 401 && usesTyai()) openTyaiLogin();
     if (r.status === 401 && !url.startsWith("auth/"))
       window.dispatchEvent(new Event("profile-session-expired"));

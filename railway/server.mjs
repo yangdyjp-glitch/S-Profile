@@ -83,7 +83,10 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
       duplex: "half",
     });
     if(!claim)return api(request, bindings, isOwner);
-    try { return api(request,bindings,false,await profileIdentity(storage.DB,claim)); }
+    try {
+      const member=await profileIdentity(storage.DB,claim);
+      return api(request,bindings,false,{member,crmLocalId:claim.crmLocalId});
+    }
     catch(error){if(error.status)return c.json({error:error.message},error.status);throw error;}
   });
   app.use("*", async (c, next) => {

@@ -22,6 +22,15 @@ export function orderChannel(order: CrmOrder, catalogs: Catalog[]) {
 export function studentNameKey(value: string) {
   return value.normalize("NFKC").replace(/\([^()]*\)\s*$/, "").replace(/\s/g, "").toLowerCase();
 }
+export async function canViewCrmOrders(db: D1Database, crmLocalId?: string) {
+  if (!crmLocalId || !/^[1-9]\d*$/.test(crmLocalId)) return false;
+  try {
+    return await db.prepare("SELECT crm.profile_account_active(?) AS active")
+      .bind(crmLocalId).first<boolean>("active") === true;
+  } catch {
+    throw new Problem(503, "暂时无法核对 CRM 权限，请稍后重试");
+  }
+}
 export async function crmOrders(db: D1Database, no?: string) {
   try {
     const q = no ? " WHERE order_no=?" : " ORDER BY signed_day DESC, order_no DESC";
