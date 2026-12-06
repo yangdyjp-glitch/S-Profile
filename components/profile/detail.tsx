@@ -317,23 +317,43 @@ function Applications({ s }: { s: Service }) {
       {apps.length ? (
         <div className="record-list">
           {apps.map((a) => (
-            <article key={a.id}>
-              <div className="record-title">
-                <span className="record-icon">
-                  <GraduationCap size={20} />
-                </span>
-                <div>
-                  <h4>{cat(a.school)}</h4>
-                  <small>
-                    <ProjectNames names={cat(a.project)} />
-                    {a.program ? " · " + a.program : ""}
-                  </small>
+            <article className="application-card" key={a.id}>
+              <header className="record-title">
+                <div className="application-school">
+                  <span className="record-icon">
+                    <GraduationCap size={20} />
+                  </span>
+                  <div>
+                    <h4>{cat(a.school)}</h4>
+                    <small>
+                      <ProjectNames names={cat(a.project)} />
+                      {a.program ? " · " + a.program : ""}
+                    </small>
+                  </div>
                 </div>
                 <span className={"tag " + (a.admitted ? "positive" : "")}>
                   {a.admitted ? "正式合格" : "未登记合格"}
                 </span>
                 {a.final && <span className="tag amber">最终选择</span>}
-              </div>
+                <div className="actions">
+                  <button
+                    className="row-action edit"
+                    onClick={() =>
+                      open("编辑学校申请", <SchoolEditor old={a} s={s} />, true)
+                    }
+                  >
+                    编辑申请
+                  </button>
+                  <button
+                    className="row-action deactivate"
+                    onClick={() =>
+                      open("作废学校申请", <SchoolEditor old={a} s={s} voiding />)
+                    }
+                  >
+                    作废
+                  </button>
+                </div>
+              </header>
               <Facts
                 values={[
                   ["学校入学时间", a.intake || "待定"],
@@ -355,24 +375,6 @@ function Applications({ s }: { s: Service }) {
                     : []),
                 ]}
               />
-              <div className="actions end">
-                <button
-                  className="row-action edit"
-                  onClick={() =>
-                    open("编辑学校申请", <SchoolEditor old={a} s={s} />, true)
-                  }
-                >
-                  编辑申请
-                </button>
-                <button
-                  className="row-action deactivate"
-                  onClick={() =>
-                    open("作废学校申请", <SchoolEditor old={a} s={s} voiding />)
-                  }
-                >
-                  作废
-                </button>
-              </div>
             </article>
           ))}
         </div>

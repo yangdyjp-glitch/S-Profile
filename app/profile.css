@@ -1766,8 +1766,36 @@ select[name="progress"] option {
 .record-list article > .row-name {
   margin-left: 10px;
 }
-.record-list .facts {
-  padding: 13px 0;
+.record-list > .application-card {
+  padding-block: 6px;
+}
+.application-card .record-title {
+  row-gap: 4px;
+}
+.application-school {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+}
+.application-card .actions {
+  margin-inline-start: auto;
+}
+.application-card > .facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 4px 12px;
+  margin-block-start: 4px;
+  padding: 0;
+}
+.application-card > .facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+}
+.application-card > .facts dd {
+  margin: 0;
 }
 .timeline {
   padding-top: 0;
