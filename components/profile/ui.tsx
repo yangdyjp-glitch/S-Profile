@@ -18,6 +18,7 @@ import {
   labelOf,
   labels,
   phases,
+  serviceLabel,
   retiredProgress,
   upcomingIntakes,
   type Account,
@@ -274,7 +275,7 @@ export function FormShell({
                   .map((k) => (
                     <div key={k}>
                       <dt>{labels[k]}</dt>
-                      <dd>{displayField(k, r[k], w.catalogs)}</dd>
+                      <dd>{displayField(k, r[k], w)}</dd>
                     </div>
                   ))}
               </dl>
@@ -325,12 +326,17 @@ export function display(v: unknown, items: Catalog[]): string {
     phases[v as keyof typeof phases] || String(v),
   );
 }
-export function displayField(key: string, value: unknown, items: Catalog[]): ReactNode {
+export function displayField(key: string, value: unknown, w: Workspace): ReactNode {
+  if (key === "serviceId") {
+    if (!value) return "未关联";
+    const service = w.services.find(s => s.id === value);
+    return service ? serviceLabel(service, w.catalogs) : "服务资料待补";
+  }
   if (key === "projects" || key === "project") {
     const ids = Array.isArray(value) ? value : [value];
-    return <ProjectNames names={ids.map((id) => display(id, items))} />;
+    return <ProjectNames names={ids.map((id) => display(id, w.catalogs))} />;
   }
-  return display(value, items);
+  return display(value, w.catalogs);
 }
 export function Field({
   label,

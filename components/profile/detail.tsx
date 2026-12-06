@@ -15,7 +15,7 @@ import {
   newestEntries,
   orderedApps,
   phases,
-  servicePhaseLabel,
+  serviceLabel,
   timeLabel,
   type EntryKind,
   type Revision,
@@ -238,14 +238,15 @@ function History({ type, id }: { type: "students" | "services"; id: string }) {
               <ChevronDown size={16} />
             </summary>
             <div className="history-content">
-              {r.entity !== "students" && <small>{r.entityId}</small>}
+              {r.entity !== "students" && <small>{r.entity === "services"
+                ? displayField("serviceId", r.entityId, w) : r.entityId}</small>}
               {keys.map((k) => (
                 <div className="history-diff" key={k}>
                   <b>{labels[k]}</b>
                   {r.before && (
-                    <span>原值 {displayField(k, before[k], w.catalogs)}</span>
+                    <span>原值 {displayField(k, before[k], w)}</span>
                   )}
-                  <span>现值 {displayField(k, after[k], w.catalogs)}</span>
+                  <span>现值 {displayField(k, after[k], w)}</span>
                 </div>
               ))}
               {!keys.length && <p>关联记录已更新。</p>}
@@ -475,7 +476,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
       b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
     return services.map((service) => {
       const projects = service.projects.map((p) => labelOf(w.catalogs, p));
-      const label = service.serviceType === "teaching" ? "授课 · " + servicePhaseLabel(service) : [
+      const label = service.serviceType === "teaching" ? serviceLabel(service, w.catalogs) : [
         projects.join("、") || "合同项目待补", service.targets.join("、") || "目标待补",
         phases[service.phase], service.major,
       ].filter(Boolean).join(" · ");
@@ -570,8 +571,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
                   {!s && <option value="" disabled>请选择该生的服务</option>}
                   {choices.map((choice) => (
                     <option key={choice.service.id} value={choice.service.id}>
-                      {choice.label}{choices.some((other) => other !== choice && other.label === choice.label)
-                        ? " · " + choice.service.id : ""}
+                      {choice.label}
                     </option>
                   ))}
                 </select>

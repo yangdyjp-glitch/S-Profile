@@ -350,6 +350,15 @@ export const currentClosure = (s: Service) =>
   [...s.closures].reverse().find((c) => !c.undone);
 export const labelOf = (list: Catalog[], id: string, fallback = "待补") =>
   list.find((c) => c.id === id)?.name || fallback;
+export function serviceLabel(service: Service, catalogs: Catalog[]): string {
+  const phase = servicePhaseLabel(service);
+  if (service.serviceType === "teaching") {
+    const duration = service.teaching && durationLabel(service.teaching.totalMinutes);
+    return ["授课", duration, phase].filter(Boolean).join(" · ");
+  }
+  const projects = service.projects.map(id => labelOf(catalogs, id)).join("、");
+  return [projects, phase].filter(Boolean).join(" · ");
+}
 export const catalogOptionLabel = (c: Catalog) => c.deleted ? c.name + "（已删除）" : c.name;
 export const labels: Record<string, string> = {
   name: "学生姓名",
@@ -402,7 +411,7 @@ export const labels: Record<string, string> = {
   source: "来源",
   precision: "日期精度",
   recorded: "登记时间",
-  serviceId: "服务编号",
+  serviceId: "所属服务",
 };
 export const orderedApps = (list: Application[]) =>
   [...list].sort(

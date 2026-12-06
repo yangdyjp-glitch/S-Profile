@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
-import { durationLabel, labelOf, servicePhaseLabel, type Service } from "../../lib/profile/model";
+import { serviceLabel, type Service } from "../../lib/profile/model";
 import { ServiceEditor } from "./editors";
 import { TeachingEditor } from "./teaching";
 import { Empty, ErrorBox, FormShell, request, Select, studentPath, useSite, useValues } from "./ui";
@@ -28,10 +28,6 @@ export function CrmOrders({ no }: { no?: string }) {
     return () => { active=false; };
   }, [no,revision]);
   useEffect(() => { window.addEventListener("focus",refresh); return () => window.removeEventListener("focus",refresh); }, [refresh]);
-  function serviceLabel(s: Service) {
-    return (s.serviceType === "teaching" ? "授课 · " + durationLabel(s.teaching!.totalMinutes) : s.projects.map(id=>labelOf(w.catalogs,id)).join("、"))
-      + " · " + servicePhaseLabel(s) + " · " + s.id.slice(-6);
-  }
   const list = (rows || []).filter(o => (o.order_no + o.student_name + o.product).includes(q.trim()));
   return <><PageHead title="CRM 签约订单" actions={<button className="btn" onClick={refresh}>刷新订单</button>} />
     <ErrorBox message={error}/><section className="panel"><div className="section-pad actions">
@@ -44,10 +40,10 @@ export function CrmOrders({ no }: { no?: string }) {
           const students = w.students.filter(s=>studentNameKey(s.name)===studentNameKey(o.student_name));
           const candidates: [Service,string][] = w.services.filter(s => students.some(st=>st.id===s.studentId)
             && !o.service_ids.includes(s.id) && (o.category!=="申请" || s.serviceType!=="teaching")
-            && (o.category!=="授课" || s.serviceType==="teaching")).map(s=>[s,serviceLabel(s)]);
+            && (o.category!=="授课" || s.serviceType==="teaching")).map(s=>[s,serviceLabel(s,w.catalogs)]);
           return <tr key={o.order_no}><td>{o.student_name}</td><td>{o.order_no}<br/><small>{o.signed_day}</small></td>
             <td>{o.product}</td><td>{o.channel || "—"}</td><td>{linked.length ? linked.map(s=>
-              <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceLabel(s)}</button></div>) : "待关联"}</td>
+              <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceLabel(s,w.catalogs)}</button></div>) : "待关联"}</td>
             <td><div className="actions">{!!candidates.length && <button className="btn" onClick={()=>
               open("关联已有服务",<LinkOrder order={o} choices={candidates} after={refresh} />)}>关联已有服务</button>}
             {!o.service_ids.length && o.category!=="授课" && <button className="btn" onClick={()=>open("由订单建立申请服务",<ServiceEditor order={o} />,true)}>新建申请服务</button>}

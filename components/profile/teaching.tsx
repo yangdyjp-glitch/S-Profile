@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { durationLabel, labelOf, servicePhaseLabel, taughtMinutes, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
+import { durationLabel, serviceLabel, servicePhaseLabel, taughtMinutes, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
 import { ServiceEditor, StudentEditor } from "./editors";
 import { Empty, Facts, FormShell, Section, Select, studentPath, Text, useSite, useValues } from "./ui";
@@ -73,8 +73,7 @@ export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
   </>} />
   <div className="stack"><Section title="授课服务" action={siblings.length > 1 && <select aria-label="切换服务" className="compact" value={s.id}
     onChange={e => go(studentPath(st.id, e.target.value))}>{siblings.map(item => <option key={item.id} value={item.id}>
-      {item.serviceType === "teaching" ? "授课 · " + durationLabel(item.teaching!.totalMinutes) : item.projects.map(id => labelOf(w.catalogs,id)).join("、")}
-      {" · " + servicePhaseLabel(item) + " · " + item.id.slice(-6)}</option>)}</select>}>
+      {serviceLabel(item, w.catalogs)}</option>)}</select>}>
     <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "授课总时长", durationLabel(t.totalMinutes) ],
       [ "已授课时长", durationLabel(used) ],[ "剩余时长", durationLabel(t.totalMinutes-used) ]]} />
     <div className="section-pad actions"><button className="btn" onClick={() => open("调整授课时长",<TeachingEditor old={s} />)}>调整时长</button>

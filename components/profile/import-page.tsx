@@ -7,6 +7,7 @@ import {
   entryKinds,
   labels,
   phases,
+  serviceLabel,
   timeLabel,
 } from "../../lib/profile/model";
 import type { Batch, Source } from "../../lib/profile/excel-model";
@@ -218,7 +219,7 @@ function ResolveForm({ row, done }: { row: Source; done: () => void }) {
                       .filter((s) => s.studentId === b.v.studentId)
                       .map((s) => [
                         s.id,
-                        phases[s.phase] + " · " + (s.major || s.id),
+                        s.major ? phases[s.phase] + " · " + s.major : serviceLabel(s, w.catalogs),
                       ])}
                   />
                   <label className="checkbox-line">
