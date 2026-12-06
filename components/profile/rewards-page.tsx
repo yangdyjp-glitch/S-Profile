@@ -18,7 +18,7 @@ export default function RewardsPage() {
   const rows = useMemo(() => {
     const students = new Map(w.students.map((s) => [s.id, s]));
     const names = new Map(w.catalogs.map((c) => [c.id, c.name]));
-    return w.services.map((service) => {
+    return w.services.filter(service => service.serviceType !== "teaching").map((service) => {
       const student = students.get(service.studentId);
       const rewards = rewardRoles.map((role) => {
         const saved = service.rewards[role];

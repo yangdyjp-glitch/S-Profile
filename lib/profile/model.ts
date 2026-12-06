@@ -29,7 +29,7 @@ export const initialCatalogs: Record<Kind, string[]> = {
     "大连行知",
     "京都行知",
     "西安华唯",
-    "深圳翼丰",
+    "深圳言叶桥",
     "广州行知",
     "广西昭延",
     "上海灏陆",
@@ -156,6 +156,8 @@ export interface Reward {
   confirmed: boolean;
 }
 export interface Service extends Row {
+  serviceType?: "application" | "teaching";
+  teaching?: Teaching;
   studentId: string;
   phase: Phase;
   channel: string;
@@ -195,6 +197,7 @@ export interface Application extends Row {
 }
 export interface Entry extends Row {
   studentId: string;
+  serviceId?: string;
   kind: EntryKind;
   body: string;
   date: string;
@@ -204,6 +207,28 @@ export interface Entry extends Row {
   voided: boolean;
   source: string;
 }
+export interface Lesson {
+  id: string;
+  date: string;
+  minutes: number;
+  teacher: string;
+  body: string;
+  voided: boolean;
+}
+export interface Teaching {
+  totalMinutes: number;
+  openingMinutes: number;
+  lessons: Lesson[];
+}
+export function taughtMinutes(t: Teaching) {
+  return t.openingMinutes + t.lessons.reduce((sum, l) => sum + (l.voided ? 0 : l.minutes), 0);
+}
+export function durationLabel(minutes: number) {
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  return rest ? (hours ? hours + "小时" : "") + rest + "分钟" : hours + "小时";
+}
+export const servicePhaseLabel = (s: Service) => s.serviceType === "teaching"
+  ? s.phase === "completed" ? "结束授课" : "正在授课" : phases[s.phase];
 export interface Catalog extends Row {
   kind: Kind;
   name: string;

@@ -41,6 +41,7 @@ import {
   validateStudent,
 } from "./validation";
 import { all, bump, catalogItem, expect, meta, one, record, serviceEditContext, type Input } from "./store";
+import { editTeaching, teachingHours } from "./teaching";
 export interface Plan {
   sql: D1PreparedStatement[];
   result: { id: string; studentId?: string; serviceId?: string };
@@ -233,6 +234,8 @@ export async function business(
     (section === "students" && child === "services" && method === "POST")
   ) {
     const studentId = section === "students" ? key : string(input.studentId);
+    const payload = object(input.service ?? input);
+    const teaching = payload.serviceType === "teaching";
     const [existing, list] = await Promise.all([
       studentId ? one<Student>(db, "students", studentId) : null,
       all<Catalog>(db, "catalogs"),
@@ -246,12 +249,12 @@ export async function business(
         ...fields(emptyStudent, object(input.student)),
       };
       syncStudentLanguage(st);
+      if (teaching) st.missing = ["location", "orderMonth"].filter(k => !st[k as "location" | "orderMonth"]);
       validateStudent(st, list);
       sql.push(
         ...record(db, "students", null, st, actor, "建立学生档案", st.id),
       );
     }
-    const payload = object(input.service ?? input);
     const s: Service = {
       ...meta(id("SV")),
       studentId: st.id,
@@ -261,6 +264,14 @@ export async function business(
       closures: [],
       rewards: {},
     };
+    if (teaching) {
+      if (input.phase && input.phase !== "progress") fail("phase", "新建授课服务从正在授课开始");
+      s.serviceType = "teaching";
+      s.teaching = teachingHours(payload);
+      reference(list, "channel", s.channel, "channel");
+      sql.push(...record(db, "services", null, s, actor, "建立授课服务", st.id, s.id));
+      return { sql, result: { id: s.id, studentId: st.id, serviceId: s.id } };
+    }
     s.targets.sort();
     initializeCurrentTargets(s);
     const apps = (
@@ -311,6 +322,11 @@ export async function business(
     expect(old, oldApp ? input.serviceVersion : input.expectedVersion);
     const s = bump(old);
     let action = "";
+    if (s.serviceType === "teaching") {
+      if (section !== "services") fail("serviceType", "授课服务没有学校申请");
+      action = editTeaching(s, p, method, input, actor);
+      return { sql: record(db, "services", old, s, actor, action, s.studentId, s.id), result: { id: s.id, serviceId: s.id } };
+    }
     if ((section === "services" && child === "applications") || oldApp) {
       if (oldApp) {
         expect(oldApp, input.expectedVersion);
@@ -394,6 +410,16 @@ export async function business(
     }
     const sid = old?.studentId || key;
     if (!old) await one<Student>(db, "students", sid);
+    let linked = old?.serviceId || string(input.serviceId);
+    if (!linked && !old) {
+      const candidates = (await all<Service>(db, "services", "WHERE student_id=?", [sid])).filter(s => s.serviceType !== "teaching");
+      if (candidates.length > 1) fail("serviceId", "请选择这条跟进所属的申请服务");
+      linked = candidates[0]?.id || "";
+    }
+    if (linked) {
+      const svc = await one<Service>(db, "services", linked);
+      if (svc.studentId !== sid || svc.serviceType === "teaching") fail("serviceId", "请选择该生的申请服务");
+    }
     const e: Entry = old
       ? bump(old)
       : {
@@ -408,6 +434,7 @@ export async function business(
           voided: false,
           source: "",
         };
+    if (linked) e.serviceId = linked;
     if (child === "void" && old) e.voided = true;
     else {
       e.body = string(input.body ?? e.body);
@@ -428,6 +455,7 @@ export async function business(
       actor,
       e.voided ? "作废记录" : old ? "修改记录" : "新增" + entryKinds[e.kind],
       sid,
+      linked,
     );
     return { sql, result: { id: e.id, studentId: sid } };
   }

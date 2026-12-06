@@ -42,6 +42,7 @@ export function studentStatistics(
   const submittedServices = new Set(data.applications.filter((a) => !a.voided && a.school.trim()).map((a) => a.serviceId));
   const usedStaff = new Set<string>(), usedProjects = new Set<string>();
   const records = data.services.flatMap((service) => {
+    if (service.serviceType === "teaching") return [];
     const student = students.get(service.studentId);
     const completed = service.phase === "completed";
     if (!student || (scope === "active" && completed) || (scope === "completed" && !completed)) return [];

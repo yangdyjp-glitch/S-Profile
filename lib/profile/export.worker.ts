@@ -10,6 +10,8 @@ import {
   languageStatus,
   newestEntries,
   phases,
+  servicePhaseLabel,
+  taughtMinutes,
   timeLabel,
   type Service,
 } from "./model";
@@ -129,7 +131,8 @@ function workbook(data: ExportData) {
   }
   const latest = new Map<string, string>();
   for (const e of newestEntries(data.entries.filter((e) => !e.voided))) {
-    const key = e.studentId + "|" + e.kind;
+    if (!e.serviceId) continue;
+    const key = e.serviceId + "|" + e.kind;
     if (!latest.has(key)) latest.set(key, e.body);
   }
   const serviceTable = (name: string, rows: Service[]) =>
@@ -204,8 +207,8 @@ function workbook(data: ExportData) {
               (a) => cat(a.school) + " · " + cat(a.project) + " " + a.program,
             )
             .join("\n"),
-          latest.get(s.studentId + "|progress"),
-          latest.get(s.studentId + "|application"),
+          latest.get(s.id + "|progress"),
+          latest.get(s.id + "|application"),
           cat(s.rewards.teacher?.recipient || ""),
           s.rewards.teacher?.month,
           cat(s.rewards.manager?.recipient || ""),
@@ -255,8 +258,15 @@ function workbook(data: ExportData) {
     for (const [key, name] of Object.entries(phases))
       serviceTable(
         name,
-        data.services.filter((s) => s.phase === key),
+        data.services.filter((s) => s.serviceType !== "teaching" && s.phase === key),
       );
+    const teaching = data.services.filter(s => s.serviceType === "teaching" && s.teaching);
+    if (teaching.length) {
+      table("授课服务", ["服务编号","姓名","授课状态","总时长（分钟）","已授（分钟）","剩余（分钟）"],
+        teaching.map(s => [s.id,studentName(s.studentId),servicePhaseLabel(s),s.teaching!.totalMinutes,taughtMinutes(s.teaching!),s.teaching!.totalMinutes-taughtMinutes(s.teaching!)]));
+      table("授课总结", ["服务编号","姓名","日期","老师","时长（分钟）","授课总结","状态"],
+        teaching.flatMap(s => s.teaching!.lessons.map(l => [s.id,studentName(s.studentId),l.date,l.teacher,l.minutes,l.body,l.voided?"已作废":"有效"])));
+    }
     table(
       "学生档案",
       [

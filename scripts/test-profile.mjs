@@ -495,16 +495,22 @@ async function run() {
   }
   const long = "=原样公式文本 " + "文字🌿".repeat(10000) + "\n".repeat(280);
   const first = await call("students/" + sid + "/entries", "POST", {
+    serviceId: vid,
     kind: "progress",
     date: "2024-04-15",
     body: long + "末尾",
   });
   await call("students/" + sid + "/entries", "POST", {
+    serviceId: vid,
     kind: "progress",
     date: "2025-04-15",
     body: "年度记录",
   });
+  await call("students/" + sid + "/entries", "POST", {
+    serviceId: second.id, kind: "progress", date: "2025-04-15", body: "另一份服务的单独跟进",
+  });
   const log = await call("students/" + sid + "/entries", "POST", {
+    serviceId: vid,
     kind: "application",
     date: "2025-04-16",
     body: "原文待核",
@@ -698,7 +704,7 @@ async function run() {
   assert.equal(exp.imports.length, 1);
   const filtered = await call("exports", "POST", {
     scope: "filtered",
-    filters: { phase: "progress", q: "年度记录", sort: "target", sortDirection: "descending" },
+    filters: { phase: "progress", q: "另一份服务的单独跟进", sort: "target", sortDirection: "descending" },
   });
   assert.deepEqual(filtered.services.map((s) => s.id), [second.id]);
   const admittedList = await call("exports", "POST", {
@@ -870,6 +876,31 @@ async function run() {
   assert.equal((await call("access")).user.id, staff.id);
   const renewed = cookie;
   cookie = adminCookie;
+  const teaching = await call("services","POST",{ student: {name:"课次验收"}, service: {serviceType:"teaching",totalMinutes:180,openingMinutes:30} });
+  const coursePath = "services/"+teaching.id;
+  const lessonBody = {date:"2026-01-01",minutes:45,body:"第一节课总结",expectedVersion:1};
+  const lessonKey = {key:randomUUID()};
+  await call(coursePath+"/lessons","POST",lessonBody,lessonKey);
+  await call(coursePath+"/lessons","POST",lessonBody,lessonKey);
+  const course = await call(coursePath);
+  assert.equal(course.teaching.lessons.length,1);
+  assert.equal(course.teaching.lessons[0].teacher,(await call("access")).user.name);
+  const lessonPath = coursePath+"/lessons/"+course.teaching.lessons[0].id;
+  await call(lessonPath,"PATCH",{minutes:200,expectedVersion:2},{status:422});
+  await call(lessonPath,"PATCH",{minutes:60,body:"本节更正",expectedVersion:2});
+  await call(coursePath+"/actions/pause","POST",{expectedVersion:3},{status:422});
+  await call(coursePath+"/actions/finish-teaching","POST",{expectedVersion:3});
+  await call(coursePath+"/lessons","POST",{...lessonBody,expectedVersion:4},{status:422});
+  await call(lessonPath+"/void","POST",{expectedVersion:4});
+  await call(coursePath+"/actions/resume-teaching","POST",{expectedVersion:5});
+  const finalCourse = await call(coursePath);
+  assert.equal(finalCourse.teaching.lessons[0].voided,true);
+  assert.equal(finalCourse.phase,"progress");
+  const existingNotes = "students/"+sid+"/entries";
+  await call(existingNotes,"POST",{kind:"progress",body:"须选择服务"},{status:422});
+  await call(existingNotes,"POST",{kind:"progress",serviceId:teaching.id,body:"应拒绝"},{status:422});
+  const scoped = await call(existingNotes,"POST",{kind:"progress",serviceId:second.id,body:"只属于第二份服务"});
+  assert.equal((await call("entries/"+scoped.id)).serviceId,second.id);
   await call("admin/users/" + staff.id, "PATCH", { action: "disable" });
   await call("workspace", "GET", undefined, { cookie: renewed, status: 401 });
   await call(

@@ -26,6 +26,8 @@ import { logoutTyai, openTyaiLogin, usesTyai } from "../../lib/profile/portal";
 import { mergeWorkspace, type WorkspaceUpdate } from "../../lib/profile/sync";
 import { Accounts, CatalogPage } from "./admin";
 import { StudentDetail } from "./detail";
+import { TeachingWorkbench } from "./teaching";
+import { CrmOrders } from "./crm-orders";
 import { PasswordEditor } from "./editors";
 import { Login } from "./login";
 import {
@@ -43,7 +45,8 @@ const adminImportsRoute = "admin/imports";
 const ImportPage = lazy(() => import("./import-page"));
 const RewardsPage = lazy(() => import("./rewards-page"));
 const StatisticsPage = lazy(() => import("./statistics-page"));
-const detailSources = ["services", "students", "statistics", "rewards"];
+const servicePages = ["services", "teaching", "crm-orders"];
+const detailSources = [...servicePages, "students", "statistics", "rewards"];
 const nav = [
   { key: "services", name: "服务工作台", en: "Services", icon: LayoutDashboard },
   { key: "students", name: "学生档案", en: "Students", icon: UsersRound },
@@ -274,7 +277,8 @@ export default function Site() {
     adminImports = route === adminImportsRoute && user.role === "admin",
     studentDetail = page === "student" || page === "service",
     legacyService = page === "service" ? w.services.find((s) => s.id === id) : undefined,
-    active = studentDetail ? detailList : page;
+    section = studentDetail ? detailList : page,
+    active = servicePages.includes(section) ? "services" : section;
   return (
     <SiteContext.Provider value={site}>
       <div className="shell">
@@ -378,10 +382,18 @@ export default function Site() {
               <Menu size={20} />
             </button>
             <ErrorBox message={error} />
+            {loaded && servicePages.includes(page) && <nav aria-label="服务类型" className="segmented">
+              {[["services","申请服务"],["teaching","授课服务"],["crm-orders","CRM 签约订单"]].map(([p,label]) =>
+                <button key={p} className={p===page ? "selected" : ""} aria-current={p===page ? "page" : undefined} onClick={()=>go(p)}>{label}</button>)}
+            </nav>}
             {!loaded ? (
               <Empty title="正在读取服务资料" />
             ) : page === "services" ? (
               <Workbench filters={filters} setFilters={setFilters} scrollPositionRef={serviceListScrollRef} />
+            ) : page === "teaching" ? (
+              <TeachingWorkbench />
+            ) : page === "crm-orders" ? (
+              <CrmOrders key={id || "all"} no={id} />
             ) : page === "students" ? (
               <Students
                 q={studentQuery} search={setStudentQuery}

@@ -80,11 +80,12 @@ export async function initializePostgres(client, directory) {
     const applied = new Set((await client.query("SELECT name FROM sprofile_migrations")).rows.map((r) => r.name));
     const folder = new URL("./postgres/", import.meta.url);
     const mark = (name) => client.query("INSERT INTO sprofile_migrations(name) VALUES ($1)", [name]);
-    for (const file of readdirSync(folder).filter((f) => f.endsWith(".sql")).sort()) {
-      if (applied.has(file)) continue;
+    const migrate = async (file) => {
+      if (applied.has(file)) return;
       await client.query(readFileSync(new URL(file, folder), "utf8"));
       await mark(file);
-    }
+    };
+    await migrate("001-initial.sql");
     let counts;
     if (!applied.has("railway-sqlite-transfer-v1")) {
       counts = await transferSqlite(client, directory);
@@ -101,6 +102,8 @@ export async function initializePostgres(client, directory) {
       }
       await mark(entryFormatMigration);
     }
+    for (const file of readdirSync(folder).filter(f => f.endsWith(".sql") && f !== "001-initial.sql").sort())
+      await migrate(file);
     await client.query("COMMIT");
     if (counts) console.info("Verified SQLite transfer to PostgreSQL", JSON.stringify(counts));
   } catch (error) {

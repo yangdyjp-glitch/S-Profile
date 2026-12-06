@@ -367,6 +367,7 @@ export async function resolve(
     expect(previous, input.serviceVersion);
     s = bump(previous);
     if (s.studentId !== st.id) fail("serviceId", "所选服务不属于这名学生");
+    if (s.serviceType === "teaching") fail("serviceId", "请选择申请类服务");
     if (input.fillMissing === true) {
       const patch: Input = {};
       for (const k of Object.keys(
@@ -525,6 +526,7 @@ export async function resolve(
     const n: Entry = {
       ...meta(id("EN")),
       studentId: st.id,
+      serviceId: s.id,
       kind: e.kind,
       body: e.body,
       date: e.date || "",
@@ -543,6 +545,7 @@ export async function resolve(
         actor,
         "整理历史" + entryKinds[e.kind],
         st.id,
+        s.id,
       ),
     );
     mappings.push({ entity: "entries", id: n.id });

@@ -1,0 +1,108 @@
+"use client";
+import { useState } from "react";
+import { durationLabel, labelOf, servicePhaseLabel, taughtMinutes, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
+import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
+import { ServiceEditor, StudentEditor } from "./editors";
+import { Empty, Facts, FormShell, Section, Select, studentPath, Text, useSite, useValues } from "./ui";
+import { PageHead } from "./workbench";
+
+function versionSource(s: Service) {
+  return [{ path: "services/" + s.id, row: s, key: "expectedVersion" }];
+}
+export function TeachingEditor({ old, studentId, order }: { old?: Service; studentId?: string; order?: CrmOrder }) {
+  const { w, go } = useSite();
+  const matches = order ? w.students.filter(s => studentNameKey(s.name) === studentNameKey(order.student_name)) : [];
+  const archive = studentId || (matches.length === 1 ? matches[0].id : "");
+  const b = useValues({ archive: archive ? "existing" : "new", studentId: archive, name: order?.student_name || "",
+    total: old?.teaching ? old.teaching.totalMinutes / 60 : "", opening: (old?.teaching?.openingMinutes || 0) / 60 });
+  return <FormShell sources={old ? versionSource(old) : []} submit={old ? "保存时长" : "建立授课服务"}
+    after={r => { if (!old) go(studentPath(r.studentId, r.id)); }}
+    save={(vs, key, write) => {
+      const hours = { totalMinutes: Math.round(Number(b.v.total) * 60), openingMinutes: Math.round(Number(b.v.opening) * 60) };
+      if (old) return write("services/" + old.id + "/teaching", "PATCH", { ...hours, expectedVersion: vs.expectedVersion ?? old.version }, key);
+      return write("services", "POST", { studentId: b.v.archive === "existing" ? b.v.studentId : "", student: { name: b.v.name },
+        crmOrderNo: order?.order_no, service: { serviceType: "teaching", channel: order ? orderChannel(order, w.catalogs) : "", ...hours } }, key);
+    }}>
+    <div className="form-grid">
+      {!old && <>
+        {!studentId && <Select b={b} k="archive" title="学生档案" items={[[ "new","新学生" ],[ "existing","已有档案" ]]} />}
+        {b.v.archive === "existing" ? <Select b={b} k="studentId" title="学生姓名" required disabled={!!studentId}
+          items={(order ? matches : w.students).map(s => [s.id, s.name] as const)} /> :
+          <Text b={b} k="name" title="学生姓名" required />}
+      </>}
+      <Text b={b} k="total" title="授课总时长（小时）" type="number" required />
+      <Text b={b} k="opening" title="建档前已授时长（小时）" type="number" hint="之后登记的每节课会自动累计。" />
+    </div>
+  </FormShell>;
+}
+
+function LessonEditor({ s, lesson, voiding }: { s: Service; lesson?: Lesson; voiding?: boolean }) {
+  const { user } = useSite();
+  const b = useValues({ date: lesson?.date || tokyoDay(), minutes: lesson?.minutes ?? "", body: lesson?.body || "" });
+  return <FormShell sources={versionSource(s)} submit={voiding ? "确认作废" : "保存授课总结"}
+    save={(vs, key, write) => write("services/" + s.id + "/lessons" + (lesson ? "/" + lesson.id : "") + (voiding ? "/void" : ""),
+      lesson && !voiding ? "PATCH" : "POST", { date: b.v.date, minutes: Number(b.v.minutes), body: b.v.body, expectedVersion: vs.expectedVersion ?? s.version }, key)}>
+    {voiding ? <p>作废 {lesson?.date} 的课次后，已授时长将扣除 {durationLabel(lesson!.minutes)}。</p> :
+      <div className="form-grid"><Text b={b} k="date" title="授课日期" type="date" required />
+        <Text b={b} k="minutes" title="本节时长（分钟）" type="number" required />
+        <Text b={b} k="body" title="授课总结" type="area" wide required />
+        <small>授课老师 · {lesson?.teacher || user.name}</small>
+      </div>}
+  </FormShell>;
+}
+
+function TeachingState({ s }: { s: Service }) {
+  const finish = s.phase === "progress";
+  return <FormShell sources={versionSource(s)} submit={finish ? "结束授课" : "恢复授课"}
+    save={(vs, key, write) => write("services/" + s.id + "/actions/" + (finish ? "finish-teaching" : "resume-teaching"),
+      "POST", { expectedVersion: vs.expectedVersion ?? s.version }, key)}>
+    <p>{finish ? "将这份服务移入「结束授课」，保存全部授课记录和剩余时长。" : "将这份服务移回「正在授课」，可以继续登记课次。"}</p>
+  </FormShell>;
+}
+function lessonsOf(s: Service) {
+  return [...s.teaching!.lessons].reverse().filter(l => !l.voided).sort((a,b) => b.date.localeCompare(a.date));
+}
+export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
+  const { w, go, open } = useSite();
+  const siblings = w.services.filter(other => other.studentId === st.id);
+  const t = s.teaching!, used = taughtMinutes(t), lessons = lessonsOf(s);
+  return <><PageHead title={st.name} actions={<>
+    <button className="btn" onClick={() => open("修改学生姓名", <StudentEditor old={st} field="name" />)}>修改姓名</button>
+    <button className="btn" onClick={() => open("新建申请服务", <ServiceEditor studentId={st.id} />, true)}>新建申请服务</button>
+    <button className="btn" onClick={() => open("新建授课服务", <TeachingEditor studentId={st.id} />)}>新建授课服务</button>
+  </>} />
+  <div className="stack"><Section title="授课服务" action={siblings.length > 1 && <select aria-label="切换服务" className="compact" value={s.id}
+    onChange={e => go(studentPath(st.id, e.target.value))}>{siblings.map(item => <option key={item.id} value={item.id}>
+      {item.serviceType === "teaching" ? "授课 · " + durationLabel(item.teaching!.totalMinutes) : item.projects.map(id => labelOf(w.catalogs,id)).join("、")}
+      {" · " + servicePhaseLabel(item) + " · " + item.id.slice(-6)}</option>)}</select>}>
+    <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "授课总时长", durationLabel(t.totalMinutes) ],
+      [ "已授课时长", durationLabel(used) ],[ "剩余时长", durationLabel(t.totalMinutes-used) ]]} />
+    <div className="section-pad actions"><button className="btn" onClick={() => open("调整授课时长",<TeachingEditor old={s} />)}>调整时长</button>
+      <button className="btn" onClick={() => open(s.phase === "progress" ? "结束授课" : "恢复授课",<TeachingState s={s} />)}>{s.phase === "progress" ? "结束授课" : "恢复授课"}</button></div>
+  </Section>
+  <Section title="授课总结" action={s.phase === "progress" && <button className="btn primary" onClick={() => open("登记课次",<LessonEditor s={s} />)}>登记课次</button>}>
+    {lessons.length ? <div className="timeline">{lessons.map(l => <article key={l.id}>
+      <div className="timeline-meta"><strong>{l.date}</strong><span>{l.teacher} · {durationLabel(l.minutes)}</span></div><p>{l.body}</p>
+      <div className="actions end"><button className="row-action edit" onClick={() => open("更正课次",<LessonEditor s={s} lesson={l} />)}>编辑</button>
+      <button className="row-action deactivate" onClick={() => open("作废课次",<LessonEditor s={s} lesson={l} voiding />)}>作废</button></div>
+    </article>)}</div> : <Empty title="暂无授课总结" />}
+  </Section></div></>;
+}
+export function TeachingWorkbench() {
+  const { w, go, open } = useSite();
+  const [phase,setPhase] = useState("progress"), [q,setQ] = useState("");
+  const rows = w.services.filter(s => s.serviceType === "teaching" && s.phase === phase)
+    .map(s => ({ s, name: w.students.find(st => st.id === s.studentId)?.name || "" }))
+    .filter(r => r.name.includes(q.trim())).sort((a,b) => b.s.updatedAt.localeCompare(a.s.updatedAt));
+  return <><PageHead title="授课服务" actions={<button className="btn primary" onClick={() => open("新建授课服务",<TeachingEditor />)}>新建授课服务</button>} />
+    <section className="panel"><div className="section-pad actions"><div className="segmented">
+      {[["progress","正在授课"],["completed","结束授课"]].map(([v,label]) => <button key={v} className={phase===v?"selected":""}
+        onClick={() => setPhase(v)}>{label}</button>)}</div>
+      <input className="compact" aria-label="按学生姓名搜索" placeholder="搜索学生姓名" value={q} onChange={e=>setQ(e.target.value)} /></div>
+    {rows.length ? <div className="table-scroll"><table className="data-table"><thead><tr>
+      {["学生姓名","授课总时长","已授课时长","剩余时长","最近授课总结"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+    <tbody>{rows.map(({s,name}) => { const t=s.teaching!, used=taughtMinutes(t); return <tr key={s.id}>
+      <td><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{name}</button></td>
+      <td>{durationLabel(t.totalMinutes)}</td><td>{durationLabel(used)}</td><td>{durationLabel(t.totalMinutes-used)}</td>
+      <td>{lessonsOf(s)[0]?.body || "—"}</td></tr>; })}</tbody></table></div> : <Empty title={q ? "没有匹配的学生" : "暂无" + (phase==="progress"?"正在授课":"结束授课") + "的服务"} />}</section></>;
+}

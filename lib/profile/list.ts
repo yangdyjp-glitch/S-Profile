@@ -135,17 +135,17 @@ export function serviceRows(w: Workspace, filters: Filters, admissions = admissi
   const matching = new Set<string>();
   if (term) {
     for (const entry of w.entries) {
-      if (!entry.voided && entry.body.toLowerCase().includes(term)) matching.add(entry.studentId);
+      if (!entry.voided && entry.serviceId && entry.body.toLowerCase().includes(term)) matching.add(entry.serviceId);
     }
   }
   return w.services
     .filter((s) => {
       const st = students.get(s.studentId);
-      if (!st || workbenchGroup(s, admissions) !== f.phase) return false;
+      if (!st || s.serviceType === "teaching" || workbenchGroup(s, admissions) !== f.phase) return false;
       if (
         term &&
         !st.name.toLowerCase().includes(term) &&
-        !matching.has(st.id)
+        !matching.has(s.id)
       )
         return false;
       return (

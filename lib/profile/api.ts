@@ -6,6 +6,7 @@ import {
   setupAvailable,
 } from "./auth";
 import { business } from "./business";
+import { attachCrmOrder, crmOrders } from "./crm-orders";
 import {
   automatic,
   batches,
@@ -126,6 +127,15 @@ export async function api(
           ? { workspace: await workspaceUpdate(db, null) } : {}),
       });
     if (!actor) throw new Problem(401, "请先使用内部账号登录");
+    if (section === "crm-orders" && method === "GET") return json(await crmOrders(db, key));
+    if (section === "crm-orders" && key && child === "link" && method === "POST") {
+      const input = await body();
+      return json(await commit(db, actor, request.headers.get("idempotency-key"), url.pathname, input, async () => {
+        const s = await one(db, "services", String(input.serviceId));
+        const stmt = await attachCrmOrder(db, { crmOrderNo: key }, s.id, actor.name, false);
+        return { sql: [stmt], result: { id: s.id } };
+      }));
+    }
     if (section === "workspace" && method === "GET") {
       const since = cursorValue(url.searchParams.get("since"));
       return json(since !== null || url.searchParams.has("sync")
@@ -219,7 +229,12 @@ export async function api(
         request.headers.get("idempotency-key"),
         method + " " + url.pathname,
         input,
-        () => business(db, actor, method, p, input),
+        async () => {
+          const plan = await business(db, actor, method, p, input);
+          if (input.crmOrderNo && section === "services" && !key && method === "POST")
+            plan.sql.push(await attachCrmOrder(db, input, plan.result.id, actor.name, true));
+          return plan;
+        },
         cursorValue(request.headers.get("x-workspace-since")),
       ),
     );
@@ -230,6 +245,7 @@ export async function api(
         e.status,
       );
     const message = String(e);
+    if (message.includes("PROFILE_LINK:")) return json({ message: message.split("PROFILE_LINK:")[1].split("\n")[0].trim() }, 409);
     if (isUniqueViolation(e))
       return json({ message: "名称或用户名已存在" }, 409);
     if (/version_guard/.test(message))

@@ -327,7 +327,7 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
     const restoreEdit = !entry && log && draft ? () => openEntry(anchor, log, draft) : undefined;
     open(
       (entry ? "修改最新跟进" : "新建跟进") + " · " + st.name,
-      <EntryEditor key={entry?.id ?? "new"} studentId={st.id} kind={entryKind} old={entry}
+      <EntryEditor key={entry?.id ?? "new"} studentId={st.id} serviceId={s.id} kind={entryKind} old={entry}
         draft={entry ? draft : undefined}
         onNew={entry ? (pending) => openEntry(anchor, undefined, pending) : undefined}
         onCancel={restoreEdit} />,
@@ -486,8 +486,8 @@ export function Workbench({
   const latest = useMemo(() => {
     const index = new Map<string, Entry>();
     for (const entry of w.entries) {
-      if (entry.voided) continue;
-      const key = entry.studentId + "|" + entry.kind, previous = index.get(key);
+      if (entry.voided || !entry.serviceId) continue;
+      const key = entry.serviceId + "|" + entry.kind, previous = index.get(key);
       if (!previous || compareNewestEntry(entry, previous) < 0) index.set(key, entry);
     }
     return index;
@@ -497,7 +497,7 @@ export function Workbench({
   const staff = useMemo(() => w.catalogs.filter((c) => c.kind === "teacher" || c.kind === "manager"), [w.catalogs]);
   const counts = useMemo(() => {
     const result = { progress: 0, paused: 0, applying: 0, admitted: 0, completed: 0 };
-    for (const service of w.services) result[workbenchGroup(service, admissions)]++;
+    for (const service of w.services) if (service.serviceType !== "teaching") result[workbenchGroup(service, admissions)]++;
     return result;
   }, [w.services, admissions]);
   const cat = useCallback((v: string, blank = "待补") => names.get(v) || blank, [names]),
@@ -678,7 +678,7 @@ export function Workbench({
               <ServiceTableBody key={f.phase} rows={rows} restoringScroll={scrollPositionRef.current.top > 0}
                 renderRow={(s) => (
                   <ServiceRow key={s.id} group={f.phase} service={s} student={students.get(s.studentId)!}
-                    log={latest.get(s.studentId + (s.phase === "applying" ? "|application" : "|progress"))}
+                    log={latest.get(s.id + (s.phase === "applying" ? "|application" : "|progress"))}
                     admissions={admissions.get(s.id)} staff={staff} nameOf={cat} actions={actions} />
                 )} />
             </table>

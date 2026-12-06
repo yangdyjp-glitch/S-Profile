@@ -15,6 +15,7 @@ import {
   newestEntries,
   orderedApps,
   phases,
+  servicePhaseLabel,
   timeLabel,
   type EntryKind,
   type Revision,
@@ -39,6 +40,7 @@ import {
   useSite,
 } from "./ui";
 import { PageHead } from "./workbench";
+import { TeachingDetail, TeachingEditor } from "./teaching";
 import { ProjectNames } from "./project-names";
 import { DetailFields, DetailValue, detailControlId, editableFact } from "./detail-fields";
 function intakeMonths(months: string[], fallback = "待补") {
@@ -49,10 +51,12 @@ function intakeMonths(months: string[], fallback = "待补") {
 const timelinePageSize = 12;
 function Timeline({
   st,
+  serviceId,
   kind,
   nested = false,
 }: {
   st: Student;
+  serviceId?: string;
   kind: EntryKind;
   nested?: boolean;
 }) {
@@ -63,8 +67,8 @@ function Timeline({
   const title = kind === "progress" ? "学生跟进" : "出愿跟进";
   const addLabel = kind === "progress" ? "新增跟进" : "新增出愿跟进";
   const entries = useMemo(() => newestEntries(
-    w.entries.filter((e) => e.studentId === st.id && e.kind === kind && !e.voided),
-  ), [w.entries, st.id, kind]);
+    w.entries.filter((e) => e.studentId === st.id && (!e.serviceId || e.serviceId === serviceId) && e.kind === kind && !e.voided),
+  ), [w.entries, st.id, serviceId, kind]);
   const months = useMemo(() =>
     [...new Set(entries.map((e) => e.date.slice(0, 7) || "unknown"))].sort().reverse(),
   [entries]);
@@ -106,7 +110,7 @@ function Timeline({
           onClick={() =>
             open(
               addLabel,
-              <EntryEditor kind={kind} studentId={st.id} />,
+              <EntryEditor kind={kind} studentId={st.id} serviceId={serviceId} />,
             )
           }
         >
@@ -121,6 +125,7 @@ function Timeline({
               <div className="timeline-meta">
                 <strong>{e.date || e.rawDate || "日期待确认"}</strong>
                 <span>第 {e.version} 版</span>
+                {!e.serviceId && <span>历史记录 · 待确认所属服务</span>}
               </div>
               {e.body && <p>{e.body}</p>}
               <div className="actions end">
@@ -128,12 +133,12 @@ function Timeline({
                   className="row-action edit"
                   onClick={() =>
                     open(
-                      "修改跟进记录",
-                      <EntryEditor kind={kind} studentId={st.id} old={e} />,
+                      !e.serviceId && serviceId ? "确认归入当前服务并编辑" : "修改跟进记录",
+                      <EntryEditor kind={kind} studentId={st.id} serviceId={serviceId} old={e} />,
                     )
                   }
                 >
-                  编辑
+                  {!e.serviceId && serviceId ? "归入本服务" : "编辑"}
                 </button>
                 <button
                   className="row-action deactivate"
@@ -470,7 +475,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
       b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
     return services.map((service) => {
       const projects = service.projects.map((p) => labelOf(w.catalogs, p));
-      const label = [
+      const label = service.serviceType === "teaching" ? "授课 · " + servicePhaseLabel(service) : [
         projects.join("、") || "合同项目待补", service.targets.join("、") || "目标待补",
         phases[service.phase], service.major,
       ].filter(Boolean).join(" · ");
@@ -488,6 +493,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
     }
   }, [id, serviceId, selectedId, legacy]);
   if (!st) return <Empty title="找不到学生档案" />;
+  if (s?.serviceType === "teaching") return <TeachingDetail st={st} s={s} />;
   return (
     <DetailFields scope={st.id + "/" + (selectedId ?? "")}>
       <PageHead
@@ -517,8 +523,9 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
               }
             >
               <Plus size={15} />
-              新建服务
+              新建申请服务
             </button>
+            <button className="btn" onClick={()=>open("为该生新建授课服务",<TeachingEditor studentId={id}/>)}>新建授课服务</button>
           </>
         }
       />
@@ -531,7 +538,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
             ["首次签单", st.orderMonth],
             ["专业方向", choices.length ? (
               <ul className="archive-majors">
-                {choices.map(({ service, projects }) => (
+                {choices.filter(c=>c.service.serviceType!=="teaching").map(({ service, projects }) => (
                   <li key={service.id}>
                     <DetailValue service={service} field="major" label="专业方向"
                       describedBy={choices.length > 1 ? "major-context-" + service.id : undefined} />
@@ -602,11 +609,11 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
       </div>
       <div className="overview-records stack">
         {s && <ServiceHistoryPanels s={s} />}
-        <Timeline key={st.id} st={st} kind="progress" />
+        <Timeline key={selectedId || st.id} st={st} serviceId={selectedId} kind="progress" />
         <Section title="申请与出愿">
           <div className={s ? "detail-grid application-grid" : undefined}>
             {s && <Applications s={s} />}
-            <Timeline key={st.id} st={st} kind="application" nested />
+            <Timeline key={selectedId || st.id} st={st} serviceId={selectedId} kind="application" nested />
           </div>
         </Section>
         {s && (

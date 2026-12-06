@@ -1,6 +1,7 @@
 "use client";
 import { Fragment, useId, type FormEvent } from "react";
 import { Plus } from "lucide-react";
+import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
 import {
   catalogOptionLabel,
   choices,
@@ -230,6 +231,7 @@ function ClosureFields({ b }: { b: Binder }) {
 export function ServiceEditor({
   old,
   studentId,
+  order,
   profile,
   field,
   progressChange,
@@ -238,6 +240,7 @@ export function ServiceEditor({
 }: {
   old?: Service;
   studentId?: string;
+  order?: CrmOrder;
   profile?: { student: Student; serviceLabel?: string };
   field?: ServiceEditField;
   progressChange?: { value: string; dismiss: () => void };
@@ -245,12 +248,16 @@ export function ServiceEditor({
   onDismiss?: () => void;
 }) {
   const { w, go, open } = useSite(),
+    matches = order ? w.students.filter(s => studentNameKey(s.name) === studentNameKey(order.student_name)) : w.students,
+    archive = studentId || (order && matches.length === 1 ? matches[0].id : ""),
+    preset = order ? w.catalogs.find(c => c.kind === "project" && c.active && !c.deleted && c.name === order.product) : undefined,
     b = useValues(old ? { ...old, progress: progressChange?.value ?? old.progress,
-      status: progressChange ? "" : initialStatus ?? old.status } : emptyService),
-    st = useValues(profile?.student ?? emptyStudent),
+      status: progressChange ? "" : initialStatus ?? old.status } : order ? { ...emptyService,
+        channel: orderChannel(order,w.catalogs), projects: preset ? [preset.id] : [] } : emptyService),
+    st = useValues(profile?.student ?? (order ? { ...emptyStudent, name: order.student_name, orderMonth: order.signed_day.slice(0,7) } : emptyStudent)),
     mode = useValues({
-      mode: studentId ? "existing" : "new",
-      studentId: studentId || "",
+      mode: archive ? "existing" : "new",
+      studentId: archive,
       phase: "progress",
       reason: "",
     }),
@@ -307,6 +314,7 @@ export function ServiceEditor({
       }}
       save={(vs, key, write) => {
         if (!old) return write("services", "POST", {
+          crmOrderNo: order?.order_no,
           studentId: mode.v.mode === "existing" ? mode.v.studentId : "",
           student: st.v,
           service: values,
@@ -354,7 +362,7 @@ export function ServiceEditor({
               title="选择学生"
               required
               disabled={!!studentId}
-              items={w.students.map((s) => [s.id, s.name] as const)}
+              items={matches.map((s) => [s.id, s.name] as const)}
             />
           )}
           <h3 className="form-head">本次服务</h3>
@@ -537,6 +545,7 @@ export function SchoolEditor({
 export type EntryDraft = Pick<Entry, "date" | "body">;
 export function EntryEditor({
   studentId,
+  serviceId,
   kind,
   old,
   voiding = false,
@@ -545,6 +554,7 @@ export function EntryEditor({
   onCancel,
 }: {
   studentId: string;
+  serviceId?: string;
   kind: EntryKind;
   old?: Entry;
   voiding?: boolean;
@@ -572,6 +582,7 @@ export function EntryEditor({
           old && !voiding ? "PATCH" : "POST",
           {
             kind,
+            serviceId,
             ...changed(old, b.v, ["date", "body"]),
             expectedVersion: old?.version,
             ...vs,
