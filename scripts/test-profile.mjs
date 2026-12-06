@@ -146,9 +146,8 @@ async function run() {
   assert.equal(cleanStoredEntry({ ...undated, source: "", body: multiline }).body, multiline);
   const setup = railway ? { headers: { "X-S-Profile-Setup": runtime.key } } : {};
   if (railway) {
-    const health = await runtime.dispatchFetch(origin + "/healthz");
-    assert.equal(health.status, 200);
-    assert.equal((await health.json()).status, "ok");
+    const { checkTyaiClock } = await import("./test-tyai-clock.mjs");
+    await checkTyaiClock(runtime, origin);
     const page = await runtime.dispatchFetch(origin + "/");
     assert.equal(page.status, 200);
     assert.equal(page.headers.get("cache-control"), "no-cache");

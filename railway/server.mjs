@@ -8,7 +8,7 @@ import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { api } from "../dist/railway/server/api.mjs";
 import { openStorage } from "./storage.mjs";
-import { readTyai, oldEntry } from "./tyai-assertion.mjs";
+import { readTyai, oldEntry, TyaiAssertionError } from "./tyai-assertion.mjs";
 import { profileIdentity } from "./tyai-users.mjs";
 
 export async function createRailwayApp({ directory, origin, secret, ownerDigest, databaseUrl }) {
@@ -38,11 +38,21 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
         if(c.req.method==="GET"&&!url.pathname.startsWith("/api/"))return c.redirect(oldEntry("s-profile",url.pathname+url.search),302);
         return c.json({error:"请通过 TYAI 登录"},401);
       }
-    } catch(error){ if(error.status)return c.json({error:error.message},error.status);throw error; }
+    } catch(error){
+      if(error instanceof TyaiAssertionError){
+        console.warn("TYAI assertion rejected", { reason: error.reason, issuedAheadSeconds: error.issuedAheadSeconds });
+        c.header("Cache-Control", "private, no-store");
+        // Only a signed, request-bound assertion rejected for time can be retried before dispatch.
+        if(error.issuedAheadSeconds !== undefined)c.header("X-TYAI-Assertion-Rejected-At", String(Date.now()));
+      }
+      if(error.status)return c.json({error:error.message},error.status);
+      throw error;
+    }
     return next();
   });
   app.get("/healthz", async (c) => {
     await storage.ready();
+    c.header("X-TYAI-Clock-Ms", String(Date.now()));
     return c.json({ status: "ok", database: storage.backend }, 200, { "Cache-Control": "no-store" });
   });
   const compressData = compress({ threshold: 1500, contentTypeFilter: /^application\/json\b/ });
