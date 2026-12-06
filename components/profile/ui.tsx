@@ -93,7 +93,7 @@ export function studentPath(studentId: string, serviceId?: string) {
 export function Brand() {
   return (
     <div className="brand">
-      <img className="brand-mark" src="/favicon.svg" width="38" height="38" alt="" />
+      <img className="brand-mark" src={profilePath("/favicon.svg")} width="38" height="38" alt="" />
       <span>S-Profile</span>
     </div>
   );
