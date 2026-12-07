@@ -369,11 +369,15 @@ export interface Binder {
   v: Values;
   set: (key: string, value: any) => void;
 }
-export function useValues(initial: Values): Binder {
-  const [v, change] = useState<Values>(initial);
+export function useValues(initial: Values, scope = ""): Binder {
+  // An application draft belongs to its selected order. Ordinary forms use a single scope.
+  const [drafts, change] = useState<Record<string, Values>>(() => ({ [scope]: initial }));
   return {
-    v,
-    set: (key, value) => change((old) => Object.is(old[key], value) ? old : { ...old, [key]: value }),
+    v: drafts[scope] ?? initial,
+    set: (key, value) => change(current => {
+      const values = current[scope] ?? initial;
+      return Object.is(values[key], value) ? current : { ...current, [scope]: { ...values, [key]: value } };
+    }),
   };
 }
 export function Text({

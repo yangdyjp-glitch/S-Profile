@@ -2,6 +2,7 @@
 import { Fragment, useId, type FormEvent } from "react";
 import { Plus } from "lucide-react";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
+import { CrmImportFields, CrmImportSource, useCrmOrderImport } from "./crm-import";
 import {
   catalogOptionLabel,
   choices,
@@ -52,11 +53,11 @@ export function LanguageFields({ b }: { b: Binder }) {
     </fieldset>
   );
 }
-function StudentFields({ b, old }: { b: Binder; old?: Student }) {
+function StudentFields({ b, old, showName = true }: { b: Binder; old?: Student; showName?: boolean }) {
   const req = (k: string) => !old?.missing?.includes(k);
   return (
     <div className="form-grid">
-      <Text b={b} k="name" required />
+      {showName && <Text b={b} k="name" required />}
       <Text b={b} k="orderMonth" type="month" required={req("orderMonth")} />
       <Select
         b={b}
@@ -247,22 +248,27 @@ export function ServiceEditor({
   initialStatus?: string;
   onDismiss?: () => void;
 }) {
-  const { w, go, open } = useSite(),
+  const { w, go, open } = useSite();
+  const crm = useCrmOrderImport(studentId);
+  const sourceOrder = crm.active ? crm.order : order,
+    draftKey = crm.active ? "crm/" + (crm.order?.order_no ?? "") : "manual",
     matches = order ? w.students.filter(s => studentNameKey(s.name) === studentNameKey(order.student_name)) : w.students,
     archive = studentId || (order && matches.length === 1 ? matches[0].id : ""),
-    preset = order ? w.catalogs.find(c => c.kind === "project" && c.active && !c.deleted && c.name === order.product) : undefined,
+    preset = sourceOrder ? w.catalogs.find(c => c.kind === "project" && c.active && !c.deleted && c.name === sourceOrder.product) : undefined,
     b = useValues(old ? { ...old, progress: progressChange?.value ?? old.progress,
-      status: progressChange ? "" : initialStatus ?? old.status } : order ? { ...emptyService,
-        channel: orderChannel(order,w.catalogs), projects: preset ? [preset.id] : [] } : emptyService),
-    st = useValues(profile?.student ?? (order ? { ...emptyStudent, name: order.student_name, orderMonth: order.signed_day.slice(0,7) } : emptyStudent)),
+      status: progressChange ? "" : initialStatus ?? old.status } : sourceOrder ? { ...emptyService,
+        channel: orderChannel(sourceOrder,w.catalogs), projects: preset ? [preset.id] : [] } : emptyService, draftKey),
+    st = useValues(profile?.student ?? (sourceOrder ? { ...emptyStudent, name: sourceOrder.student_name,
+      orderMonth: sourceOrder.signed_day.slice(0,7) } : emptyStudent), draftKey),
     mode = useValues({
       mode: archive ? "existing" : "new",
       studentId: archive,
       phase: "progress",
       reason: "",
-    }),
-    cl = useValues({ kind: "", note: "", confirmed: false }),
-    app = useValues(emptyApplication);
+    }, draftKey),
+    cl = useValues({ kind: "", note: "", confirmed: false }, draftKey),
+    app = useValues(emptyApplication, draftKey);
+  if (crm.denied) return null;
   const needApp = !old && mode.v.phase === "completed" && cl.v.kind === "admission";
   const editedField = progressChange ? "progress" : field;
   const keys = serviceFormKeys(b.v, editedField);
@@ -302,7 +308,8 @@ export function ServiceEditor({
   );
   return (
     <FormShell
-      unchanged={!!old && !hasChanges && !studentChanged}
+      unchanged={crm.active ? !crm.ready : !!old && !hasChanges && !studentChanged}
+      successMessage={crm.active ? "申请服务已建立并关联 CRM 订单" : "已保存"}
       onDismiss={onDismiss ?? progressChange?.dismiss}
       sources={[
         ...(old ? [{ path: "services/" + old.id, row: old, key: "expectedVersion" }] : []),
@@ -313,16 +320,20 @@ export function ServiceEditor({
         if (!old) go(studentPath(r.studentId, r.id));
       }}
       save={(vs, key, write) => {
-        if (!old) return write("services", "POST", {
-          crmOrderNo: order?.order_no,
-          studentId: mode.v.mode === "existing" ? mode.v.studentId : "",
-          student: st.v,
-          service: values,
-          phase: mode.v.phase,
-          reason: mode.v.reason,
-          closure: cl.v,
-          applications: needApp ? [app.v] : [],
-        }, key);
+        if (!old) {
+          const payload = { phase: mode.v.phase, reason: mode.v.reason, closure: cl.v, applications: needApp ? [app.v] : [] };
+          if (crm.active) {
+            if (!crm.order || !crm.ready) throw new Error("请选择申请订单并核对学生档案");
+            return write("crm-orders/" + encodeURIComponent(crm.order.order_no) + "/application-service", "POST", {
+              ...payload, studentId: crm.archiveId, student: { ...st.v, name: crm.order.student_name },
+              service: { ...values, serviceType: "application" },
+            }, key);
+          }
+          return write("services", "POST", {
+            ...payload, crmOrderNo: order?.order_no, studentId: mode.v.mode === "existing" ? mode.v.studentId : "",
+            student: st.v, service: values,
+          }, key);
+        }
         const studentPatch = student && studentChanged
           ? { ...studentUpdates, expectedVersion: vs.studentVersion ?? student.version }
           : undefined;
@@ -333,65 +344,65 @@ export function ServiceEditor({
         }, key);
       }}
     >
-      {!old && (
+      {busy => (
         <>
-          <h3 className="form-head">学生档案</h3>
-          <div className="segmented">
-            <button
-              type="button"
-              disabled={!!studentId}
-              className={mode.v.mode === "new" ? "selected" : ""}
-              onClick={() => mode.set("mode", "new")}
-            >
-              新学生
-            </button>
-            <button
-              type="button"
-              className={mode.v.mode === "existing" ? "selected" : ""}
-              onClick={() => mode.set("mode", "existing")}
-            >
-              已有档案
-            </button>
-          </div>
-          {mode.v.mode === "new" ? (
-            <StudentFields b={st} />
-          ) : (
-            <Select
-              b={mode}
-              k="studentId"
-              title="选择学生"
-              required
-              disabled={!!studentId}
-              items={matches.map((s) => [s.id, s.name] as const)}
-            />
-          )}
-          <h3 className="form-head">本次服务</h3>
-        </>
-      )}
-      {profile ? (
-        <>
-          <details className="profile-edit-section" open onInvalidCapture={revealInvalidSection}>
-            <summary>学生资料</summary>
-            <StudentFields b={st} old={profile.student} />
-          </details>
-          <details className="profile-edit-section" open onInvalidCapture={revealInvalidSection}>
-            <summary>服务进度{profile.serviceLabel && <small>{profile.serviceLabel}</small>}</summary>
-            {serviceFields}
-          </details>
-        </>
-      ) : serviceFields}
-      {!old && (
-        <>
-          <h3 className="form-head">建档阶段</h3>
-          <Select b={mode} k="phase" items={Object.entries(phases)} required />
-          {mode.v.phase === "paused" && (
-            <Text b={mode} k="reason" title="暂停原因" type="area" />
-          )}
-          {mode.v.phase === "completed" && <ClosureFields b={cl} />}{" "}
-          {needApp && (
+          {!old && !order && <CrmImportSource draft={crm} busy={busy} />}
+          {crm.active ? (
             <>
-              <h3 className="form-head">已递交的合格申请</h3>
-              <SchoolFields b={app} />
+              <div className="form-grid"><CrmImportFields type="application" draft={crm} busy={busy} /></div>
+              {crm.order && !crm.archiveId && !crm.matches.length && (
+                <>
+                  <h3 className="form-head">学生档案</h3>
+                  <StudentFields b={st} showName={false} />
+                </>
+              )}
+            </>
+          ) : !old && (
+            <>
+              <h3 className="form-head">学生档案</h3>
+              <div className="segmented">
+                <button type="button" disabled={!!studentId} className={mode.v.mode === "new" ? "selected" : ""}
+                  onClick={() => mode.set("mode", "new")}>新学生</button>
+                <button type="button" className={mode.v.mode === "existing" ? "selected" : ""}
+                  onClick={() => mode.set("mode", "existing")}>已有档案</button>
+              </div>
+              {mode.v.mode === "new" ? (
+                <StudentFields b={st} />
+              ) : (
+                <Select b={mode} k="studentId" title="选择学生" required disabled={!!studentId}
+                  items={matches.map(s => [s.id, s.name] as const)} />
+              )}
+            </>
+          )}
+          {(!crm.active || crm.order) && (
+            <>
+              {!old && <h3 className="form-head">本次服务</h3>}
+              {profile ? (
+                <>
+                  <details className="profile-edit-section" open onInvalidCapture={revealInvalidSection}>
+                    <summary>学生资料</summary>
+                    <StudentFields b={st} old={profile.student} />
+                  </details>
+                  <details className="profile-edit-section" open onInvalidCapture={revealInvalidSection}>
+                    <summary>服务进度{profile.serviceLabel && <small>{profile.serviceLabel}</small>}</summary>
+                    {serviceFields}
+                  </details>
+                </>
+              ) : serviceFields}
+              {!old && (
+                <>
+                  <h3 className="form-head">建档阶段</h3>
+                  <Select b={mode} k="phase" items={Object.entries(phases)} required />
+                  {mode.v.phase === "paused" && <Text b={mode} k="reason" title="暂停原因" type="area" />}
+                  {mode.v.phase === "completed" && <ClosureFields b={cl} />}
+                  {needApp && (
+                    <>
+                      <h3 className="form-head">已递交的合格申请</h3>
+                      <SchoolFields b={app} />
+                    </>
+                  )}
+                </>
+              )}
             </>
           )}
         </>

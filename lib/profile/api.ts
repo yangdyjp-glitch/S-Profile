@@ -6,7 +6,7 @@ import {
   setupAvailable,
 } from "./auth";
 import { business } from "./business";
-import { attachCrmOrder, canViewCrmOrders, crmOrders } from "./crm-orders";
+import { attachCrmOrder, canViewCrmOrders, crmOrderCategories, crmOrders, type CrmServiceType } from "./crm-orders";
 import {
   automatic,
   batches,
@@ -133,8 +133,12 @@ export async function api(
         throw new Problem(403, "签约订单需要同时拥有 S Profile 和 CRM 权限", "crmOrderNo");
     };
     if (section === "crm-orders") await requireCrmAccess();
-    if (section === "crm-orders" && method === "GET")
-      return json(await crmOrders(db, key, url.searchParams.get("available") === "teaching"));
+    if (section === "crm-orders" && method === "GET") {
+      const available = url.searchParams.get("available");
+      if (available !== null && available !== "teaching" && available !== "application")
+        throw new Problem(422, "订单服务类型无效");
+      return json(await crmOrders(db, key, available ?? undefined));
+    }
     if (section === "crm-orders" && key && child === "link" && method === "POST") {
       const input = await body();
       return json(await commit(db, actor, request.headers.get("idempotency-key"), url.pathname, input, async () => {
@@ -229,9 +233,13 @@ export async function api(
       throw new Problem(404, "接口不存在");
     }
     const input = await body();
-    const importingTeaching = section === "crm-orders" && p.length === 3 && child === "teaching-service" && method === "POST";
-    if (importingTeaching && (input.service as Input | undefined)?.serviceType !== "teaching")
-      throw new Problem(422, "请选择授课服务", "serviceType");
+    let importType: CrmServiceType | undefined;
+    if (section === "crm-orders" && p.length === 3 && method === "POST") {
+      if (child === "application-service") importType = "application";
+      if (child === "teaching-service") importType = "teaching";
+    }
+    if (importType && (input.service as Input | undefined)?.serviceType !== importType)
+      throw new Problem(422, "请选择" + crmOrderCategories[importType] + "服务", "serviceType");
     const creatingFromOrder = section === "services" && !key && method === "POST" && Boolean(input.crmOrderNo);
     if (creatingFromOrder) await requireCrmAccess();
     return json(
@@ -242,10 +250,10 @@ export async function api(
         method + " " + url.pathname,
         input,
         async () => {
-          const plan = await business(db, actor, method, importingTeaching ? ["services"] : p, input);
-          if (importingTeaching || creatingFromOrder)
-            plan.sql.push(await attachCrmOrder(db, importingTeaching ? key : input.crmOrderNo,
-              plan.result.id, actor.name, importingTeaching ? "import-teaching" : "create"));
+          const plan = await business(db, actor, method, importType ? ["services"] : p, input);
+          if (importType || creatingFromOrder)
+            plan.sql.push(await attachCrmOrder(db, importType ? key : input.crmOrderNo,
+              plan.result.id, actor.name, importType ?? "create"));
           return plan;
         },
         cursorValue(request.headers.get("x-workspace-since")),

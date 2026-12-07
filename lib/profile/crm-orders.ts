@@ -10,6 +10,8 @@ export interface CrmOrder {
   signed_day: string;
   service_ids: string[];
 }
+export const crmOrderCategories = { application: "申请", teaching: "授课" } as const;
+export type CrmServiceType = keyof typeof crmOrderCategories;
 const channelNames: Record<string, string> = {
   "行知学园（日本）": "东京行知", "行知学园（上海）": "上海行知", "上海灏陆": "上海行知",
   "一嘉一 · 昭延（南宁）": "广西昭延", "一嘉一 · 言叶桥（深圳）": "深圳言叶桥",
@@ -30,25 +32,35 @@ export async function canViewCrmOrders(db: D1Database, crmLocalId?: string) {
     throw new Problem(503, "暂时无法核对 CRM 权限，请稍后重试");
   }
 }
-export async function crmOrders(db: D1Database, no?: string, availableTeaching = false) {
+export async function crmOrders(db: D1Database, no?: string, available?: CrmServiceType) {
   try {
-    const where = no ? " WHERE order_no=?" : availableTeaching ? " WHERE category='授课' AND cardinality(service_ids)=0" : "";
+    const filters: string[] = [], params: string[] = [];
+    if (no) {
+      filters.push("order_no=?");
+      params.push(no);
+    }
+    if (available) {
+      filters.push("category=? AND cardinality(service_ids)=0");
+      params.push(crmOrderCategories[available]);
+    }
+    const where = filters.length ? " WHERE " + filters.join(" AND ") : "";
     const stmt = db.prepare("SELECT * FROM crm.profile_sync_orders" + where + " ORDER BY signed_day DESC, order_no DESC");
-    return (await (no ? stmt.bind(no) : stmt).all<CrmOrder>()).results;
+    return (await (params.length ? stmt.bind(...params) : stmt).all<CrmOrder>()).results;
   } catch { throw new Problem(503, "CRM 签约单暂不可用，请稍后刷新"); }
 }
-export async function attachCrmOrder(db: D1Database, orderNo: unknown, serviceId: string, teacher: string, mode: "link" | "create" | "import-teaching") {
+export async function attachCrmOrder(db: D1Database, orderNo: unknown, serviceId: string, teacher: string, mode: "link" | "create" | CrmServiceType) {
   const no = string(orderNo);
   if (!no) fail("crmOrderNo", "请选择 CRM 订单");
   const [order] = await crmOrders(db, no);
   if (!order) fail("crmOrderNo", "订单已关闭同步或不存在");
   const creating = mode !== "link";
   if (creating && order.service_ids.length) fail("crmOrderNo", "订单已有关联服务，请刷新查看");
-  if (mode === "import-teaching") {
-    if (order.category !== "授课") fail("crmOrderNo", "请选择授课类订单，请刷新订单后重试");
+  if (mode === "teaching" || mode === "application") {
+    const category = crmOrderCategories[mode];
+    if (order.category !== category) fail("crmOrderNo", "请刷新订单并重新选择" + category + "类订单");
     // Recheck the category in the same transaction that creates the service and locks the order.
     return db.prepare(`SELECT crm.attach_profile_service(
-      (SELECT order_no FROM crm.profile_sync_orders WHERE order_no=? AND category='授课'),?,?,?)`).bind(no, serviceId, true, teacher);
+      (SELECT order_no FROM crm.profile_sync_orders WHERE order_no=? AND category=?),?,?,?)`).bind(no, category, serviceId, true, teacher);
   }
   return db.prepare("SELECT crm.attach_profile_service(?,?,?,?)").bind(no, serviceId, creating, teacher);
 }

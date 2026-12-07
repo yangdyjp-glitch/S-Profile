@@ -221,9 +221,11 @@ async function run() {
   for (const local of [memberCookie, adminCookie]) {
     const denied = { cookie: local, status: 403 };
     await call("crm-orders", "GET", undefined, denied);
+    await call("crm-orders?available=application", "GET", undefined, denied);
     await call("crm-orders?available=teaching", "GET", undefined, denied);
     await call("crm-orders/DD000001", "GET", undefined, denied);
     await call("crm-orders/DD000001/teaching-service", "POST", { service: { serviceType: "teaching" } }, denied);
+    await call("crm-orders/DD000001/application-service", "POST", { service: { serviceType: "application" } }, denied);
     await call("crm-orders/DD000001/link", "POST", { serviceId: "sample" }, denied);
     await call("services", "POST", { crmOrderNo: "DD000001" }, denied);
   }
