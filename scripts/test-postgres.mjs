@@ -51,6 +51,7 @@ async function checkRecentFeedback(connectionString) {
        VALUES($1,$2,'notes-student',$3,$4,'test','test','test',$5,$6,$7)`,
       [entity, id, entity === 'services' ? id : 'notes-service', version, at, before && JSON.stringify(before), JSON.stringify(after)]);
     const history = await read();
+    assert.equal(history.teachingTime, undefined);
     assert.deepEqual(history.recentFollowUps.map(n => n.id), ['test-7','test-6','test-5','test-4','test-3']);
     assert.deepEqual(history.latest, history.recentFollowUps[0]);
     assert.equal(history.latest.date, '2026-10-05');
@@ -79,13 +80,18 @@ async function checkRecentFeedback(connectionString) {
     assert.equal((await read()).latest, null);
     const lesson = {id:'lesson-1',date:'2026-10-01',body:'授课总结',minutes:45,teacher:'测试',voided:false};
     const first = {serviceType:'teaching',teaching:{lessons:[lesson]}};
-    const second = {...first,teaching:{lessons:[lesson,{...lesson,id:'lesson-2',updatedAt:editedAt}]}};
+    const second = {...first,teaching:{totalMinutes:4800,openingMinutes:3600,
+      lessons:[lesson,{...lesson,id:'lesson-2',updatedAt:editedAt},{...lesson,id:'voided',voided:true}]}};
     await revision('services', 'other-service', 1, importedAt, null, first);
     await revision('services', 'other-service', 2, editedAt, first, second);
     await client.query("UPDATE services SET data=$1,version=2,updated_at=$2 WHERE id='other-service'",
       [JSON.stringify(second), editedAt]);
-    assert.deepEqual((await read('other-service')).lessons.map(l => [l.id,l.updatedAt]),
+    const feedback = await read('other-service');
+    assert.deepEqual(feedback.teachingTime, {totalMinutes:4800,openingMinutes:3600});
+    assert.deepEqual(feedback.lessons.map(l => [l.id,l.updatedAt]),
       [['lesson-2',editedAt],['lesson-1',importedAt]]);
+    await client.query("UPDATE services SET data=(data::jsonb #- '{teaching,lessons}')::text WHERE id='other-service'");
+    assert.equal((await read('other-service')).teachingTime, undefined);
   } finally {
     await client.query("ROLLBACK");
     await client.end();
