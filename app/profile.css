@@ -1350,6 +1350,32 @@ select[name="progress"] option {
   max-width: 200px;
   text-overflow: ellipsis;
 }
+.lesson-summary > summary {
+  display: block;
+}
+.lesson-summary > summary::-webkit-details-marker {
+  display: none;
+}
+.lesson-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.lesson-expand,
+.lesson-collapse {
+  font-size: 0.82rem;
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 0.14em;
+}
+.lesson-summary[open] :is(.lesson-preview, .lesson-expand),
+.lesson-summary:not([open]) .lesson-collapse {
+  display: none;
+}
+.lesson-summary > p {
+  white-space: pre-wrap;
+}
 .data-table.sticky :is(th, td):first-child {
   position: sticky;
   left: 0;

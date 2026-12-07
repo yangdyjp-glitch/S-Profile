@@ -77,6 +77,27 @@ function TeachingState({ s }: { s: Service }) {
 function lessonsOf(s: Service) {
   return [...s.teaching!.lessons].reverse().filter(l => !l.voided).sort((a,b) => b.date.localeCompare(a.date));
 }
+
+function LatestLessonSummary({ body = "" }: { body?: string }) {
+  const text = body.trim();
+  if (!text) return "—";
+
+  const topic = text.match(/【\s*授课内容\s*】\s*([^【]*)/u)?.[1].trim();
+  const excerpt = (topic || text.split(/\r\n?|\n/u, 1)[0]).replace(/\s+/gu, " ").trim();
+  const characters = Array.from(excerpt);
+  const preview = characters.length > 32 ? characters.slice(0, 32).join("").trimEnd() + "…" : excerpt;
+  if (preview === text) return text;
+
+  return <details className="lesson-summary">
+    <summary>
+      <span className="lesson-preview">{preview}</span>
+      <span className="lesson-expand">展开全文</span>
+      <span className="lesson-collapse">收起全文</span>
+    </summary>
+    <p>{body}</p>
+  </details>;
+}
+
 export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
   const { w, go, open } = useSite();
   const siblings = w.services.filter(other => other.studentId === st.id);
@@ -115,8 +136,8 @@ export function TeachingWorkbench() {
       <input className="compact" aria-label="按学生姓名搜索" placeholder="搜索学生姓名" value={q} onChange={e=>setQ(e.target.value)} /></div>
     {rows.length ? <div className="table-scroll"><table className="data-table"><thead><tr>
       {["学生姓名","授课总时长","已授课时长","剩余时长","最近授课总结"].map(h=><th key={h}>{h}</th>)}</tr></thead>
-    <tbody>{rows.map(({s,name}) => { const t=s.teaching!, used=taughtMinutes(t); return <tr key={s.id}>
+    <tbody>{rows.map(({s,name}) => { const t=s.teaching!, used=taughtMinutes(t), latest=lessonsOf(s)[0]; return <tr key={s.id}>
       <td><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{name}</button></td>
       <td>{durationLabel(t.totalMinutes)}</td><td>{durationLabel(used)}</td><td>{durationLabel(t.totalMinutes-used)}</td>
-      <td>{lessonsOf(s)[0]?.body || "—"}</td></tr>; })}</tbody></table></div> : <Empty title={q ? "没有匹配的学生" : "暂无" + (phase==="progress"?"正在授课":"结束授课") + "的服务"} />}</section></>;
+      <td><LatestLessonSummary key={latest?.id} body={latest?.body} /></td></tr>; })}</tbody></table></div> : <Empty title={q ? "没有匹配的学生" : "暂无" + (phase==="progress"?"正在授课":"结束授课") + "的服务"} />}</section></>;
 }
