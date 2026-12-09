@@ -255,7 +255,7 @@ export function ServiceEditor({
     matches = order ? w.students.filter(s => studentNameKey(s.name) === studentNameKey(order.student_name)) : w.students,
     archive = studentId || (order && matches.length === 1 ? matches[0].id : ""),
     preset = sourceOrder ? w.catalogs.find(c => c.kind === "project" && c.active && !c.deleted && c.name === sourceOrder.product) : undefined,
-    b = useValues(old ? { ...old, progress: progressChange?.value ?? old.progress,
+    form = useValues(old ? { ...old, progress: progressChange?.value ?? old.progress,
       status: progressChange ? "" : initialStatus ?? old.status } : sourceOrder ? { ...emptyService,
         channel: orderChannel(sourceOrder,w.catalogs), projects: preset ? [preset.id] : [] } : emptyService, draftKey),
     st = useValues(profile?.student ?? (sourceOrder ? { ...emptyStudent, name: sourceOrder.student_name,
@@ -269,6 +269,11 @@ export function ServiceEditor({
     cl = useValues({ kind: "", note: "", confirmed: false }, draftKey),
     app = useValues(emptyApplication, draftKey);
   if (crm.denied) return null;
+  const selectedStudentId = crm.active ? crm.archiveId : mode.v.mode === "existing" ? mode.v.studentId : "";
+  const pendingInstitution = !old && !form.v.channel && selectedStudentId
+    ? w.students.find(s => s.id === selectedStudentId)?.pendingInstitution : undefined;
+  const b = pendingInstitution && w.catalogs.some(c => c.id === pendingInstitution && c.kind === "channel" && c.active && !c.deleted)
+    ? { ...form, v: { ...form.v, channel: pendingInstitution } as Values } : form;
   const needApp = !old && mode.v.phase === "completed" && cl.v.kind === "admission";
   const editedField = progressChange ? "progress" : field;
   const keys = serviceFormKeys(b.v, editedField);

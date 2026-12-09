@@ -42,6 +42,7 @@ import {
 } from "./validation";
 import { all, bump, catalogItem, expect, meta, one, record, serviceEditContext, type Input } from "./store";
 import { editTeaching, teachingHours } from "./teaching";
+import { consumePendingInstitution, editInstitution } from "./institution-store";
 import type { TailEvent } from "./tail-payment";
 export interface Plan {
   sql: D1PreparedStatement[];
@@ -190,6 +191,8 @@ export async function business(
 ): Promise<Plan> {
   const [section, key, child, arg] = p;
   let sql: D1PreparedStatement[] = [];
+  if ((section === "services" || section === "students") && key && p.length === 3 && child === "institution" && method === "PATCH")
+    return editInstitution(db, actor, section, key, input);
   if (section === "catalogs" && Object.hasOwn(catalogs, key)) {
     const creating = method === "POST" && p.length === 2;
     const changing = (method === "PATCH" || method === "DELETE") && p.length === 3;
@@ -265,6 +268,7 @@ export async function business(
       closures: [],
       rewards: {},
     };
+    if (existing) sql.push(...consumePendingInstitution(db, actor, st, s, list));
     if (teaching) {
       if (input.phase && input.phase !== "progress") fail("phase", "新建授课服务从正在授课开始");
       s.serviceType = "teaching";

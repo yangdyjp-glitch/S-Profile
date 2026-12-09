@@ -53,6 +53,7 @@ import {
 import { institutionFilterLabel, orderPeriodLabel, studentArchiveData, studentColumns, studentList, studentNameOrder, type StudentSort } from "../../lib/profile/student-list";
 import { Empty, ErrorBox, Field, request, studentPath, useSite } from "./ui";
 import { TailBadge } from "./tail-payments";
+import { InstitutionCell, institutionChoices } from "./institution-cell";
 import { ActionEditor, EntryEditor, SchoolEditor, ServiceEditor, StudentEditor, type EntryDraft, type ServiceListField } from "./editors";
 import { projectLevel, ProjectNames } from "./project-names";
 import { WorkbenchChoices, workbenchChoiceFields } from "./workbench-choices";
@@ -746,8 +747,9 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
     }
     return matches;
   }, [w.entries, term]);
-  const { students, institutionNames } = useMemo(() => studentArchiveData(w.students, w.services, w.catalogs),
-    [w.students, w.services, w.catalogs]);
+  const { students, institutionNames } = useMemo(() => studentArchiveData(w.students, w.services, w.catalogs, institution),
+    [w.students, w.services, w.catalogs, institution]);
+  const channels = useMemo(() => institutionChoices(w.catalogs), [w.catalogs]);
   const { rows, years, counts, institutionCounts } = useMemo(() => studentList(students, term, entryMatches, sort, orderPeriod, institution),
     [students, term, entryMatches, sort, orderPeriod, institution]);
   function changeOrderPeriod(period: string) {
@@ -764,7 +766,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
     <>
       <PageHead
         title="学生档案"
-        subtitle="签约机构按各份服务登记的甲方渠道汇总，同一学生在每家机构只计一次。"
+        subtitle="点击签约机构可修改。多份服务分别登记，同一学生在每家机构只计一次。"
         actions={
           <button
             className="btn primary"
@@ -803,7 +805,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
                     }} />;
                     return (
                       <th key={field} scope="col" aria-sort={direction}
-                        title={field === "institutionName" ? "按各份服务登记的甲方渠道汇总，同一学生在每家机构只计一次。" : undefined}>
+                        title={field === "institutionName" ? "同一学生在每家机构只计一次。尚无服务的学生按档案中登记的机构统计。" : undefined}>
                         {field === "orderMonth" || field === "institutionName" ? <div className="column-controls">{sortButton}
                           {field === "orderMonth"
                             ? <OrderPeriodPicker value={orderPeriod} years={years} counts={counts} change={changeOrderPeriod} />
@@ -827,7 +829,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
                       </button>
                     </td>
                     <td>{s.orderMonth || "待补"}</td>
-                    <td>{s.institutionName || "机构待补"}</td>
+                    <td><InstitutionCell row={s} channels={channels} /></td>
                     <td>{s.location || "待补"}</td>
                     <td>{s.language || "暂无语言成绩"}</td>
                     <td>{s.managerName || "学管待分配"}</td>

@@ -16,6 +16,7 @@ import {
   type Student,
 } from "./model";
 import type { Batch, Proposal, Source } from "./excel-model";
+import { consumePendingInstitution } from "./institution-store";
 import {
   all,
   bump,
@@ -403,6 +404,7 @@ export async function resolve(
       closures: [],
       rewards: {},
     };
+    if (input.studentId) sql.push(...consumePendingInstitution(db, actor, st, s, list));
     s.missing = missingKeys(s, [
       "channel",
       "projects",

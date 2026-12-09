@@ -16,6 +16,8 @@ export type StudentSort = {
 };
 export const studentNameOrder: StudentSort = { field: "name", direction: "ascending" };
 export type StudentListRow = Pick<Student, "id" | "name" | "orderMonth" | "location"> & {
+  student: Student;
+  services: Service[];
   institutionIds: ReadonlySet<string>;
   institutionName: string;
   language: string;
@@ -26,34 +28,36 @@ export type StudentListRow = Pick<Student, "id" | "name" | "orderMonth" | "locat
 export const compareStudentNames = new Intl.Collator("zh-CN").compare;
 const compareText = new Intl.Collator("zh-CN", { numeric: true }).compare;
 
-export function studentArchiveData(archives: Student[], services: Service[], catalogs: Catalog[]) {
+export function studentArchiveData(archives: Student[], services: Service[], catalogs: Catalog[], selectedInstitution = "") {
   const managers = new Map(catalogs.filter(c => c.kind === "manager").map(c => [c.id, c.name]));
   const channels = new Map(catalogs.filter(c => c.kind === "channel").map(c => [c.id, c]));
-  const byStudent = new Map<string, { count: number; institutions: Set<string> }>();
+  const byStudent = new Map<string, { services: Service[]; institutions: Set<string> }>();
   for (const service of services) {
     let group = byStudent.get(service.studentId);
     if (!group) {
-      group = { count: 0, institutions: new Set() };
+      group = { services: [], institutions: new Set() };
       byStudent.set(service.studentId, group);
     }
-    group.count++;
+    group.services.push(service);
     if (channels.has(service.channel)) group.institutions.add(service.channel);
   }
   const used = new Set<string>();
   const students: StudentListRow[] = archives.map(student => {
     const group = byStudent.get(student.id);
-    const institutionIds = group?.institutions ?? new Set<string>();
+    const institutionIds = group?.institutions ?? new Set<string>(
+      student.pendingInstitution && channels.has(student.pendingInstitution) ? [student.pendingInstitution] : []);
     const labels = Array.from(institutionIds, id => {
       used.add(id);
       return catalogOptionLabel(channels.get(id)!);
     }).sort(compareStudentNames);
     return {
+      student, services: group?.services ?? [],
       id: student.id, name: student.name, orderMonth: student.orderMonth || "", location: student.location || "",
       institutionIds, institutionName: labels.join("、"), language: languageStatus(student, ""),
-      managerName: managers.get(student.manager) ?? "", serviceCount: group?.count ?? 0,
+      managerName: managers.get(student.manager) ?? "", serviceCount: group?.services.length ?? 0,
     };
   });
-  const institutionNames = new Map([...channels.values()].filter(c => !c.deleted || used.has(c.id))
+  const institutionNames = new Map([...channels.values()].filter(c => !c.deleted || used.has(c.id) || c.id === selectedInstitution)
     .sort((a, b) => compareStudentNames(a.name, b.name) || a.id.localeCompare(b.id)).map(c => [c.id, catalogOptionLabel(c)]));
   return { students, institutionNames };
 }

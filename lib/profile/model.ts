@@ -103,6 +103,8 @@ export interface Row {
   updatedAt: string;
 }
 export interface Student extends Row {
+  /** Used only while the archive has no service. */
+  pendingInstitution?: string;
   name: string;
   orderMonth: string;
   manager: string;
@@ -366,6 +368,7 @@ export function serviceLabel(service: Service, catalogs: Catalog[]): string {
 }
 export const catalogOptionLabel = (c: Catalog) => c.deleted ? c.name + "（已删除）" : c.name;
 export const labels: Record<string, string> = {
+  pendingInstitution: "建服务前登记的签约机构",
   tailPayment: "尾款",
   name: "学生姓名",
   orderMonth: "首次签单年月",

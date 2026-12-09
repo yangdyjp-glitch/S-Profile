@@ -13,6 +13,7 @@ import "./test-statistics.mjs";
 import "./test-workbench-filters.mjs";
 import "./test-student-signing-period.mjs";
 import "./test-student-institutions.mjs";
+import { checkInstitutionEditing } from "./test-institution-editing.mjs";
 import "./test-tail-payment.mjs";
 import { cleanStoredEntry, withoutRepeatedEntryDate } from "../lib/profile/entry-text.mjs";
 
@@ -985,6 +986,7 @@ async function run() {
   const revoke = await call("applications/" + onlyOffer.id + "/void", "POST", { expectedVersion: 1, serviceVersion: 1 });
   assert.equal(revoke.tailEvent, "closed");
   assert.equal(revoke.serviceId, directlyAdmitted.serviceId);
+  await checkInstitutionEditing(call, service, { importPath: checkPath, rowId: unresolved.rows[0].id, memberCookie: renewed });
   await call("admin/users/" + staff.id, "PATCH", { action: "disable" });
   await call("workspace", "GET", undefined, { cookie: renewed, status: 401 });
   await call(

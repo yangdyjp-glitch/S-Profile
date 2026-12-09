@@ -94,6 +94,6 @@ export function InstitutionPicker({ value, names, counts, change }: {
   return <HeaderFilter label="筛选签约机构" value={value} selected={text(value)} change={change}>
     {option("")}
     {option(missingInstitution)}
-    {options.size > 0 && <optgroup label="服务登记的甲方渠道">{Array.from(options, option)}</optgroup>}
+    {options.size > 0 && <optgroup label="签约机构">{Array.from(options, option)}</optgroup>}
   </HeaderFilter>;
 }

@@ -1285,6 +1285,28 @@ select[name="progress"] option {
 .students-table {
   min-width: 50rem;
 }
+.institution-choice {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: space-between;
+  gap: .3rem;
+  width: 100%;
+  min-height: 24px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  text-align: start;
+  font: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.institution-choice svg { flex: none; color: var(--muted); }
+.institution-choice:is(:hover, :focus-visible, :focus-within) { background: var(--selected); color: var(--deep); }
+.institution-choice:has(select:focus-visible) { outline: 2px solid var(--primary); outline-offset: 1px; }
+.institution-choice:has(select:disabled) { opacity: .65; }
+.institution-services { display: grid; gap: .7rem; }
+.institution-service { display: grid; gap: .35rem; }
+.institution-service .institution-choice { border: 1px solid var(--line); padding: .4rem .6rem; }
 .students-table th:first-child {
   box-sizing: content-box;
   width: var(--student-name-width);

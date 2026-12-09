@@ -162,7 +162,7 @@ export function guard(db: D1Database, test: string, ...params: unknown[]) {
 const deletedCatalogKey = (id: string) => "DELETED:" + id;
 function catalogReferences(row: Entity | null): Record<string, string[]> {
   if (!row) return {};
-  if ("manager" in row) return { manager: [row.manager] };
+  if ("manager" in row) return { manager: [row.manager], channel: [row.pendingInstitution || ""] };
   if ("school" in row) return { school: [row.school], project: [row.project] };
   if ("rewards" in row) {
     return {
