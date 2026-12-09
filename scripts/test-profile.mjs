@@ -987,6 +987,22 @@ async function run() {
   assert.equal(revoke.tailEvent, "closed");
   assert.equal(revoke.serviceId, directlyAdmitted.serviceId);
   await checkInstitutionEditing(call, service, { importPath: checkPath, rowId: unresolved.rows[0].id, memberCookie: renewed });
+  const temporary = await call("students", "POST", { name: "同步删除验收", orderMonth: "2026-11", location: "日本" });
+  const cached = await call("workspace?sync=1");
+  const archived = cached.data.students.find(st => st.id === temporary.id);
+  assert.ok(archived);
+  const removeFixture = db => db.batch([
+    db.prepare("INSERT INTO revisions(entity,entity_id,student_id,service_id,version,action,actor,actor_id,at,before,after) VALUES('students',?,?,'',?,'删除测试档案','test','test',?,?,'{}')")
+      .bind(archived.id, archived.id, archived.version + 1, new Date().toISOString(), JSON.stringify(archived)),
+    db.prepare("DELETE FROM students WHERE id=?").bind(archived.id),
+  ]);
+  if (railway) await runtime.withTestDatabase(removeFixture);
+  else await removeFixture(await runtime.getD1Database("DB"));
+  const refreshed = await call("workspace?since=" + cached.cursor);
+  assert.equal(refreshed.full, true);
+  assert.ok(refreshed.cursor > cached.cursor);
+  assert.deepEqual(mergeWorkspace(cached.data, refreshed), { ...cached.data, students: cached.data.students.filter(st => st.id !== archived.id) });
+  assert.equal((await call("workspace?since=" + refreshed.cursor)).full, false);
   await call("admin/users/" + staff.id, "PATCH", { action: "disable" });
   await call("workspace", "GET", undefined, { cookie: renewed, status: 401 });
   await call(

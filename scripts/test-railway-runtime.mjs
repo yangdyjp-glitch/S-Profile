@@ -48,6 +48,11 @@ export async function createRailwayTestRuntime() {
   await start();
   return {
     key,
+    async withTestDatabase(run) {
+      const storage = await openStorage(scratch.path, config.databaseUrl);
+      try { return await run(storage.DB); }
+      finally { await storage.close(); }
+    },
     dispatchFetch(url, init) {
       const { pathname, search } = new URL(url);
       return fetch(address + pathname + search, init);

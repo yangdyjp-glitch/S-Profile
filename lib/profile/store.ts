@@ -132,7 +132,9 @@ export async function workspaceUpdate(
   if (since !== null) {
     const rows = (included?.results ?? (await changesAfter(db, since).all()).results) as ChangeRow[];
     const cursor = rows[0].cursor;
-    if (since <= cursor && rows.length <= deltaLimit) {
+    // A removed entity has an empty after-image in the audit log. A full snapshot
+    // also clears its old rows from clients that only know how to merge updates.
+    if (since <= cursor && rows.length <= deltaLimit && !rows.some(row => row.after === "{}")) {
       const latest = new Map<string, ChangeRow>();
       for (const row of rows) {
         if (row.seq !== null) latest.set(row.entity + "/" + row.entity_id, row);
