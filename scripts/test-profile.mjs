@@ -13,6 +13,7 @@ import "./test-statistics.mjs";
 import "./test-workbench-filters.mjs";
 import "./test-student-signing-period.mjs";
 import "./test-student-institutions.mjs";
+import "./test-tail-payment.mjs";
 import { cleanStoredEntry, withoutRepeatedEntryDate } from "../lib/profile/entry-text.mjs";
 
 async function createSitesRuntime() {
@@ -189,6 +190,7 @@ async function run() {
     assert.equal((await call("access", "GET", undefined, setup)).canSetup, true);
   }
   await call("workspace", "GET", undefined, { status: 401 });
+  await call("tail-payments", "GET", undefined, { status: 401 });
   assert.equal((await call("access?workspace=1")).workspace, undefined);
   await call("workspace?since=0", "GET", undefined, { status: 401 });
   await call("exports", "POST", { scope: "full" }, { status: 401 });
@@ -234,6 +236,7 @@ async function run() {
   );
   await call("admin/users", "GET", undefined, { status: 403 });
   const memberCookie = cookie;
+  assert.deepEqual(await call("tail-payments"), { states: {} });
   const sessionWorkspace = await call("access?workspace=1");
   assert.equal(sessionWorkspace.user.id, staff.id);
   assert.equal(sessionWorkspace.canViewCrmOrders, false);
@@ -308,6 +311,18 @@ async function run() {
   );
   const editService = async (fields, status = 200) =>
     call("services/" + vid, "PATCH", { expectedVersion: (await svc()).version, ...fields }, { status });
+  const manualTail = async (state, status = 200) => call("services/" + vid + "/tail-payment", "PATCH",
+    { expectedVersion: (await svc()).version, state }, { status });
+  assert.equal((await manualTail("bad-state", 422)).field, "tailPayment");
+  await manualTail("pending");
+  assert.equal((await svc()).tailPayment, "pending");
+  await editService({ tailPayment: "received" });
+  assert.equal((await svc()).tailPayment, "pending");
+  await manualTail("received");
+  assert.equal((await call("workspace")).services.find(s => s.id === vid).tailPayment, "received");
+  assert.match((await call("history/services/" + vid))[0].action, /尾款已回收/);
+  await manualTail("");
+  assert.equal((await svc()).tailPayment, undefined);
   assert.deepEqual((await svc()).targets, service.original);
   await editService({ targets: ["2027-10"] });
   assert.equal((await svc()).status, "未开始");
@@ -376,7 +391,9 @@ async function run() {
       offer: "2025-06",
     });
   const a1 = await add("研究科甲");
-  await add("研究科乙");
+  assert.equal(a1.tailEvent, "admitted");
+  assert.equal(a1.serviceId, vid);
+  assert.equal((await add("研究科乙")).tailEvent, undefined);
   const groupIds = async (phase) => {
     const list = await call("exports", "POST", { scope: "filtered", filters: { phase } });
     return list.services.map((s) => s.id);
@@ -427,7 +444,7 @@ async function run() {
   assert.ok(Object.values(unchanged.data).every((records) => records.length === 0));
   const beforeClosure = await svc();
   assert.equal(beforeClosure.version, version + 1);
-  await act("close", { kind: "admission" });
+  assert.equal((await act("close", { kind: "admission" })).tailEvent, "closed");
   assert.deepEqual(await groupIds("admitted"), [vid]);
   assert.deepEqual(await groupIds("completed"), []);
   await editService({ targets: ["2029-04"] });
@@ -447,17 +464,23 @@ async function run() {
   const nextApplication = await call(secondPath + "/applications", "POST", {
     expectedVersion: await secondVersion(), school: S.id, project: cat("project"),
   });
+  assert.equal(second.tailEvent, undefined);
+  assert.equal(nextApplication.tailEvent, undefined);
   assert.deepEqual(await groupIds("progress"), [second.id]);
-  await call("applications/" + nextApplication.id, "PATCH", {
+  const acceptedSecond = await call("applications/" + nextApplication.id, "PATCH", {
     expectedVersion: 1, serviceVersion: await secondVersion(), admitted: true, received: "2026-11-10",
   });
+  assert.equal(acceptedSecond.tailEvent, "admitted");
+  assert.equal(acceptedSecond.serviceId, second.id);
   assert.deepEqual(new Set(await groupIds("admitted")), new Set([vid, second.id]));
   await call("applications/" + nextApplication.id + "/void", "POST", {
     expectedVersion: 2, serviceVersion: await secondVersion(),
   });
-  await call(secondPath + "/actions/close", "POST", {
+  const closedSecond = await call(secondPath + "/actions/close", "POST", {
     expectedVersion: await secondVersion(), kind: "refund", note: "已退清", confirmed: true,
   });
+  assert.equal(closedSecond.tailEvent, "closed");
+  assert.equal(closedSecond.serviceId, second.id);
   assert.deepEqual(await groupIds("completed"), [second.id]);
   assert.deepEqual(await groupIds("admitted"), [vid]);
   await call(secondPath + "/actions/reopen", "POST", { expectedVersion: await secondVersion() });
@@ -950,6 +973,18 @@ async function run() {
   await call(existingNotes,"POST",{kind:"progress",serviceId:teaching.id,body:"应拒绝"},{status:422});
   const scoped = await call(existingNotes,"POST",{kind:"progress",serviceId:second.id,body:"只属于第二份服务"});
   assert.equal((await call("entries/"+scoped.id)).serviceId,second.id);
+  const activeCatalog = (await call("workspace")).catalogs.filter(c => c.active && !c.deleted);
+  const activeId = kind => activeCatalog.find(c => c.kind === kind).id;
+  const newService = { ...service, status: "当期申请", projects: [activeId("project")], teacher: activeId("teacher"), channel: activeId("channel") };
+  const directlyClosed = { service: newService, phase: "completed", closure: { kind: "closed_other" } };
+  assert.equal((await call("students/" + sid + "/services", "POST", directlyClosed)).tailEvent, "closed");
+  const directlyAdmitted = await call("students/" + sid + "/services", "POST", { ...directlyClosed,
+    applications: [{ school: activeId("school"), project: activeId("project"), admitted: true, received: "2026-01-01" }] });
+  assert.equal(directlyAdmitted.tailEvent, "admitted");
+  const [onlyOffer] = await call("services/" + directlyAdmitted.serviceId + "/applications");
+  const revoke = await call("applications/" + onlyOffer.id + "/void", "POST", { expectedVersion: 1, serviceVersion: 1 });
+  assert.equal(revoke.tailEvent, "closed");
+  assert.equal(revoke.serviceId, directlyAdmitted.serviceId);
   await call("admin/users/" + staff.id, "PATCH", { action: "disable" });
   await call("workspace", "GET", undefined, { cookie: renewed, status: 401 });
   await call(

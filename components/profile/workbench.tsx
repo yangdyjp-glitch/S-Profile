@@ -52,6 +52,7 @@ import {
 } from "../../lib/profile/list";
 import { institutionFilterLabel, orderPeriodLabel, studentArchiveData, studentColumns, studentList, studentNameOrder, type StudentSort } from "../../lib/profile/student-list";
 import { Empty, ErrorBox, Field, request, studentPath, useSite } from "./ui";
+import { TailBadge } from "./tail-payments";
 import { ActionEditor, EntryEditor, SchoolEditor, ServiceEditor, StudentEditor, type EntryDraft, type ServiceListField } from "./editors";
 import { projectLevel, ProjectNames } from "./project-names";
 import { WorkbenchChoices, workbenchChoiceFields } from "./workbench-choices";
@@ -405,6 +406,7 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
             )}
           </td>
         )}
+        {result && <td className="tail-col"><TailBadge service={s} /></td>}
         <td>{fieldButton("entry", log?.body || "暂无记录", "two-lines")}</td>
         <td className="updated-col tabular">
           {Number.isFinite(updatedAt) ? (
@@ -666,6 +668,7 @@ export function Workbench({
                       aria-sort={directionFor(key)}>{columnHeading(key)}</th>
                   ))}
                   {resultColumn && <th scope="col" className="closure-col">{resultColumn}</th>}
+                  {resultColumn && <th scope="col" className="tail-col">尾款</th>}
                   <th scope="col">最新跟进</th>
                   <th scope="col" className="updated-col" aria-label="更新时间" aria-sort={directionFor("updated")}>{sortButton("updated", "更新")}</th>
                 </tr>

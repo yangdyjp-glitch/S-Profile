@@ -1,3 +1,5 @@
+import type { ManualTailState } from "./tail-payment.ts";
+
 export const phases = {
   progress: "进行中",
   paused: "暂停中",
@@ -156,6 +158,7 @@ export interface Reward {
   confirmed: boolean;
 }
 export interface Service extends Row {
+  tailPayment?: ManualTailState;
   serviceType?: "application" | "teaching";
   teaching?: Teaching;
   studentId: string;
@@ -363,6 +366,7 @@ export function serviceLabel(service: Service, catalogs: Catalog[]): string {
 }
 export const catalogOptionLabel = (c: Catalog) => c.deleted ? c.name + "（已删除）" : c.name;
 export const labels: Record<string, string> = {
+  tailPayment: "尾款",
   name: "学生姓名",
   orderMonth: "首次签单年月",
   manager: "学管",

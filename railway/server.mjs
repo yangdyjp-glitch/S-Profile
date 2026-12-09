@@ -20,7 +20,7 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
     ? Buffer.from(ownerDigest, "hex")
     : null;
   const storage = await openStorage(directory, databaseUrl);
-  const bindings = { DB: storage.DB, BUCKET: storage.BUCKET, BETTER_AUTH_SECRET: secret };
+  const bindings = { DB: storage.DB, BUCKET: storage.BUCKET, BETTER_AUTH_SECRET: secret, CRM_TAIL_SYNC: storage.backend === "postgresql" };
   const app = new Hono();
   app.use("*", async (c, next) => {
     if(c.req.path==="/healthz")return next();

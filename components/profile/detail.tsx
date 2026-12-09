@@ -1,4 +1,5 @@
 "use client";
+import { TailField } from "./tail-payments";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
@@ -586,6 +587,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
               <Facts values={[
                 editableFact("合同项目", { service: s, field: "projects" }),
                 editableFact("甲方渠道", { service: s, field: "channel" }),
+                ["尾款", <TailField service={s} />],
                 editableFact("原合同入学目标", { service: s, field: "original" }),
                 editableFact("当前入学目标", { service: s, field: "targets" }),
                 editableFact("教务老师", { service: s, field: "teacher" }),

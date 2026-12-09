@@ -42,9 +42,10 @@ import {
 } from "./validation";
 import { all, bump, catalogItem, expect, meta, one, record, serviceEditContext, type Input } from "./store";
 import { editTeaching, teachingHours } from "./teaching";
+import type { TailEvent } from "./tail-payment";
 export interface Plan {
   sql: D1PreparedStatement[];
-  result: { id: string; studentId?: string; serviceId?: string };
+  result: { id: string; studentId?: string; serviceId?: string; tailEvent?: TailEvent };
 }
 const object = (v: unknown): Input =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Input) : {};
@@ -309,7 +310,8 @@ export async function business(
           s.id,
         ),
       );
-    return { sql, result: { id: s.id, studentId: st.id, serviceId: s.id } };
+    const tailEvent = apps.some(a => a.admitted && !a.voided) ? "admitted" : s.phase === "completed" ? "closed" : undefined;
+    return { sql, result: { id: s.id, studentId: st.id, serviceId: s.id, ...(tailEvent && { tailEvent }) } };
   }
   if ((section === "services" && key) || section === "applications") {
     const oldApp =
@@ -357,7 +359,11 @@ export async function business(
           s.id,
         ),
       );
-      return { sql, result: { id: a.id, serviceId: s.id } };
+      const beforeAdmission = apps.some(app => app.admitted && !app.voided);
+      const afterAdmission = next.some(app => app.admitted && !app.voided);
+      const tailEvent = !beforeAdmission && afterAdmission ? "admitted"
+        : beforeAdmission && !afterAdmission && s.phase === "completed" ? "closed" : undefined;
+      return { sql, result: { id: a.id, serviceId: s.id, ...(tailEvent && { tailEvent }) } };
     }
     if (child === "actions") {
       action = transition(s, arg, input, apps, actor);
@@ -396,7 +402,8 @@ export async function business(
     } else throw new Problem(404, "此服务操作不存在");
     validateService(s, list, apps, old);
     sql.push(...record(db, "services", old, s, actor, action, s.studentId, s.id));
-    return { sql, result: { id: s.id, serviceId: s.id } };
+    return { sql, result: { id: s.id, serviceId: s.id,
+      ...(child === "actions" && arg === "close" && { tailEvent: "closed" as const }) } };
   }
   if (
     (section === "students" && child === "entries") ||

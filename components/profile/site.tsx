@@ -29,6 +29,7 @@ import { StudentDetail } from "./detail";
 import { TeachingWorkbench } from "./teaching";
 import { CrmOrders } from "./crm-orders";
 import { GlobalStudentSearch } from "./global-student-search";
+import { TailPaymentsProvider, TailReminder, type TailNotice } from "./tail-payments";
 import { PasswordEditor } from "./editors";
 import { Login } from "./login";
 import {
@@ -85,6 +86,9 @@ export default function Site() {
     [menu, setMenu] = useState(false),
     [profile, setProfile] = useState(false);
   const accountMenu = useRef<HTMLDivElement>(null);
+  const [tailNotice, setTailNotice] = useState<TailNotice | null>(null);
+  const lastTailKey = useRef("");
+  const dismissTail = useCallback(() => setTailNotice(null), []);
   const serviceListScrollRef = useRef({ top: 0, left: 0 });
   const navToggle = useRef<HTMLButtonElement>(null);
   const navClose = useRef<HTMLButtonElement>(null);
@@ -157,12 +161,17 @@ export default function Site() {
     refreshing.current = task;
     return task;
   }, [apply]);
-  const write: WorkspaceWrite = useCallback(async (path, method, data, key) => {
+  const write: WorkspaceWrite = useCallback(async (path, method, data, key = crypto.randomUUID()) => {
     const base = cursor.current, generation = session.current;
     const result = await request(path, method, data, key, base);
     if (generation !== session.current) throw new Error("登录状态已变更，请重新打开资料");
     if (result.workspace) apply(result.workspace, base, generation);
     else await refresh();
+    if (generation === session.current && (result.tailEvent === "admitted" || result.tailEvent === "closed")
+      && typeof result.serviceId === "string" && lastTailKey.current !== key) {
+      lastTailKey.current = key;
+      setTailNotice({ key, serviceId: result.serviceId, event: result.tailEvent });
+    }
     return result;
   }, [apply, refresh]);
   const clear = useCallback(() => {
@@ -174,6 +183,8 @@ export default function Site() {
     setW(emptyWorkspace);
     setLoaded(false);
     setView(null);
+    setTailNotice(null);
+    lastTailKey.current = "";
     setMenu(false);
     setProfile(false);
     setCan(false);
@@ -326,6 +337,7 @@ export default function Site() {
     active = servicePages.includes(section) ? "services" : section;
   return (
     <SiteContext.Provider value={site}>
+      <TailPaymentsProvider key={user.id}>
       <div className="shell">
         {menu && (
           <button
@@ -492,11 +504,13 @@ export default function Site() {
         </div>
       </div>
       {view && !blockedOrderRoute && <Dialog view={view} close={() => setView(null)} />}{" "}
+      {tailNotice && <TailReminder item={tailNotice} dismiss={dismissTail} />}
       {toast && (
         <div role="status" className="toast">
           {toast}
         </div>
       )}
+      </TailPaymentsProvider>
     </SiteContext.Provider>
   );
 }

@@ -8,8 +8,11 @@ import { openPostgres } from "../railway/postgres.mjs";
 export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
   const owner = new pg.Client({ connectionString: ownerUrl });
   await owner.connect();
+  let service;
   try {
-    await owner.query(`CREATE SCHEMA crm;
+    service = (await owner.query("SELECT id,version FROM sprofile.services ORDER BY id LIMIT 1")).rows[0];
+    await owner.query("INSERT INTO crm.profile_service_tail_payments VALUES($1,'pending')", [service.id]);
+    await owner.query(`
       CREATE FUNCTION crm.profile_account_active(text) RETURNS boolean LANGUAGE sql AS $$ SELECT $1 = '1' $$;
       CREATE VIEW crm.profile_sync_orders(order_no,category,service_ids,signed_day) AS VALUES
         ('A','申请',ARRAY[]::text[],'2026-01-01'), ('T','授课',ARRAY[]::text[],'2026-01-01'),
@@ -20,15 +23,15 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
     await owner.end();
   }
   const db = await openPostgres(appUrl, directory);
-  const env = { DB: db.DB, BETTER_AUTH_SECRET: randomBytes(48).toString("hex") };
+  const env = { DB: db.DB, CRM_TAIL_SYNC: true, BETTER_AUTH_SECRET: randomBytes(48).toString("hex") };
   try {
     for (const role of ["admin", "user"]) for (const active of [true, false]) {
       const member = { id: "test-" + role, name: "权限测试", username: role, role };
       const portal = { member, crmLocalId: active ? "1" : "2" };
       const page = role === "admin" && active;
-      const call = async (path, expected, data) => {
+      const call = async (path, expected, data, method = data ? "POST" : "GET") => {
         const request = new Request("http://127.0.0.1/api/" + path, {
-          method: data ? "POST" : "GET",
+          method,
           headers: { origin: "http://127.0.0.1", "content-type": "application/json", "idempotency-key": randomUUID() },
           body: data && JSON.stringify(data),
         });
@@ -39,6 +42,9 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
       const access = await call("access", 200);
       assert.equal(access.canViewCrmOrders, page);
       assert.equal(access.canImportCrmOrders, active);
+      assert.deepEqual(await call("tail-payments", 200), { states: { [service.id]: "pending" } });
+      const denied = await call("services/" + service.id + "/tail-payment", 409, {expectedVersion:service.version,state:"received"}, "PATCH");
+      assert.equal(denied.field, "tailPayment");
       for (const [path, ids] of [["crm-orders", ["A","L","T"]], ["crm-orders/L", ["L"]]]) {
         const result = await call(path, page ? 200 : 403);
         if (page) assert.deepEqual(result.map(o => o.order_no).sort(), ids);
@@ -56,6 +62,14 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
         await call("services", 403, {crmOrderNo:"A"});
       }
     }
+    const fixture = new pg.Client({connectionString:ownerUrl});
+    await fixture.connect();
+    try {
+      await fixture.query("DROP TABLE crm.profile_service_tail_payments");
+      const failed = await api(new Request("http://127.0.0.1/api/tail-payments"), env, false,
+        { member: {id:"test-user",name:"测试",username:"test",role:"user"}, crmLocalId:"2" });
+      assert.equal(failed.status, 503);
+    } finally { await fixture.end(); }
   } finally {
     await db.close();
   }

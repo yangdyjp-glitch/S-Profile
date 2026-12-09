@@ -27,6 +27,7 @@ import {
   type Workspace,
 } from "../../lib/profile/model";
 import { openTyaiLogin, profilePath, usesTyai } from "../../lib/profile/portal";
+import { isManualTail, manualTailLabels } from "../../lib/profile/tail-payment";
 
 export type Values = Record<string, any>;
 export type View = { title: string; node: ReactNode; wide?: boolean; anchor?: HTMLButtonElement; onCancel?: () => void };
@@ -330,6 +331,7 @@ export function display(v: unknown, items: Catalog[]): string {
   );
 }
 export function displayField(key: string, value: unknown, w: Workspace): ReactNode {
+  if (key === "tailPayment") return isManualTail(value) ? manualTailLabels[value] : "待核对";
   if (key === "serviceId") {
     if (!value) return "未关联";
     const service = w.services.find(s => s.id === value);

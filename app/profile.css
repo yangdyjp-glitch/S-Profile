@@ -1044,8 +1044,19 @@ summary:hover {
   min-width: 64rem;
 }
 .services-table.with-closures {
-  min-width: 60rem;
+  min-width: 67rem;
 }
+.services-table .tail-col { width: 7.5rem; }
+.tag.tail-tag { display: inline-block; white-space: normal; }
+.tail-tag[data-tail="received"] { --tag-bg: #e2f3e9; --tag-ink: #176442; }
+.tail-tag:is([data-tail="pending"], [data-tail="review"], [data-tail="unknown"]) {
+  --tag-bg: var(--yellow); --tag-ink: var(--yellow-ink);
+}
+.tail-field { display: grid; gap: .2rem; justify-items: start; }
+.tail-field small, .tail-reminder small { color: var(--muted); font-size: .78rem; }
+.tail-field .actions { gap: .6rem; }
+.tail-reminder { display: grid; gap: .75rem; }
+.tail-reminder p { margin: .55rem 0 .25rem; }
 .services-table[data-phase="applying"] {
   min-width: 54rem;
 }
@@ -1749,6 +1760,7 @@ select[name="progress"] option {
     padding-block: 8px;
   }
   .detail-summary > .facts { display: grid; grid-column: 1 / -2; }
+  .detail-summary { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .detail-summary > .stage-actions { grid-column: -2 / -1; }
 }
 @container service-overview (min-width: 60rem) {
@@ -1757,6 +1769,7 @@ select[name="progress"] option {
   .service-summary-row > .facts,
   .detail-summary > :is(.subtle, [role="status"]) { grid-area: 1 / 2 / auto / -1; }
   .detail-summary > .facts { grid-column-end: -2; }
+  .service-summary-row.detail-summary { grid-template-columns: 9.5rem repeat(7, minmax(0, 1fr)); }
 }
 .detail-history h2 button {
   display: flex;

@@ -1,4 +1,5 @@
 "use client";
+import { TailField } from "./tail-payments";
 import { useState } from "react";
 import { durationLabel, serviceLabel, servicePhaseLabel, taughtMinutes, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
@@ -111,7 +112,7 @@ export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
     onChange={e => go(studentPath(st.id, e.target.value))}>{siblings.map(item => <option key={item.id} value={item.id}>
       {serviceLabel(item, w.catalogs)}</option>)}</select>}>
     <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "授课总时长", durationLabel(t.totalMinutes) ],
-      [ "已授课时长", durationLabel(used) ],[ "剩余时长", durationLabel(t.totalMinutes-used) ]]} />
+      [ "已授课时长", durationLabel(used) ],[ "剩余时长", durationLabel(t.totalMinutes-used) ],[ "尾款", <TailField service={s} /> ]]} />
     <div className="section-pad actions"><button className="btn" onClick={() => open("调整授课时长",<TeachingEditor old={s} />)}>调整时长</button>
       <button className="btn" onClick={() => open(s.phase === "progress" ? "结束授课" : "恢复授课",<TeachingState s={s} />)}>{s.phase === "progress" ? "结束授课" : "恢复授课"}</button></div>
   </Section>

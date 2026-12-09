@@ -116,6 +116,10 @@ try {
       await owner.connect();
       try {
         await owner.query("CREATE SCHEMA sprofile; GRANT USAGE, CREATE ON SCHEMA sprofile TO sprofile_test_app");
+        await owner.query(`CREATE SCHEMA crm;
+          CREATE TABLE crm.profile_service_tail_payments(service_id text PRIMARY KEY,state text NOT NULL);
+          GRANT USAGE ON SCHEMA crm TO sprofile_test_app;
+          GRANT SELECT ON crm.profile_service_tail_payments TO sprofile_test_app`);
       } finally {
         await owner.end();
       }

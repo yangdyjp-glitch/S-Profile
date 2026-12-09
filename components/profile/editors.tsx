@@ -428,7 +428,7 @@ export function ActionEditor({ s, action, resumeStatus = "", onDismiss }: {
     apply: "将此服务移至出愿中，原有工作可继续维护。",
     return: "将此服务退回进行中，保留已递交的学校申请。",
     reopen: "恢复结案前阶段和学生状况，保留结案后的资料修改。",
-    close: "结案时保存当前入学目标，奖励和尾款可在之后补充。",
+    close: "结案时会保存当前入学目标并提醒核对尾款。尾款未回收也可以结单。",
   };
   const submit: Record<string, string> = {
     pause: "暂停服务",

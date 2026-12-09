@@ -21,6 +21,7 @@ import { exportData } from "./exports";
 import type { Account, Catalog } from "./model";
 import { all, catalogItem, commit, history, isUniqueViolation, one, snapshot, workspaceUpdate, type Input } from "./store";
 import { Problem } from "./validation";
+import { crmTailStates, editManualTail } from "./tail-payment-store";
 
 const encoder = new TextEncoder();
 function json(data: unknown, status = 200) {
@@ -131,6 +132,8 @@ export async function api(
       });
     }
     if (!actor) throw new Problem(401, "请先使用内部账号登录");
+    if (section === "tail-payments" && p.length === 1 && method === "GET")
+      return json({ states: await crmTailStates(db, env.CRM_TAIL_SYNC === true) });
     const requireCrmAccess = async (scope: "page" | "import") => {
       if (scope === "page" && actor.role !== "admin")
         throw new Problem(403, "CRM 签约订单页面仅向管理员开放", "crmOrdersPage");
@@ -258,6 +261,8 @@ export async function api(
         method + " " + url.pathname,
         input,
         async () => {
+          if (section === "services" && p.length === 3 && child === "tail-payment" && method === "PATCH")
+            return editManualTail(db, actor, key, input, env.CRM_TAIL_SYNC === true);
           const plan = await business(db, actor, method, importType ? ["services"] : p, input);
           if (importType || creatingFromOrder)
             plan.sql.push(await attachCrmOrder(db, importType ? key : input.crmOrderNo,
