@@ -1272,7 +1272,7 @@ select[name="progress"] option {
   list-style: none;
 }
 .students-table {
-  min-width: 42rem;
+  min-width: 50rem;
 }
 .students-table th:first-child {
   box-sizing: content-box;

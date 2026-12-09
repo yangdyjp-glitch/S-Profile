@@ -4,7 +4,8 @@ import { missingOrderMonth, orderPeriodLabel, studentList } from "../lib/profile
 const students = [
   ["a", "林安", "2026-06", 4], ["b", "陈林", "2026-06", 0], ["c", "路平", "2026-12", 3],
   ["d", "路晨", "2025-06", 1], ["e", "张元", "", 2], ["f", "邱同", "2026-13", 0],
-].map(([id, name, orderMonth, serviceCount]) => ({ id, name, orderMonth, serviceCount, location: "", language: "", managerName: "" }));
+].map(([id, name, orderMonth, serviceCount]) => ({ id, name, orderMonth, serviceCount,
+  institutionIds: new Set(), institutionName: "", location: "", language: "", managerName: "" }));
 const list = (period = "", term = "", entries = [], sort = null) => studentList(students, term, new Set(entries), sort, period);
 const ids = view => view.rows.map(row => row.id).sort();
 const group = list("2026");

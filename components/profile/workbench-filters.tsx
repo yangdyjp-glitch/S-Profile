@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Funnel } from "lucide-react";
 import { catalogOptionLabel, choices, type Workspace } from "../../lib/profile/model";
-import { missingOrderMonth, orderPeriodLabel } from "../../lib/profile/student-list";
+import { institutionFilterLabel, missingInstitution, missingOrderMonth, orderPeriodLabel } from "../../lib/profile/student-list";
 import {
   columnFilterKeys, filterColumns, missingFilterValue,
   type ColumnFilter, type FilterCounts, type Filters,
@@ -81,5 +81,19 @@ export function OrderPeriodPicker({ value, years, counts, change }: {
     {years.map(year => <optgroup key={year} label={year + "年 · 按月"}>
       {monthNumbers.map(month => option(year + "-" + month))}
     </optgroup>)}
+  </HeaderFilter>;
+}
+
+export function InstitutionPicker({ value, names, counts, change }: {
+  value: string; names: ReadonlyMap<string, string>; counts: ReadonlyMap<string, number>; change: (value: string) => void;
+}) {
+  const text = (id: string) => institutionFilterLabel(id, names) + "（" + (counts.get(id) ?? 0) + "人）";
+  const options = new Set(names.keys());
+  if (value && value !== missingInstitution) options.add(value);
+  const option = (id: string) => <option key={id} value={id}>{text(id)}</option>;
+  return <HeaderFilter label="筛选签约机构" value={value} selected={text(value)} change={change}>
+    {option("")}
+    {option(missingInstitution)}
+    {options.size > 0 && <optgroup label="服务登记的甲方渠道">{Array.from(options, option)}</optgroup>}
   </HeaderFilter>;
 }

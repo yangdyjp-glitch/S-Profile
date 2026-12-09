@@ -12,6 +12,7 @@ import { findStudentServices, studentList } from "../lib/profile/student-list.ts
 import "./test-statistics.mjs";
 import "./test-workbench-filters.mjs";
 import "./test-student-signing-period.mjs";
+import "./test-student-institutions.mjs";
 import { cleanStoredEntry, withoutRepeatedEntryDate } from "../lib/profile/entry-text.mjs";
 
 async function createSitesRuntime() {
@@ -57,7 +58,7 @@ assert.equal(upcomingIntakes(new Date("2026-09-30T15:00:00Z"))[0], "2027-04");
     { id: "c", name: "周同学", orderMonth: "2026-02", location: "日本", language: languageStatus({ toefl: "100" }, ""), managerName: "张老师", serviceCount: 10 },
     { id: "a", name: "安同学", orderMonth: "2025-10", location: "中国", language: languageStatus({ toefl: "9" }, ""), managerName: "安老师", serviceCount: 2 },
     { id: "b", name: "白同学", orderMonth: "", location: "", language: languageStatus({}, ""), managerName: "", serviceCount: 0 },
-  ];
+  ].map(row => ({ ...row, institutionIds: new Set(), institutionName: "" }));
   const ids = (rows) => rows.map((row) => row.id).join("");
   const sort = (field, direction, term = "") =>
     ids(studentList(students, term, new Set(["a"]), { field, direction }).rows);

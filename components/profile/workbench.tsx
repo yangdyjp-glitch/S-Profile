@@ -25,7 +25,6 @@ import {
   closureKinds,
   compareNewestEntry,
   currentClosure,
-  languageStatus,
   tokyoDay,
   type Application,
   type Catalog,
@@ -51,12 +50,12 @@ import {
   type ServiceSortField,
   type WorkbenchGroup,
 } from "../../lib/profile/list";
-import { orderPeriodLabel, studentColumns, studentList, studentNameOrder, type StudentSort } from "../../lib/profile/student-list";
+import { institutionFilterLabel, orderPeriodLabel, studentArchiveData, studentColumns, studentList, studentNameOrder, type StudentSort } from "../../lib/profile/student-list";
 import { Empty, ErrorBox, Field, request, studentPath, useSite } from "./ui";
 import { ActionEditor, EntryEditor, SchoolEditor, ServiceEditor, StudentEditor, type EntryDraft, type ServiceListField } from "./editors";
 import { projectLevel, ProjectNames } from "./project-names";
 import { WorkbenchChoices, workbenchChoiceFields } from "./workbench-choices";
-import { ColumnFilterPicker, CountedOptions, OrderPeriodPicker, columnFilterOptions } from "./workbench-filters";
+import { ColumnFilterPicker, CountedOptions, InstitutionPicker, OrderPeriodPicker, columnFilterOptions } from "./workbench-filters";
 type ListActions = Pick<ReturnType<typeof useSite>, "open" | "go" | "write" | "refresh" | "notice">;
 type ListField = ServiceListField | "name" | "entry";
 const fieldNames: Record<ListField, string> = {
@@ -721,7 +720,7 @@ export function Workbench({
     </>
   );
 }
-export function Students({ q, search, page, setPage, sort, setSort, orderPeriod, setOrderPeriod }: {
+export function Students({ q, search, page, setPage, sort, setSort, orderPeriod, setOrderPeriod, institution, setInstitution }: {
   q: string;
   search: (query: string) => void;
   page: number;
@@ -730,6 +729,8 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
   setSort: (next: StudentSort) => void;
   orderPeriod: string;
   setOrderPeriod: (period: string) => void;
+  institution: string;
+  setInstitution: (id: string) => void;
 }) {
   const { w, go, open } = useSite();
   const term = useDeferredValue(q).trim().toLowerCase();
@@ -742,26 +743,16 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
     }
     return matches;
   }, [w.entries, term]);
-  const students = useMemo(() => {
-    const managers = new Map(w.catalogs.filter((c) => c.kind === "manager").map((c) => [c.id, c.name]));
-    const counts = new Map<string, number>();
-    for (const service of w.services) {
-      counts.set(service.studentId, (counts.get(service.studentId) ?? 0) + 1);
-    }
-    return w.students.map((s) => ({
-      id: s.id,
-      name: s.name,
-      orderMonth: s.orderMonth || "",
-      location: s.location || "",
-      language: languageStatus(s, ""),
-      managerName: managers.get(s.manager) ?? "",
-      serviceCount: counts.get(s.id) ?? 0,
-    }));
-  }, [w.students, w.services, w.catalogs]);
-  const { rows, years, counts } = useMemo(() => studentList(students, term, entryMatches, sort, orderPeriod),
-    [students, term, entryMatches, sort, orderPeriod]);
+  const { students, institutionNames } = useMemo(() => studentArchiveData(w.students, w.services, w.catalogs),
+    [w.students, w.services, w.catalogs]);
+  const { rows, years, counts, institutionCounts } = useMemo(() => studentList(students, term, entryMatches, sort, orderPeriod, institution),
+    [students, term, entryMatches, sort, orderPeriod, institution]);
   function changeOrderPeriod(period: string) {
     setOrderPeriod(period);
+    setPage(1);
+  }
+  function changeInstitution(id: string) {
+    setInstitution(id);
     setPage(1);
   }
   const current = Math.min(page, Math.max(1, Math.ceil(rows.length / 24)));
@@ -770,7 +761,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
     <>
       <PageHead
         title="学生档案"
-        subtitle="查阅学生的共有资料、历次服务和两类跟进记录。"
+        subtitle="签约机构按各份服务登记的甲方渠道汇总，同一学生在每家机构只计一次。"
         actions={
           <button
             className="btn primary"
@@ -791,10 +782,12 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
             }}
             placeholder="搜索姓名或记录正文"
           />
-          <small role="status">{orderPeriod && orderPeriodLabel(orderPeriod) + " · "}共 {rows.length} 人</small>
+          <small role="status">{[orderPeriod && orderPeriodLabel(orderPeriod),
+            institution && institutionFilterLabel(institution, institutionNames), "共 " + rows.length + " 人"].filter(Boolean).join(" · ")}</small>
           {orderPeriod && <button type="button" className="link" onClick={() => changeOrderPeriod("")}>清除签单筛选</button>}
+          {institution && <button type="button" className="link" onClick={() => changeInstitution("")}>清除机构筛选</button>}
         </div>
-        {(rows.length > 0 || !!q || !!orderPeriod) && (
+        {(rows.length > 0 || !!q || !!orderPeriod || !!institution) && (
           <div className="table-scroll">
             <table className="data-table sticky students-table">
               <thead>
@@ -806,9 +799,12 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
                       setPage(1);
                     }} />;
                     return (
-                      <th key={field} scope="col" aria-sort={direction}>
-                        {field === "orderMonth" ? <div className="column-controls">{sortButton}
-                          <OrderPeriodPicker value={orderPeriod} years={years} counts={counts} change={changeOrderPeriod} />
+                      <th key={field} scope="col" aria-sort={direction}
+                        title={field === "institutionName" ? "按各份服务登记的甲方渠道汇总，同一学生在每家机构只计一次。" : undefined}>
+                        {field === "orderMonth" || field === "institutionName" ? <div className="column-controls">{sortButton}
+                          {field === "orderMonth"
+                            ? <OrderPeriodPicker value={orderPeriod} years={years} counts={counts} change={changeOrderPeriod} />
+                            : <InstitutionPicker value={institution} names={institutionNames} counts={institutionCounts} change={changeInstitution} />}
                         </div> : sortButton}
                       </th>
                     );
@@ -828,6 +824,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
                       </button>
                     </td>
                     <td>{s.orderMonth || "待补"}</td>
+                    <td>{s.institutionName || "机构待补"}</td>
                     <td>{s.location || "待补"}</td>
                     <td>{s.language || "暂无语言成绩"}</td>
                     <td>{s.managerName || "学管待分配"}</td>
@@ -838,7 +835,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
             </table>
           </div>
         )}
-        {!rows.length && <Empty title={q || orderPeriod ? "没有匹配的学生" : "还没有学生档案"} />}
+        {!rows.length && <Empty title={q || orderPeriod || institution ? "没有匹配的学生" : "还没有学生档案"} />}
         <PageNav
           page={current}
           total={rows.length}

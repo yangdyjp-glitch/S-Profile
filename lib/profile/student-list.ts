@@ -1,8 +1,9 @@
-import { identity, isYearMonth, type Service, type Student } from "./model.ts";
+import { catalogOptionLabel, identity, isYearMonth, languageStatus, type Catalog, type Service, type Student } from "./model.ts";
 
 export const studentColumns = [
   ["name", "学生姓名"],
   ["orderMonth", "首次签单"],
+  ["institutionName", "签约机构"],
   ["location", "所在地"],
   ["language", "语言情况"],
   ["managerName", "学管"],
@@ -15,6 +16,8 @@ export type StudentSort = {
 };
 export const studentNameOrder: StudentSort = { field: "name", direction: "ascending" };
 export type StudentListRow = Pick<Student, "id" | "name" | "orderMonth" | "location"> & {
+  institutionIds: ReadonlySet<string>;
+  institutionName: string;
   language: string;
   managerName: string;
   serviceCount: number;
@@ -22,6 +25,38 @@ export type StudentListRow = Pick<Student, "id" | "name" | "orderMonth" | "locat
 
 export const compareStudentNames = new Intl.Collator("zh-CN").compare;
 const compareText = new Intl.Collator("zh-CN", { numeric: true }).compare;
+
+export function studentArchiveData(archives: Student[], services: Service[], catalogs: Catalog[]) {
+  const managers = new Map(catalogs.filter(c => c.kind === "manager").map(c => [c.id, c.name]));
+  const channels = new Map(catalogs.filter(c => c.kind === "channel").map(c => [c.id, c]));
+  const byStudent = new Map<string, { count: number; institutions: Set<string> }>();
+  for (const service of services) {
+    let group = byStudent.get(service.studentId);
+    if (!group) {
+      group = { count: 0, institutions: new Set() };
+      byStudent.set(service.studentId, group);
+    }
+    group.count++;
+    if (channels.has(service.channel)) group.institutions.add(service.channel);
+  }
+  const used = new Set<string>();
+  const students: StudentListRow[] = archives.map(student => {
+    const group = byStudent.get(student.id);
+    const institutionIds = group?.institutions ?? new Set<string>();
+    const labels = Array.from(institutionIds, id => {
+      used.add(id);
+      return catalogOptionLabel(channels.get(id)!);
+    }).sort(compareStudentNames);
+    return {
+      id: student.id, name: student.name, orderMonth: student.orderMonth || "", location: student.location || "",
+      institutionIds, institutionName: labels.join("、"), language: languageStatus(student, ""),
+      managerName: managers.get(student.manager) ?? "", serviceCount: group?.count ?? 0,
+    };
+  });
+  const institutionNames = new Map([...channels.values()].filter(c => !c.deleted || used.has(c.id))
+    .sort((a, b) => compareStudentNames(a.name, b.name) || a.id.localeCompare(b.id)).map(c => [c.id, catalogOptionLabel(c)]));
+  return { students, institutionNames };
+}
 
 const searchName = (name: string) => identity(name.normalize("NFKC")).toLowerCase();
 export function findStudentServices(students: Student[], services: Service[], query: string) {
@@ -46,6 +81,11 @@ export function findStudentServices(students: Student[], services: Service[], qu
 }
 
 export const missingOrderMonth = "none";
+export const missingInstitution = "none";
+export function institutionFilterLabel(value: string, names: ReadonlyMap<string, string>) {
+  if (!value) return "全部";
+  return value === missingInstitution ? "机构待补" : names.get(value) || "机构名称待核";
+}
 export function orderPeriodLabel(period: string) {
   if (!period) return "全部";
   if (period === missingOrderMonth) return "签单年月待补";
@@ -55,11 +95,12 @@ export function orderPeriodLabel(period: string) {
 
 export function studentList(
   students: StudentListRow[], term: string, entryMatches: ReadonlySet<string>, sort: StudentSort | null,
-  orderPeriod = "",
+  orderPeriod = "", institution = "",
 ) {
   const nameMatches = (row: StudentListRow) => row.name.toLowerCase().includes(term);
-  const rows: StudentListRow[] = [], years = new Set<string>(), counts = new Map<string, number>();
-  const count = (key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
+  const rows: StudentListRow[] = [], years = new Set<string>();
+  const counts = new Map<string, number>(), institutionCounts = new Map<string, number>();
+  const count = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
   // Keep the selected year available if the last matching archive is edited while this list is open.
   if (orderPeriod && orderPeriod !== missingOrderMonth) years.add(orderPeriod.slice(0, 4));
   for (const row of students) {
@@ -67,10 +108,20 @@ export function studentList(
     const year = month === missingOrderMonth ? "" : month.slice(0, 4);
     if (year) years.add(year);
     if (term && !nameMatches(row) && !entryMatches.has(row.id)) continue;
-    count("");
-    if (year) count(year);
-    count(month);
-    if (!orderPeriod || orderPeriod === month || orderPeriod === year) rows.push(row);
+    const matchesPeriod = !orderPeriod || orderPeriod === month || orderPeriod === year;
+    const matchesInstitution = !institution || (institution === missingInstitution
+      ? row.institutionIds.size === 0 : row.institutionIds.has(institution));
+    if (matchesInstitution) {
+      count(counts, "");
+      if (year) count(counts, year);
+      count(counts, month);
+    }
+    if (matchesPeriod) {
+      count(institutionCounts, "");
+      if (row.institutionIds.size) for (const id of row.institutionIds) count(institutionCounts, id);
+      else count(institutionCounts, missingInstitution);
+    }
+    if (matchesPeriod && matchesInstitution) rows.push(row);
   }
   const { field, direction } = sort ?? studentNameOrder;
   const compare = field === "name" ? compareStudentNames : compareText;
@@ -87,5 +138,5 @@ export function studentList(
       : compare(String(left), String(right));
     return sign * byField || compareStudentNames(a.name, b.name) || a.id.localeCompare(b.id);
   });
-  return { rows, years: [...years].sort().reverse(), counts };
+  return { rows, years: [...years].sort().reverse(), counts, institutionCounts };
 }
