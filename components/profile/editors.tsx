@@ -431,7 +431,7 @@ export function ActionEditor({ s, action, resumeStatus = "", defaultKind = "", o
     apply: "将此服务移至出愿中，原有工作可继续维护。",
     return: "将此服务退回进行中，保留已递交的学校申请。",
     reopen: "恢复结案前阶段和学生状况，保留结案后的资料修改。",
-    close: "保存即结束这份服务，随后可办理绩效并核对尾款。绩效可以稍后补办。",
+    close: "保存后服务结束，需核对尾款。待确认的绩效由教务主管办理，可以稍后补办。",
   };
   const submit: Record<string, string> = {
     pause: "暂停服务",

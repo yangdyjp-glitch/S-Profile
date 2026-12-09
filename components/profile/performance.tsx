@@ -17,7 +17,8 @@ export function PerformanceBadge({ s }: { s: Service }) {
 }
 
 export function PerformanceActions({ s }: { s: Service }) {
-  const { open } = useSite(), status = performanceStatus(s);
+  const { open, user } = useSite(), status = performanceStatus(s);
+  if (user?.canConfirmPerformance !== true) return null;
   const openEditor = (adjust: boolean) => open(adjust ? "更正绩效" : "绩效确认", <PerformanceEditor s={s} adjust={adjust} />);
   return <div className="actions performance-actions">
     {s.phase === "completed" && status !== "included" && <button type="button" className="row-action edit"
@@ -30,7 +31,11 @@ export function PerformanceActions({ s }: { s: Service }) {
 type EditorProps = { s: Service; adjust?: boolean; dismiss?: () => void };
 const noAward = "__no_award__";
 export function PerformanceEditor({ s: initial, adjust = false, dismiss }: EditorProps) {
-  const { close } = useSite(), [s, reload] = useState(initial);
+  const { close, user } = useSite(), [s, reload] = useState(initial);
+  if (user?.canConfirmPerformance !== true) return <>
+    <div className="dialog-body">只有获授教务主管权限的账号可以办理绩效。</div>
+    <footer className="dialog-foot"><button className="btn" onClick={dismiss ?? close}>关闭</button></footer>
+  </>;
   if (!adjust && (s.phase !== "completed" || performanceStatus(s) === "included")) return <>
     <div className="dialog-body"><PerformanceBadge s={s} /><p>当前服务无需再次办理绩效。</p></div>
     <footer className="dialog-foot"><button className="btn" onClick={dismiss ?? close}>关闭</button></footer>

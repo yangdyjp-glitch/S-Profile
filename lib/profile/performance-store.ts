@@ -1,12 +1,17 @@
 import { currentClosure, roles, type Account, type Catalog, type Service } from "./model";
 import { booked, handlingMonth, performanceStatus, rewardRoles } from "./performance";
-import { fail, month, reference, stamp, string } from "./validation";
+import { fail, month, Problem, reference, stamp, string } from "./validation";
 import type { Input } from "./store";
 
 const object = (value: unknown): Input => value && typeof value === "object" && !Array.isArray(value) ? value as Input : {};
 
+export function requirePerformanceSupervisor(actor: Account) {
+  if (actor.canConfirmPerformance !== true) throw new Problem(403, "只有获授教务主管权限的账号可以确认或更正绩效", "academicSupervisor");
+}
+
 // Persist both roles and their decision as a single versioned service update.
 export function handlePerformance(s: Service, list: Catalog[], input: Input, actor: Account, at = stamp()) {
+  requirePerformanceSupervisor(actor);
   const status = performanceStatus(s), reason = string(input.reason);
   const endedAt = s.performance?.endedAt || currentClosure(s)?.at || "";
   const defaultMonth = handlingMonth(new Date(at));

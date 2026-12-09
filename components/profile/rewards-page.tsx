@@ -20,7 +20,7 @@ export default function RewardsPage() {
   const monthOption = (value: string) => <CountedFilterOption key={value} value={value} selected={month} reset="all"
     label={value === "all" ? "全部工资年月" : value || "工资月未登记"} count={monthCounts.get(value) ?? 0} unit="份" />;
   return <>
-    <PageHead title="奖励结算" subtitle="申请服务结束后，教务和学管可一起确认。工资月默认按实际办理月份计算。" />
+    <PageHead title="奖励结算" subtitle="申请服务结束后，由教务主管统一确认教务和学管的绩效。工资月默认按实际办理月份计算。" />
     <section className="panel" aria-label="奖励结算明细">
       <div className="toolbar rewards-toolbar">
         <SearchBox placeholder="搜索学生姓名或奖励归属人" value={search} change={v => { setSearch(v); setPage(1); }} />

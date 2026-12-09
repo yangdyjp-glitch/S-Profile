@@ -244,6 +244,11 @@ async function run() {
   assert.deepEqual(await call("tail-payments"), { states: {} });
   const sessionWorkspace = await call("access?workspace=1");
   assert.equal(sessionWorkspace.user.id, staff.id);
+  assert.equal(sessionWorkspace.user.canConfirmPerformance, false);
+  const ownerAccess = (await call("access", "GET", undefined, { cookie: adminCookie })).user;
+  assert.equal(ownerAccess.canConfirmPerformance, false);
+  const supervise = (uid, enabled) => call("admin/users/" + uid, "PATCH", { action: "academicSupervisor", enabled }, { cookie: adminCookie });
+  await call("admin/users/" + staff.id, "PATCH", { action: "academicSupervisor", enabled: true }, { status: 403 });
   assert.equal(sessionWorkspace.canViewCrmOrders, false);
   assert.equal(sessionWorkspace.canImportCrmOrders, false);
   for (const local of [memberCookie, adminCookie]) {
@@ -421,7 +426,7 @@ async function run() {
   }, { status: 422 });
   const perfPath = "services/" + vid + "/performance";
   const recipients = { teacher: before.teacher, manager: cat("manager") };
-  await call(perfPath, "PUT", { decision: "include", recipients, expectedVersion: before.version }, { status: 422 });
+  await call(perfPath, "PUT", { decision: "include", recipients, expectedVersion: before.version }, { status: 403 });
   await call("services/" + vid, "PATCH", {
     expectedVersion: (await svc()).version,
     teacher: cat("teacher", 1),
@@ -461,11 +466,35 @@ async function run() {
   assert.equal(pendingPay.performance.status, "pending");
   assert.equal(pendingPay.performance.endedAt, pendingPay.closures.at(-1).at);
   const include = { decision: "include", recipients, expectedVersion: pendingPay.version };
+  for (const c of [memberCookie, adminCookie]) for (const decision of ["include", "exclude", "adjust"]) {
+    const denied = await call(perfPath, "PUT", { ...include, decision }, { cookie: c, status: 403 });
+    assert.equal(denied.field, "academicSupervisor");
+  }
+  assert.deepEqual(await svc(), pendingPay);
+  await supervise(staff.id, true);
+  assert.equal((await call("access")).user.canConfirmPerformance, true);
+  await call("admin/users", "GET", undefined, { status: 403 });
+  if (railway) {
+    const { profileIdentity } = await import("../railway/tyai-users.mjs");
+    await runtime.withTestDatabase(async db => {
+      for (const [role, base, granted] of [["user", "user", false], ["academic_supervisor", "user", true],
+        ["admin_academic_supervisor", "admin", true], ["admin", "admin", false]]) {
+        const member = await profileIdentity(db, { kind: "user", local: staff.id, role });
+        assert.equal(member.role, base);
+        assert.equal(member.canConfirmPerformance, granted);
+      }
+      await assert.rejects(profileIdentity(db, { kind: "user", local: staff.id, role: "unknown" }), { status: 403 });
+    });
+  }
   await call(perfPath, "PUT", { ...include, recipients: { teacher: before.teacher } }, { status: 422 });
   assert.deepEqual((await svc()).rewards, {});
   const payKey = randomUUID();
   await call(perfPath, "PUT", include, { key: payKey });
   await call(perfPath, "PUT", include, { key: payKey });
+  await supervise(staff.id, false);
+  await call(perfPath, "PUT", include, { key: payKey, status: 403 });
+  assert.equal((await call("access")).user.canConfirmPerformance, false);
+  await supervise(staff.id, true);
   const registered = await svc();
   assert.equal(registered.version, pendingPay.version + 1);
   assert.equal(registered.performance.status, "included");
@@ -696,6 +725,9 @@ async function run() {
   assert.equal(raw.proposal.entries[0].precision, "unknown");
   assert.deepEqual(raw.proposal.entries.map(({ date, body }) => [date, body]),
     [["", "05.18：与列头月份冲突"], ["", "04.18：缺年份\n04.19：仍待确认"]]);
+  const rewardImport = { mode: "new", rowId: raw.id, proposal: { rewards: { teacher: { name: "测试教务", month: "2026-11" } } } };
+  assert.equal((await call("imports/" + batch.id + "/resolve", "POST", rewardImport, { status: 403 })).field, "academicSupervisor");
+  assert.equal((await call("imports/" + batch.id + "/review/" + raw.id)).state, "pending");
   const confirm = await call("imports/" + batch.id + "/resolve", "POST", {
     mode: "new",
     rowId: raw.id,
@@ -1027,6 +1059,9 @@ async function run() {
   assert.equal(createdClosed.tailEvent, "closed");
   assert.equal(createdClosed.performancePending, true);
   const concurrentPay = "services/" + createdClosed.id + "/performance";
+  await supervise(ownerAccess.id, true);
+  assert.equal((await call("access")).user.role, "admin");
+  assert.equal((await call("access")).user.canConfirmPerformance, true);
   const competing = await Promise.all(["include", "exclude"].map(decision => runtime.dispatchFetch(origin + "/api/" + concurrentPay, {
     method: "PUT", headers: { origin, cookie, "content-type": "application/json", "Idempotency-Key": randomUUID() },
     body: JSON.stringify({ expectedVersion: 1, decision, recipients: { teacher: activeId("teacher"), manager: activeId("manager") } }),
@@ -1061,6 +1096,21 @@ async function run() {
   assert.ok(refreshed.cursor > cached.cursor);
   assert.deepEqual(mergeWorkspace(cached.data, refreshed), { ...cached.data, students: cached.data.students.filter(st => st.id !== archived.id) });
   assert.equal((await call("workspace?since=" + refreshed.cursor)).full, false);
+  // Historical confirmed rewards also require both import access and explicit supervision.
+  const payBook = new ExcelJS.Workbook(), paySource = payBook.addWorksheet("已完成");
+  paySource.getCell("C1").value = "学生姓名"; paySource.getCell("C2").value = "历史奖金授权验收";
+  paySource.getCell("L2").value = "已结单"; paySource.getCell("M2").value = "教务王瑜 2025年09月";
+  const payBatch = "imports/" + (await call("imports", "POST", await payBook.xlsx.writeBuffer(), uploadOpts)).id;
+  await call(payBatch + "/prepare", "POST", {});
+  const paySourceRow = (await call(payBatch + "/review")).rows[0];
+  const payImport = { mode: "new", rowId: paySourceRow.id };
+  await supervise(ownerAccess.id, false);
+  assert.equal((await call(payBatch + "/resolve", "POST", payImport, { status: 403 })).field, "academicSupervisor");
+  await supervise(ownerAccess.id, true);
+  const importedPay = await call(payBatch + "/resolve", "POST", payImport);
+  const importedTeacher = (await call("services/" + importedPay.serviceId)).rewards.teacher;
+  assert.equal(importedTeacher.confirmed, true);
+  assert.equal(importedTeacher.month, "2025-09");
   await call("admin/users/" + staff.id, "PATCH", { action: "disable" });
   await call("workspace", "GET", undefined, { cookie: renewed, status: 401 });
   await call(

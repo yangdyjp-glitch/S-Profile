@@ -17,6 +17,7 @@ import {
 } from "./model";
 import type { Batch, Proposal, Source } from "./excel-model";
 import { consumePendingInstitution } from "./institution-store";
+import { requirePerformanceSupervisor } from "./performance-store";
 import {
   all,
   bump,
@@ -451,6 +452,7 @@ export async function resolve(
     for (const role of ["teacher", "manager"] as const) {
       const r = p.rewards?.[role];
       if (r?.name) {
+        requirePerformanceSupervisor(actor);
         if (r.month && !month(r.month)) fail("month", "请核对奖励工资年月");
         s.rewards[role] = {
           recipient: mapped(role, string(r.name)),

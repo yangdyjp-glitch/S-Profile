@@ -71,6 +71,8 @@ export async function request<T = any>(
   });
   const v: any = await r.json().catch(() => ({ message: "服务器响应异常" }));
   if (!r.ok) {
+    if (r.status === 403 && v.field === "academicSupervisor")
+      window.dispatchEvent(new Event("profile-performance-access-denied"));
     if (r.status === 403 && (v.field === "crmOrderNo" || v.field === "crmOrdersPage" || url.split(/[/?]/, 1)[0] === "crm-orders"))
       window.dispatchEvent(new CustomEvent("profile-crm-access-denied", { detail: v.field === "crmOrdersPage" ? "page" : "all" }));
     if (r.status === 401 && usesTyai()) openTyaiLogin();

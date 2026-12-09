@@ -21,6 +21,7 @@ import {
   type Workspace,
 } from "../../lib/profile/model";
 import { defaultFilters, type Filters } from "../../lib/profile/list";
+import { profileRoleLabel } from "../../lib/profile/account-access.mjs";
 import type { StudentSort } from "../../lib/profile/student-list";
 import { logoutTyai, openTyaiLogin, usesTyai } from "../../lib/profile/portal";
 import { mergeWorkspace, type WorkspaceUpdate } from "../../lib/profile/sync";
@@ -89,7 +90,8 @@ export default function Site() {
   const accountMenu = useRef<HTMLDivElement>(null);
   const [tailNotice, setTailNotice] = useState<TailNotice | null>(null);
   const [performanceNotice, setPerformanceNotice] = useState("");
-  const promptService = performanceNotice ? w.services.find(s => s.id === performanceNotice) : undefined;
+  const canConfirmPerformance = user?.canConfirmPerformance === true;
+  const promptService = canConfirmPerformance && performanceNotice ? w.services.find(s => s.id === performanceNotice) : undefined;
   const dismissPerformance = useCallback(() => setPerformanceNotice(""), []);
   const lastTailKey = useRef("");
   const dismissTail = useCallback(() => setTailNotice(null), []);
@@ -175,10 +177,10 @@ export default function Site() {
       && typeof result.serviceId === "string" && lastTailKey.current !== key) {
       lastTailKey.current = key;
       setTailNotice({ key, serviceId: result.serviceId, event: result.tailEvent });
-      if (result.performancePending === true) setPerformanceNotice(result.serviceId);
+      if (canConfirmPerformance && result.performancePending === true) setPerformanceNotice(result.serviceId);
     }
     return result;
-  }, [apply, refresh]);
+  }, [apply, refresh, canConfirmPerformance]);
   const clear = useCallback(() => {
     session.current++;
     cursor.current = null;
@@ -262,38 +264,58 @@ export default function Site() {
       window.removeEventListener("profile-session-expired", clear);
     };
   }, [access, clear]);
+  const accountId = user?.id;
   useEffect(() => {
-    if (!user) return;
+    if (!accountId) return;
     let sequence = 0;
-    const checkCrmAccess = async () => {
-      if (!usesTyai() || document.visibilityState !== "visible") return;
+    const updateAccount = (next?: Account | null) => {
+      const allowed = next?.canConfirmPerformance === true;
+      if (!allowed) setPerformanceNotice("");
+      setUser(old => {
+        if (!old || old.id !== accountId) return old;
+        const role = next?.role ?? old.role;
+        return old.role === role && (old.canConfirmPerformance === true) === allowed ? old : { ...old, role, canConfirmPerformance: allowed };
+      });
+    };
+    const checkAccess = async () => {
+      if (document.visibilityState !== "visible") return;
       const current = ++sequence;
-      const allowed = await request<SiteAccess>("access")
-        .then((a): CrmAccess => a.user?.id === user.id ? crmAccessFor(a) : "none")
-        .catch((): CrmAccess => "none");
-      if (current === sequence) setCrmAccess(allowed);
+      const a = await request<SiteAccess>("access").catch(() => null);
+      if (current !== sequence) return;
+      if (a?.user?.id === accountId) {
+        setCrmAccess(crmAccessFor(a));
+        updateAccount(a.user);
+      } else {
+        setCrmAccess("none");
+        updateAccount(null);
+      }
     };
     const denied = (event: Event) => {
       sequence++;
       const pageOnly = (event as CustomEvent).detail === "page";
       setCrmAccess(current => pageOnly && current !== "none" ? "import" : "none");
     };
+    const performanceDenied = () => { sequence++; updateAccount(null); };
     const focus = () => {
       if (document.visibilityState === "visible") {
         refresh().catch((e) => setError(e.message));
-        void checkCrmAccess();
+        void checkAccess();
       }
     };
-    const timer = usesTyai() ? window.setInterval(checkCrmAccess, 30000) : undefined;
+    const timer = window.setInterval(checkAccess, 30000);
     window.addEventListener("focus", focus);
+    window.addEventListener("profile-account-access-changed", checkAccess);
+    window.addEventListener("profile-performance-access-denied", performanceDenied);
     window.addEventListener("profile-crm-access-denied", denied);
     return () => {
       sequence++;
       window.clearInterval(timer);
       window.removeEventListener("focus", focus);
+      window.removeEventListener("profile-account-access-changed", checkAccess);
+      window.removeEventListener("profile-performance-access-denied", performanceDenied);
       window.removeEventListener("profile-crm-access-denied", denied);
     };
-  }, [user, refresh]);
+  }, [accountId, refresh]);
   const blockedOrderRoute = !!user && !canViewCrmOrders && route.split("/")[0] === "crm-orders";
   useEffect(() => {
     if (blockedOrderRoute) window.location.replace("#services");
@@ -396,7 +418,7 @@ export default function Site() {
               <span className="avatar" aria-hidden="true">{Array.from(user.name)[0]}</span>
               <span className="member-info">
                 <b>{user.name}</b>
-                <small>{user.role === "admin" ? "管理员" : "普通成员"} · {user.username}</small>
+                <small>{profileRoleLabel(user)} · {user.username}</small>
               </span>
               <ChevronUp size={16} />
             </button>

@@ -22,6 +22,7 @@ import type { Account, Catalog } from "./model";
 import { all, catalogItem, commit, history, isUniqueViolation, one, snapshot, workspaceUpdate, type Input } from "./store";
 import { Problem } from "./validation";
 import { crmTailStates, editManualTail } from "./tail-payment-store";
+import { requirePerformanceSupervisor } from "./performance-store";
 
 const encoder = new TextEncoder();
 function json(data: unknown, status = 200) {
@@ -132,6 +133,8 @@ export async function api(
       });
     }
     if (!actor) throw new Problem(401, "请先使用内部账号登录");
+    if (section === "services" && p.length === 3 && child === "performance" && method === "PUT")
+      requirePerformanceSupervisor(actor);
     if (section === "tail-payments" && p.length === 1 && method === "GET")
       return json({ states: await crmTailStates(db, env.CRM_TAIL_SYNC === true) });
     const requireCrmAccess = async (scope: "page" | "import") => {

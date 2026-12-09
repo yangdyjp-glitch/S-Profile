@@ -271,6 +271,7 @@ export interface Account {
   name: string;
   username: string;
   role: string;
+  canConfirmPerformance?: boolean;
   banned?: boolean;
 }
 export interface Workspace {

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { emptyService, emptyWorkspace } from "../lib/profile/model.ts";
 import { handlingMonth, performanceStatus, startPerformanceReview } from "../lib/profile/performance.ts";
@@ -11,7 +13,7 @@ try {
   const service = (id = "s") => ({ ...structuredClone(emptyService), id, studentId: id, phase: "completed", teacher: "t",
     closures: [], rewards: {} });
   const catalogs = [["teacher", "t"], ["manager", "m"], ["manager", "m2"]].map(([kind, id]) => ({ id, kind, name: id, active: true }));
-  const actor = { id: "staff", name: "经办人" }, dec = "2026-12-01T06:00:00Z", jan = "2026-12-31T15:00:00Z";
+  const actor = { id: "staff", name: "经办人", role: "user", canConfirmPerformance: true }, dec = "2026-12-01T06:00:00Z", jan = "2026-12-31T15:00:00Z";
   assert.equal(handlingMonth(new Date("2026-12-31T14:59:59Z")), "2026-12");
   assert.equal(handlingMonth(new Date(jan)), "2027-01");
   const include = { decision: "include", recipients: { teacher: "t", manager: "m" } };
@@ -74,4 +76,25 @@ try {
   assert.equal(history.rows.length, 2); assert(!history.statusCounts.has("pending"));
   assert.equal(payrollList(rows, "", "", "2026-12").monthCounts.get("2026-12"), 1);
   assert.deepEqual(hist.rewards, {}); assert.equal(hist.performance, undefined);
+  const { PerformanceActions, PerformanceEditor } = await server.ssrLoadModule("/components/profile/performance.tsx");
+  const { SiteContext } = await server.ssrLoadModule("/components/profile/ui.tsx");
+  const pending = service(); startPerformanceReview(pending, dec);
+  const render = (component, s, user) => renderToStaticMarkup(h(SiteContext.Provider,
+    { value: { user, w: { ...emptyWorkspace, catalogs } } }, h(component, { s })));
+  for (const role of ["admin", "user"]) {
+    const viewer = { ...actor, role, canConfirmPerformance: false };
+    for (const s of [pending, ex, deferred]) {
+      const previous = structuredClone(s);
+      assert.equal(render(PerformanceActions, s, viewer), "");
+      assert(!render(PerformanceEditor, s, viewer).includes('type="submit"'));
+      for (const data of [include, { decision: "exclude" }, correction]) {
+        assert.throws(() => handlePerformance(s, catalogs, data, viewer, jan), e => e.status === 403);
+        assert.deepEqual(s, previous);
+      }
+    }
+    const supervisor = { ...viewer, canConfirmPerformance: true };
+    assert.match(render(PerformanceActions, pending, supervisor), /办理绩效/);
+    assert.match(render(PerformanceActions, ex, supervisor), /重新核对/);
+    assert.match(render(PerformanceActions, deferred, supervisor), /更正绩效/);
+  }
 } finally { await server.close(); }

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { catalogs, passwordLength, type Account, type Catalog, type Kind } from "../../lib/profile/model";
+import { profileRoleLabel } from "../../lib/profile/account-access.mjs";
 import { CatalogEditor } from "./editors";
 import { projectLevel } from "./project-names";
 import {
@@ -168,6 +169,8 @@ function UserEditor({
   done: () => void;
 }) {
   const b = useValues({ name: "", username: "", password: "", role: "user" });
+  const [supervisor, setSupervisor] = useState(account?.canConfirmPerformance === true);
+  const supervisorInput = <label><input type="checkbox" checked={supervisor} onChange={e => setSupervisor(e.target.checked)} /> 教务主管（可确认和更正绩效）</label>;
   return (
     <FormShell
       submit={
@@ -177,12 +180,15 @@ function UserEditor({
             ? "重置密码"
             : "保存"
       }
-      after={done}
+      after={() => {
+        done();
+        if (action === "academicSupervisor") window.dispatchEvent(new Event("profile-account-access-changed"));
+      }}
       save={() =>
         request(
           "admin/users" + (account ? "/" + account.id : ""),
           account ? "PATCH" : "POST",
-          { ...b.v, action },
+          action === "academicSupervisor" ? { action, enabled: supervisor } : { ...b.v, action, canConfirmPerformance: supervisor },
         )
       }
     >
@@ -213,8 +219,9 @@ function UserEditor({
               ["admin", "管理员"],
             ]}
           />
+          {supervisorInput}
         </div>
-      ) : action === "reset" ? (
+      ) : action === "academicSupervisor" ? supervisorInput : action === "reset" ? (
         <Text
           b={b}
           k="password"
@@ -253,6 +260,7 @@ export function Accounts() {
       (
         {
           create: "新建团队账号",
+          academicSupervisor: "设置教务主管权限",
           reset: "重置成员密码",
           disable: "停用账号",
           enable: "启用账号",
@@ -287,7 +295,7 @@ export function Accounts() {
               <tr key={a.id}>
                 <td>{a.name}</td>
                 <td>{a.username}</td>
-                <td>{a.role === "admin" ? "管理员" : "普通成员"}</td>
+                <td>{profileRoleLabel(a)}</td>
                 <td>
                   <span className={"tag " + (a.banned ? "" : "positive")}>
                     {a.banned ? "停用" : "启用"}
@@ -295,6 +303,7 @@ export function Accounts() {
                 </td>
                 <td>
                   <div className="actions">
+                    <button className="row-action edit" onClick={() => edit("academicSupervisor", a)}>教务主管权限</button>
                     <button className="row-action edit" onClick={() => edit("reset", a)}>
                       重置密码
                     </button>

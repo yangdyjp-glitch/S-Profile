@@ -13,6 +13,7 @@ import {
 } from "./model";
 import { digest, guard, meta, record, type Input } from "./store";
 import { fail, id, Problem, string } from "./validation";
+import { profileAccess, storedProfileRole } from "./account-access.mjs";
 
 export function authentication(env: Cloudflare.Env, origin: string) {
   if (!env.BETTER_AUTH_SECRET) throw new Problem(503, "登录服务尚未配置");
@@ -64,7 +65,7 @@ export async function member(
   return {
     id: u.id,
     name: u.name,
-    role: u.role || "user",
+    ...profileAccess(u.role),
     username: u.username || "",
   };
 }
@@ -220,24 +221,30 @@ export async function accountAdmin(
         .prepare(
           'SELECT id,name,username,role,banned FROM "user" ORDER BY created_at',
         )
-        .all()
-    ).results;
+        .all<Account>()
+    ).results.map(u => ({ ...u, ...profileAccess(u.role) }));
   if (!target && method === "POST") {
     const { sql, uid } = await accountPlan(
       db,
       auth,
       input,
-      input.role === "admin" ? "admin" : "user",
+      storedProfileRole(input.role === "admin" ? "admin" : "user", input.canConfirmPerformance === true),
     );
     await db.batch(sql);
     return { id: uid };
   }
   if (!target || method !== "PATCH") throw new Problem(404, "账号操作不存在");
   const u = await db
-    .prepare('SELECT id FROM "user" WHERE id=?')
+    .prepare('SELECT id,role FROM "user" WHERE id=?')
     .bind(target)
-    .first();
+    .first<{id: string; role: string}>();
   if (!u) throw new Problem(404, "账号不存在");
+  if (input.action === "academicSupervisor") {
+    if (typeof input.enabled !== "boolean") fail("enabled", "请选择是否授予教务主管权限");
+    await db.prepare('UPDATE "user" SET role=?,updated_at=? WHERE id=?')
+      .bind(storedProfileRole(profileAccess(u.role).role, input.enabled), Date.now(), target).run();
+    return { ok: true };
+  }
   const sql: D1PreparedStatement[] = [];
   if (input.action === "reset") {
     const password = typeof input.password === "string" ? input.password : "";
