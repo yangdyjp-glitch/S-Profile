@@ -51,12 +51,12 @@ import {
   type ServiceSortField,
   type WorkbenchGroup,
 } from "../../lib/profile/list";
-import { studentColumns, studentListRows, studentNameOrder, type StudentSort } from "../../lib/profile/student-list";
+import { orderPeriodLabel, studentColumns, studentList, studentNameOrder, type StudentSort } from "../../lib/profile/student-list";
 import { Empty, ErrorBox, Field, request, studentPath, useSite } from "./ui";
 import { ActionEditor, EntryEditor, SchoolEditor, ServiceEditor, StudentEditor, type EntryDraft, type ServiceListField } from "./editors";
 import { projectLevel, ProjectNames } from "./project-names";
 import { WorkbenchChoices, workbenchChoiceFields } from "./workbench-choices";
-import { ColumnFilterPicker, CountedOptions, columnFilterOptions } from "./workbench-filters";
+import { ColumnFilterPicker, CountedOptions, OrderPeriodPicker, columnFilterOptions } from "./workbench-filters";
 type ListActions = Pick<ReturnType<typeof useSite>, "open" | "go" | "write" | "refresh" | "notice">;
 type ListField = ServiceListField | "name" | "entry";
 const fieldNames: Record<ListField, string> = {
@@ -721,13 +721,15 @@ export function Workbench({
     </>
   );
 }
-export function Students({ q, search, page, setPage, sort, setSort }: {
+export function Students({ q, search, page, setPage, sort, setSort, orderPeriod, setOrderPeriod }: {
   q: string;
   search: (query: string) => void;
   page: number;
   setPage: (page: number) => void;
   sort: StudentSort | null;
   setSort: (next: StudentSort) => void;
+  orderPeriod: string;
+  setOrderPeriod: (period: string) => void;
 }) {
   const { w, go, open } = useSite();
   const term = useDeferredValue(q).trim().toLowerCase();
@@ -756,7 +758,12 @@ export function Students({ q, search, page, setPage, sort, setSort }: {
       serviceCount: counts.get(s.id) ?? 0,
     }));
   }, [w.students, w.services, w.catalogs]);
-  const rows = useMemo(() => studentListRows(students, term, entryMatches, sort), [students, term, entryMatches, sort]);
+  const { rows, years, counts } = useMemo(() => studentList(students, term, entryMatches, sort, orderPeriod),
+    [students, term, entryMatches, sort, orderPeriod]);
+  function changeOrderPeriod(period: string) {
+    setOrderPeriod(period);
+    setPage(1);
+  }
   const current = Math.min(page, Math.max(1, Math.ceil(rows.length / 24)));
   const activeSort = sort ?? (term ? null : studentNameOrder);
   return (
@@ -784,20 +791,25 @@ export function Students({ q, search, page, setPage, sort, setSort }: {
             }}
             placeholder="搜索姓名或记录正文"
           />
+          <small role="status">{orderPeriod && orderPeriodLabel(orderPeriod) + " · "}共 {rows.length} 人</small>
+          {orderPeriod && <button type="button" className="link" onClick={() => changeOrderPeriod("")}>清除签单筛选</button>}
         </div>
-        {rows.length ? (
+        {(rows.length > 0 || !!q || !!orderPeriod) && (
           <div className="table-scroll">
             <table className="data-table sticky students-table">
               <thead>
                 <tr>
                   {studentColumns.map(([field, label]) => {
                     const direction = activeSort?.field === field ? activeSort.direction : undefined;
+                    const sortButton = <SortButton label={label} direction={direction} onSort={(next) => {
+                      setSort({ field, direction: next });
+                      setPage(1);
+                    }} />;
                     return (
                       <th key={field} scope="col" aria-sort={direction}>
-                        <SortButton label={label} direction={direction} onSort={(next) => {
-                          setSort({ field, direction: next });
-                          setPage(1);
-                        }} />
+                        {field === "orderMonth" ? <div className="column-controls">{sortButton}
+                          <OrderPeriodPicker value={orderPeriod} years={years} counts={counts} change={changeOrderPeriod} />
+                        </div> : sortButton}
                       </th>
                     );
                   })}
@@ -825,9 +837,8 @@ export function Students({ q, search, page, setPage, sort, setSort }: {
               </tbody>
             </table>
           </div>
-        ) : (
-          <Empty title={q ? "没有匹配的学生" : "还没有学生档案"} />
         )}
+        {!rows.length && <Empty title={q || orderPeriod ? "没有匹配的学生" : "还没有学生档案"} />}
         <PageNav
           page={current}
           total={rows.length}

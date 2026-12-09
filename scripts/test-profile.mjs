@@ -8,9 +8,10 @@ import ExcelJS from "exceljs";
 import { Miniflare } from "miniflare";
 import { mergeWorkspace } from "../lib/profile/sync.ts";
 import { languageStatus, upcomingIntakes } from "../lib/profile/model.ts";
-import { findStudentServices, studentListRows } from "../lib/profile/student-list.ts";
+import { findStudentServices, studentList } from "../lib/profile/student-list.ts";
 import "./test-statistics.mjs";
 import "./test-workbench-filters.mjs";
+import "./test-student-signing-period.mjs";
 import { cleanStoredEntry, withoutRepeatedEntryDate } from "../lib/profile/entry-text.mjs";
 
 async function createSitesRuntime() {
@@ -59,7 +60,7 @@ assert.equal(upcomingIntakes(new Date("2026-09-30T15:00:00Z"))[0], "2027-04");
   ];
   const ids = (rows) => rows.map((row) => row.id).join("");
   const sort = (field, direction, term = "") =>
-    ids(studentListRows(students, term, new Set(["a"]), { field, direction }));
+    ids(studentList(students, term, new Set(["a"]), { field, direction }).rows);
   for (const [field, ascending, descending] of [
     ["name", "abc", "cba"], ["orderMonth", "acb", "cab"], ["location", "cab", "acb"],
     ["language", "acb", "cab"], ["managerName", "acb", "cab"], ["serviceCount", "bac", "cab"],
@@ -67,10 +68,10 @@ assert.equal(upcomingIntakes(new Date("2026-09-30T15:00:00Z"))[0], "2027-04");
     assert.equal(sort(field, "ascending"), ascending, field);
     assert.equal(sort(field, "descending"), descending, field);
   }
-  assert.equal(ids(studentListRows(students, "周", new Set(["a"]), null)), "ca");
+  assert.equal(ids(studentList(students, "周", new Set(["a"]), null).rows), "ca");
   assert.equal(sort("orderMonth", "ascending", "周"), "ac");
   const tied = [{ ...students[0], id: "d" }, students[0], { ...students[1], serviceCount: 10 }];
-  assert.equal(ids(studentListRows(tied, "", new Set(), { field: "serviceCount", direction: "descending" })), "acd");
+  assert.equal(ids(studentList(tied, "", new Set(), { field: "serviceCount", direction: "descending" }).rows), "acd");
   assert.equal(ids(students), "cab");
 }
 {

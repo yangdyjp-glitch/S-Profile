@@ -1,4 +1,4 @@
-import { identity, type Service, type Student } from "./model.ts";
+import { identity, isYearMonth, type Service, type Student } from "./model.ts";
 
 export const studentColumns = [
   ["name", "学生姓名"],
@@ -45,15 +45,37 @@ export function findStudentServices(students: Student[], services: Service[], qu
   return results;
 }
 
-export function studentListRows(
+export const missingOrderMonth = "none";
+export function orderPeriodLabel(period: string) {
+  if (!period) return "全部";
+  if (period === missingOrderMonth) return "签单年月待补";
+  const [year, month] = period.split("-");
+  return month ? year + "年" + Number(month) + "月" : year + "年全年";
+}
+
+export function studentList(
   students: StudentListRow[], term: string, entryMatches: ReadonlySet<string>, sort: StudentSort | null,
+  orderPeriod = "",
 ) {
   const nameMatches = (row: StudentListRow) => row.name.toLowerCase().includes(term);
-  const rows = students.filter((row) => !term || nameMatches(row) || entryMatches.has(row.id));
+  const rows: StudentListRow[] = [], years = new Set<string>(), counts = new Map<string, number>();
+  const count = (key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
+  // Keep the selected year available if the last matching archive is edited while this list is open.
+  if (orderPeriod && orderPeriod !== missingOrderMonth) years.add(orderPeriod.slice(0, 4));
+  for (const row of students) {
+    const month = isYearMonth(row.orderMonth) ? row.orderMonth : missingOrderMonth;
+    const year = month === missingOrderMonth ? "" : month.slice(0, 4);
+    if (year) years.add(year);
+    if (term && !nameMatches(row) && !entryMatches.has(row.id)) continue;
+    count("");
+    if (year) count(year);
+    count(month);
+    if (!orderPeriod || orderPeriod === month || orderPeriod === year) rows.push(row);
+  }
   const { field, direction } = sort ?? studentNameOrder;
   const compare = field === "name" ? compareStudentNames : compareText;
   const sign = direction === "ascending" ? 1 : -1;
-  return rows.sort((a, b) => {
+  rows.sort((a, b) => {
     if (!sort && term) {
       const byRelevance = Number(nameMatches(b)) - Number(nameMatches(a));
       if (byRelevance) return byRelevance;
@@ -65,4 +87,5 @@ export function studentListRows(
       : compare(String(left), String(right));
     return sign * byField || compareStudentNames(a.name, b.name) || a.id.localeCompare(b.id);
   });
+  return { rows, years: [...years].sort().reverse(), counts };
 }

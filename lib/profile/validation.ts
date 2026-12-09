@@ -1,6 +1,6 @@
 import {
   choices, currentClosure, englishExams, hasLanguageScore, hasLaterTargets,
-  identity, isExamScore, labels, languageScoreKeys, requiresActiveStatus, retiredProgress,
+  identity, isExamScore, isYearMonth, labels, languageScoreKeys, requiresActiveStatus, retiredProgress,
 } from "./model";
 import type { Application, Catalog, Service, Student } from "./model";
 export class Problem extends Error {
@@ -21,7 +21,7 @@ export const stamp = () => new Date().toISOString();
 export const string = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 export const strings = (v: unknown) =>
   Array.isArray(v) ? [...new Set(v.map(string).filter(Boolean))] : [];
-export const month = (v: string) => /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(v);
+export const month = isYearMonth;
 export const intake = (v: string) => month(v) && /-(04|10)$/.test(v);
 export const day = (v: string) =>
   /^[1-9]\d{3}-\d{2}-\d{2}$/.test(v) &&

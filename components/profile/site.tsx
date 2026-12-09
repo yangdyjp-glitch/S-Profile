@@ -76,6 +76,7 @@ export default function Site() {
     [filters, setFilters] = useState<Filters>(defaultFilters),
     [restoreServiceScroll, setRestoreServiceScroll] = useState(false),
     [studentQuery, setStudentQuery] = useState(""),
+    [studentOrderPeriod, setStudentOrderPeriod] = useState(""),
     [studentListPage, setStudentListPage] = useState(1),
     [studentSort, setStudentSort] = useState<StudentSort | null>(null),
     [view, setView] = useState<View | null>(null),
@@ -179,6 +180,7 @@ export default function Site() {
     setFilters(defaultFilters);
     setRestoreServiceScroll(false);
     setStudentQuery("");
+    setStudentOrderPeriod("");
     setStudentListPage(1);
     setStudentSort(null);
     serviceListScrollRef.current = { top: 0, left: 0 };
@@ -444,6 +446,7 @@ export default function Site() {
             ) : page === "students" ? (
               <Students
                 q={studentQuery} search={setStudentQuery}
+                orderPeriod={studentOrderPeriod} setOrderPeriod={setStudentOrderPeriod}
                 page={studentListPage} setPage={setStudentListPage}
                 sort={studentSort} setSort={setStudentSort}
               />

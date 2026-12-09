@@ -1,5 +1,7 @@
+import type { ReactNode } from "react";
 import { Funnel } from "lucide-react";
 import { catalogOptionLabel, choices, type Workspace } from "../../lib/profile/model";
+import { missingOrderMonth, orderPeriodLabel } from "../../lib/profile/student-list";
 import {
   columnFilterKeys, filterColumns, missingFilterValue,
   type ColumnFilter, type FilterCounts, type Filters,
@@ -43,18 +45,41 @@ export function CountedOptions({ field, options }: { field: ColumnFilter; option
   ));
 }
 
-export function ColumnFilterPicker({ field, value, options, change }: {
-  field: ColumnFilter; value: string; options: FilterOption[]; change: (value: string) => void;
+function HeaderFilter({ label, value, selected, change, children }: {
+  label: string; value: string; selected: string; change: (value: string) => void; children: ReactNode;
 }) {
-  const label = "筛选" + filterColumns[field].label;
-  const selected = options.find(option => option.value === value);
-  const title = value && selected ? label + " · " + selected.label + "（" + selected.count + "）" : label;
   return (
-    <label className={"column-filter" + (value ? " applied" : "")} title={title}>
+    <label className={"column-filter" + (value ? " applied" : "")} title={value && selected ? label + " · " + selected : label}>
       <Funnel aria-hidden="true" size={13} />
       <select aria-label={label} value={value} onChange={e => change(e.target.value)}>
-        <CountedOptions field={field} options={options} />
+        {children}
       </select>
     </label>
   );
+}
+
+export function ColumnFilterPicker({ field, value, options, change }: {
+  field: ColumnFilter; value: string; options: FilterOption[]; change: (value: string) => void;
+}) {
+  const item = options.find(option => option.value === value);
+  return <HeaderFilter label={"筛选" + filterColumns[field].label} value={value} change={change}
+    selected={item ? item.label + "（" + item.count + "）" : ""}>
+    <CountedOptions field={field} options={options} />
+  </HeaderFilter>;
+}
+
+const monthNumbers = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0"));
+export function OrderPeriodPicker({ value, years, counts, change }: {
+  value: string; years: string[]; counts: ReadonlyMap<string, number>; change: (value: string) => void;
+}) {
+  const text = (period: string) => orderPeriodLabel(period) + "（" + (counts.get(period) ?? 0) + "人）";
+  const option = (period: string) => <option key={period} value={period}>{text(period)}</option>;
+  return <HeaderFilter label="筛选首次签单" value={value} selected={text(value)} change={change}>
+    {option("")}
+    {option(missingOrderMonth)}
+    {years.length > 0 && <optgroup label="按年">{years.map(option)}</optgroup>}
+    {years.map(year => <optgroup key={year} label={year + "年 · 按月"}>
+      {monthNumbers.map(month => option(year + "-" + month))}
+    </optgroup>)}
+  </HeaderFilter>;
 }
