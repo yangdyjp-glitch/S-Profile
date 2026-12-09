@@ -439,15 +439,13 @@ export default function Site() {
               <Menu size={20} />
             </button>
             <ErrorBox message={error} />
-            {loaded && (
+            {loaded && servicePages.includes(page) && (
               <div className="workspace-tools">
-                {servicePages.includes(page) && (
-                  <nav aria-label="服务类型" className="segmented">
-                    {[["services","申请服务"],["teaching","授课服务"],["crm-orders","CRM 签约订单"]]
-                      .filter(([p]) => p !== "crm-orders" || canViewCrmOrders).map(([p,label]) =>
-                      <button key={p} className={p===page ? "selected" : ""} aria-current={p===page ? "page" : undefined} onClick={()=>go(p)}>{label}</button>)}
-                  </nav>
-                )}
+                <nav aria-label="服务类型" className="segmented">
+                  {[["services","申请服务"],["teaching","授课服务"],["crm-orders","CRM 签约订单"]]
+                    .filter(([p]) => p !== "crm-orders" || canViewCrmOrders).map(([p,label]) =>
+                    <button key={p} className={p===page ? "selected" : ""} aria-current={p===page ? "page" : undefined} onClick={()=>go(p)}>{label}</button>)}
+                </nav>
                 <GlobalStudentSearch />
               </div>
             )}
