@@ -545,9 +545,7 @@ export function Workbench({
       </div>
       <section className="panel list-panel" aria-labelledby="service-list-heading">
         <header className="workbench-toolbar">
-          <h1 id="service-list-heading">
-            {workbenchGroups[f.phase]}服务 <span aria-live="polite">{rows.length} 份</span>
-          </h1>
+          <h1 id="service-list-heading">{workbenchGroups[f.phase]}服务</h1>
           <SearchBox
             value={f.q}
             change={(v) => set("q", v)}

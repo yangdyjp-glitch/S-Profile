@@ -50,6 +50,7 @@ try {
     const html = renderToStaticMarkup(h(SiteContext.Provider, { value: { w: emptyWorkspace } },
       h(Workbench, { filters: { ...defaultFilters, phase, q: "查找", sort: "progress" }, setFilters() {},
         scrollPositionRef: { current: { top: 0, left: 0 } }, restoringScroll: false })));
+    assert.equal(html.match(/<h1 id="service-list-heading">([\s\S]*?)<\/h1>/)?.[1], workbenchGroups[phase] + "服务");
     assert(!html.includes('aria-label="服务排序"'));
     assert(html.includes('title="按姓名升序排列"'));
     const heading = html.match(/<div class="status-target-sort">([\s\S]*?)<\/div>/)?.[1];

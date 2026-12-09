@@ -938,18 +938,9 @@ summary:hover {
 }
 .workbench-toolbar h1 {
   grid-area: title;
-  display: flex;
-  align-items: center;
-  gap: 6px;
   margin-right: 4px;
   font-size: 1.18rem;
   white-space: nowrap;
-}
-.workbench-toolbar h1 span {
-  font-size: 0.79rem;
-  background: var(--tint);
-  padding: 2px 8px;
-  border-radius: 6px;
 }
 .workbench-toolbar .search {
   grid-area: search;
