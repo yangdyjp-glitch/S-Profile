@@ -8,6 +8,7 @@ export const studentColumns = [
   ["language", "语言情况"],
   ["managerName", "学管"],
   ["serviceCount", "服务数"],
+  ["updatedAt", "更新"],
 ] as const;
 
 export type StudentSort = {
@@ -15,7 +16,7 @@ export type StudentSort = {
   direction: "ascending" | "descending";
 };
 export const studentNameOrder: StudentSort = { field: "name", direction: "ascending" };
-export type StudentListRow = Pick<Student, "id" | "name" | "orderMonth" | "location"> & {
+export type StudentListRow = Pick<Student, "id" | "name" | "orderMonth" | "location" | "updatedAt"> & {
   student: Student;
   services: Service[];
   institutionIds: ReadonlySet<string>;
@@ -27,6 +28,16 @@ export type StudentListRow = Pick<Student, "id" | "name" | "orderMonth" | "locat
 
 export const compareStudentNames = new Intl.Collator("zh-CN").compare;
 const compareText = new Intl.Collator("zh-CN", { numeric: true }).compare;
+
+function lastArchiveUpdate(student: Student, services: Service[]) {
+  let last = Date.parse(student.updatedAt);
+  for (const service of services) {
+    const time = Date.parse(service.updatedAt);
+    if (Number.isFinite(time) && (!Number.isFinite(last) || time > last)) last = time;
+  }
+  // Fixed-width UTC timestamps also sort chronologically across source offsets.
+  return Number.isFinite(last) ? new Date(last).toISOString() : "";
+}
 
 export function studentArchiveData(archives: Student[], services: Service[], catalogs: Catalog[], selectedInstitution = "") {
   const managers = new Map(catalogs.filter(c => c.kind === "manager").map(c => [c.id, c.name]));
@@ -44,6 +55,7 @@ export function studentArchiveData(archives: Student[], services: Service[], cat
   const used = new Set<string>();
   const students: StudentListRow[] = archives.map(student => {
     const group = byStudent.get(student.id);
+    const linked = group?.services ?? [];
     const institutionIds = group?.institutions ?? new Set<string>(
       student.pendingInstitution && channels.has(student.pendingInstitution) ? [student.pendingInstitution] : []);
     const labels = Array.from(institutionIds, id => {
@@ -51,10 +63,10 @@ export function studentArchiveData(archives: Student[], services: Service[], cat
       return catalogOptionLabel(channels.get(id)!);
     }).sort(compareStudentNames);
     return {
-      student, services: group?.services ?? [],
+      student, services: linked, updatedAt: lastArchiveUpdate(student, linked),
       id: student.id, name: student.name, orderMonth: student.orderMonth || "", location: student.location || "",
       institutionIds, institutionName: labels.join("、"), language: languageStatus(student, ""),
-      managerName: managers.get(student.manager) ?? "", serviceCount: group?.services.length ?? 0,
+      managerName: managers.get(student.manager) ?? "", serviceCount: linked.length,
     };
   });
   const institutionNames = new Map([...channels.values()].filter(c => !c.deleted || used.has(c.id) || c.id === selectedInstitution)

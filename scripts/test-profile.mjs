@@ -18,6 +18,7 @@ import { checkInstitutionEditing } from "./test-institution-editing.mjs";
 import "./test-tail-payment.mjs";
 import { cleanStoredEntry, withoutRepeatedEntryDate } from "../lib/profile/entry-text.mjs";
 
+await import("./test-student-updates.mjs");
 await import("./test-performance.mjs");
 
 async function createSitesRuntime() {

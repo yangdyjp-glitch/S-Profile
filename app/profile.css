@@ -1102,7 +1102,7 @@ summary:hover {
 .services-table .progress-sort-col {
   width: calc(5ic + 1.25rem);
 }
-.services-table .updated-col {
+:is(.services-table, .students-table) .updated-col {
   --table-cell-padding: 6px 4px;
   width: calc(max(5ch, 3ic) + 8px);
   text-align: center;

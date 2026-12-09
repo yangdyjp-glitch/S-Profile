@@ -74,6 +74,12 @@ const updateMonthDay = new Intl.DateTimeFormat("zh-CN", {
   month: "2-digit",
   day: "2-digit",
 });
+function UpdatedCell({ updatedAt }: { updatedAt: string }) {
+  const time = Date.parse(updatedAt);
+  return <td className="updated-col tabular">
+    {Number.isFinite(time) ? <time dateTime={updatedAt}>{updateMonthDay.format(time)}</time> : "待核"}
+  </td>;
+}
 export function PageHead({
   title,
   subtitle,
@@ -324,7 +330,6 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
   const projects = s.projects.map((p) => nameOf(p));
   const status = result ? workbenchGroups[group] : s.status || "状况待补";
   const targets = s.targets.join(" / ") || "目标待补";
-  const updatedAt = Date.parse(s.updatedAt);
 
   function openEntry(anchor: HTMLButtonElement, entry?: Entry, draft?: EntryDraft) {
     const restoreEdit = !entry && log && draft ? () => openEntry(anchor, log, draft) : undefined;
@@ -411,11 +416,7 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
         )}
         {result && <td className="tail-col"><TailBadge service={s} /></td>}
         <td>{fieldButton("entry", log?.body || "暂无记录", "two-lines")}</td>
-        <td className="updated-col tabular">
-          {Number.isFinite(updatedAt) ? (
-            <time dateTime={s.updatedAt}>{updateMonthDay.format(updatedAt)}</time>
-          ) : "待核"}
-        </td>
+        <UpdatedCell updatedAt={s.updatedAt} />
       </tr>
       {progressChange && showsWorkbenchProgress(group) && (
         <tr className="progress-status-row">
@@ -758,12 +759,15 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
                 <tr>
                   {studentColumns.map(([field, label]) => {
                     const direction = activeSort?.field === field ? activeSort.direction : undefined;
-                    const sortButton = <SortButton label={label} direction={direction} onSort={(next) => {
-                      setSort({ field, direction: next });
-                      setPage(1);
-                    }} />;
+                    const isUpdated = field === "updatedAt";
+                    const sortButton = <SortButton label={label} title={isUpdated ? "更新时间" : label} direction={direction}
+                      initial={isUpdated ? "descending" : "ascending"} onSort={(next) => {
+                        setSort({ field, direction: next });
+                        setPage(1);
+                      }} />;
                     return (
-                      <th key={field} scope="col" aria-sort={direction}
+                      <th key={field} scope="col" aria-sort={direction} className={isUpdated ? "updated-col" : undefined}
+                        aria-label={isUpdated ? "更新时间" : undefined}
                         title={field === "institutionName" ? "同一学生在每家机构只计一次。尚无服务的学生按档案中登记的机构统计。" : undefined}>
                         {field === "orderMonth" || field === "institutionName" ? <div className="column-controls">{sortButton}
                           {field === "orderMonth"
@@ -793,6 +797,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
                     <td>{s.language || "暂无语言成绩"}</td>
                     <td>{s.managerName || "学管待分配"}</td>
                     <td>{s.serviceCount}</td>
+                    <UpdatedCell updatedAt={s.updatedAt} />
                   </tr>
                 ))}
               </tbody>
