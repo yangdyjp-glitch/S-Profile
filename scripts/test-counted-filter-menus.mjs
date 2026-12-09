@@ -52,6 +52,15 @@ try {
         scrollPositionRef: { current: { top: 0, left: 0 } }, restoringScroll: false })));
     assert(!html.includes('aria-label="服务排序"'));
     assert(html.includes('title="按姓名升序排列"'));
+    const heading = html.match(/<div class="status-target-sort">([\s\S]*?)<\/div>/)?.[1];
+    assert.ok(heading, phase);
+    const caption = heading.replace(/<select\b[\s\S]*?<\/select>/g, "").replace(/<[^>]+>/g, "").trim();
+    assert.equal(caption, "状态/时间", phase);
+    assert(heading.includes('title="按目标时间升序排列"'));
+    assert(heading.includes('aria-label="筛选目标时间"'));
+    const hasStudentStatus = phase !== "admitted" && phase !== "completed";
+    assert.equal(heading.includes('title="按学生状况升序排列"'), hasStudentStatus);
+    assert.equal(heading.includes('aria-label="筛选学生状况"'), hasStudentStatus);
     assert.equal(html.includes('aria-label="筛选申请进度"'), phase === "progress" || phase === "paused");
   }
 } finally {

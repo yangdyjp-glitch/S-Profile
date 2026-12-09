@@ -482,9 +482,9 @@ export function Workbench({
   const admissions = useMemo(() => admissionsByService(w.applications), [w.applications]);
   const { rows, counts: filterCounts } = useMemo(() => workbenchList(w, listFilters, admissions), [w, listFilters, admissions]);
   const columnOptions = useMemo(() => columnFilterOptions(w.catalogs, listFilters, filterCounts), [w.catalogs, listFilters, filterCounts]);
-  const columnHeading = (field: Extract<ColumnFilter, ServiceSortField | "intake">) => (
+  const columnHeading = (field: Extract<ColumnFilter, ServiceSortField | "intake">, label?: string) => (
     <span className="column-controls">
-      {sortButton(field === "intake" ? "target" : field)}
+      {sortButton(field === "intake" ? "target" : field, label)}
       <ColumnFilterPicker field={field} value={f[field]} options={columnOptions[field]} change={value => set(field, value)} />
     </span>
   );
@@ -617,8 +617,8 @@ export function Workbench({
                   <th scope="col" className="name-col" aria-sort={directionFor("name")}>{sortButton("name")}</th>
                   <th scope="col" className="status-target-col" aria-sort={directionFor("status") ?? directionFor("target")}>
                     <div className="status-target-sort">
-                      {resultColumn ? <span>服务状态</span> : columnHeading("status")}
-                      <span aria-hidden="true">/</span>{columnHeading("intake")}
+                      {resultColumn ? <span title="服务状态">状态</span> : columnHeading("status", "状态")}
+                      <span aria-hidden="true">/</span>{columnHeading("intake", "时间")}
                     </div>
                   </th>
                   <th scope="col" className="major-col">专业</th>
