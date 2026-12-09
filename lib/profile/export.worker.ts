@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs/dist/exceljs.min.js";
 import type { ExportData } from "./exports";
-import { serviceSortLabels, workbenchGroups } from "./list";
+import { filterColumns, isColumnFilter, missingFilterValue, serviceSortLabels, workbenchGroups } from "./list";
 import {
   closureKinds,
   currentClosure,
@@ -243,13 +243,13 @@ function workbook(data: ExportData) {
             labels[k] ||
             k,
           k === "phase" ? workbenchGroups[data.filters.phase] :
+            isColumnFilter(k) && v === missingFilterValue ? filterColumns[k].missing :
             k === "sort" ? serviceSortLabels[data.filters.sort] : cat(v) ||
             closureKinds[v as keyof typeof closureKinds] ||
             (
               {
                 ascending: "升序",
                 descending: "降序",
-                none: "待分配",
               } as Record<string, string>
             )[v] ||
             v,

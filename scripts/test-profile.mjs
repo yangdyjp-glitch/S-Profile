@@ -10,6 +10,7 @@ import { mergeWorkspace } from "../lib/profile/sync.ts";
 import { languageStatus, upcomingIntakes } from "../lib/profile/model.ts";
 import { findStudentServices, studentListRows } from "../lib/profile/student-list.ts";
 import "./test-statistics.mjs";
+import "./test-workbench-filters.mjs";
 import { cleanStoredEntry, withoutRepeatedEntryDate } from "../lib/profile/entry-text.mjs";
 
 async function createSitesRuntime() {
@@ -781,6 +782,11 @@ async function run() {
     const filterSummary = new Map(filteredReport.getWorksheet("筛选条件").getSheetValues().slice(2).map((row) => row.slice(1)));
     assert.equal(filterSummary.get("排序"), "目标时间");
     assert.equal(filterSummary.get("排序方向"), "降序");
+    const missingTargets = await call("exports", "POST", { scope: "filtered", filters: { intake: "none" } });
+    assert.ok(missingTargets.services.every(s => !s.targets.length));
+    const missingReport = await renderReport(missingTargets);
+    const missingSummary = new Map(missingReport.getWorksheet("筛选条件").getSheetValues().slice(2).map(row => row.slice(1)));
+    assert.equal(missingSummary.get("入学目标"), "目标待补");
     const admittedReport = await renderReport(admittedList);
     assert.equal(admittedReport.getWorksheet("当前筛选").getCell("C2").text, "已合格");
     const groupFilter = admittedReport.getWorksheet("筛选条件").getSheetValues().find((row) => row?.[1] === "工作台分类");

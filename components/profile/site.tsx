@@ -68,6 +68,7 @@ export default function Site() {
   const [route, setRoute] = useState("services"),
     [detailList, setDetailList] = useState("students"),
     [filters, setFilters] = useState<Filters>(defaultFilters),
+    [restoreServiceScroll, setRestoreServiceScroll] = useState(false),
     [studentQuery, setStudentQuery] = useState(""),
     [studentListPage, setStudentListPage] = useState(1),
     [studentSort, setStudentSort] = useState<StudentSort | null>(null),
@@ -170,6 +171,7 @@ export default function Site() {
     setCan(false);
     setCanViewCrmOrders(false);
     setFilters(defaultFilters);
+    setRestoreServiceScroll(false);
     setStudentQuery("");
     setStudentListPage(1);
     setStudentSort(null);
@@ -209,6 +211,7 @@ export default function Site() {
         return;
       }
       const section = path.split("/")[0];
+      if (section === "services") setRestoreServiceScroll(serviceListScrollRef.current.top > 0);
       if (detailSources.includes(section)) lastList = section;
       if (section === "student" || section === "service") {
         const saved = window.history.state?.profileList;
@@ -422,7 +425,11 @@ export default function Site() {
             {!loaded ? (
               <Empty title="正在读取服务资料" />
             ) : page === "services" ? (
-              <Workbench filters={filters} setFilters={setFilters} scrollPositionRef={serviceListScrollRef} />
+              <Workbench filters={filters} setFilters={next => {
+                serviceListScrollRef.current = { top: 0, left: 0 };
+                setRestoreServiceScroll(false);
+                setFilters(next);
+              }} scrollPositionRef={serviceListScrollRef} restoringScroll={restoreServiceScroll} />
             ) : page === "teaching" ? (
               <TeachingWorkbench />
             ) : page === "crm-orders" ? (

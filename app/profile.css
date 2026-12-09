@@ -1057,7 +1057,7 @@ summary:hover {
 }
 .services-table .status-target-col {
   box-sizing: content-box;
-  width: 11.5ic;
+  width: calc(11.5ic + 2.5rem);
 }
 .status-target-sort {
   display: flex;
@@ -1088,7 +1088,7 @@ summary:hover {
   --choice-text-width: 6ic;
 }
 .services-table .progress-sort-col {
-  width: 5ic;
+  width: calc(5ic + 1.25rem);
 }
 .services-table .updated-col {
   --table-cell-padding: 6px 4px;
@@ -1294,17 +1294,45 @@ select[name="progress"] option {
   height: 0.8em;
   flex: none;
 }
-.services-table :is(.contract-col, .choice-col) .table-sort {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  width: calc(100% + 2 * var(--cell-inset));
-  margin-inline: calc(-1 * var(--cell-inset));
+.column-controls {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  gap: 2px;
+  white-space: nowrap;
 }
-.services-table :is(.contract-col, .choice-col) .table-sort::before {
-  content: "";
+.column-controls .table-sort {
+  width: auto;
 }
-.services-table :is(.contract-col, .choice-col) .table-sort svg {
-  max-width: 100%;
+.column-filter {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 24px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.column-filter select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.column-filter:is(:hover, :focus-within),
+.column-filter.applied {
+  background: var(--selected);
+  color: var(--deep);
+}
+.column-filter:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+}
+.column-filter.applied svg {
+  fill: currentColor;
 }
 .table-sort[aria-pressed="true"],
 .table-sort:is(:hover, :focus-visible) {

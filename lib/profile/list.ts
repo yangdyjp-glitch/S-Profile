@@ -6,8 +6,8 @@ import {
   type Service,
   type Student,
   type Workspace,
-} from "./model";
-import { compareStudentNames, type StudentSort } from "./student-list";
+} from "./model.ts";
+import { compareStudentNames, type StudentSort } from "./student-list.ts";
 export { compareStudentNames };
 export const workbenchGroups = {
   progress: phases.progress,
@@ -37,6 +37,19 @@ export const serviceSortLabels = {
   updated: "更新时间", name: "姓名", target: "目标时间", status: "学生状况",
   project: "合同项目", teacher: "教务", manager: "学管", progress: "申请进度",
 } as const;
+export const filterColumns = {
+  status: { label: "学生状况", missing: "状况待补" },
+  intake: { label: "目标时间", missing: "目标待补" },
+  project: { label: "合同项目", missing: "项目待补" },
+  teacher: { label: "教务", missing: "待分配" },
+  manager: { label: "学管", missing: "待分配" },
+  progress: { label: "申请进度", missing: "待补" },
+} as const;
+export type ColumnFilter = keyof typeof filterColumns;
+export const columnFilterKeys = Object.keys(filterColumns) as ColumnFilter[];
+export const isColumnFilter = (key: string): key is ColumnFilter => Object.hasOwn(filterColumns, key);
+export const missingFilterValue = "none";
+export type FilterCounts = { total: number; byValue: Map<string, number> };
 export type ServiceSortField = keyof typeof serviceSortLabels;
 type Direction = StudentSort["direction"];
 export interface Filters {
@@ -125,7 +138,12 @@ function compareValues(a: string | number, b: string | number, sign: number) {
   if (typeof b === "number") return 1;
   return sign * compareStudentNames(a, b);
 }
-export function serviceRows(w: Workspace, filters: Filters, admissions = admissionsByService(w.applications)): Service[] {
+function distinctFilterValues(values: string[]) {
+  const distinct = [...new Set(values.filter(Boolean))];
+  return distinct.length ? distinct : [missingFilterValue];
+}
+
+export function workbenchList(w: Workspace, filters: Filters, admissions = admissionsByService(w.applications)) {
   const f = activeWorkbenchFilters(filters);
   const students = new Map(w.students.map((s) => [s.id, s])),
     term = f.q.toLowerCase().trim();
@@ -138,33 +156,34 @@ export function serviceRows(w: Workspace, filters: Filters, admissions = admissi
       if (!entry.voided && entry.serviceId && entry.body.toLowerCase().includes(term)) matching.add(entry.serviceId);
     }
   }
-  return w.services
-    .filter((s) => {
-      const st = students.get(s.studentId);
-      if (!st || s.serviceType === "teaching" || workbenchGroup(s, admissions) !== f.phase) return false;
-      if (
-        term &&
-        !st.name.toLowerCase().includes(term) &&
-        !matching.has(s.id)
-      )
-        return false;
-      return (
-        (!f.teacher || (s.teacher || "none") === f.teacher) &&
-        (!f.manager || (st.manager || "none") === f.manager) &&
-        (!f.channel || s.channel === f.channel) &&
-        (!f.project || s.projects.includes(f.project)) &&
-        (!f.status || s.status === f.status) &&
-        (!f.risk || s.risk === f.risk) &&
-        (!f.progress || s.progress === f.progress) &&
-        (!f.intake || s.targets.includes(f.intake)) &&
-        (!f.location || st.location === f.location) &&
-        (!f.closure || currentClosure(s)?.kind === f.closure)
-      );
-    })
-    .map((service) => {
-      const student = students.get(service.studentId)!;
-      return { service, name: student.name, value: sortValue(f.sort, service, student, names) };
-    })
-    .sort((a, b) => compareValues(a.value, b.value, sign) || compareStudentNames(a.name, b.name) || a.service.id.localeCompare(b.service.id))
-    .map(({ service }) => service);
+  const counts = Object.fromEntries(columnFilterKeys.map(key =>
+    [key, { total: 0, byValue: new Map<string, number>() }])) as Record<ColumnFilter, FilterCounts>;
+  const matched: { service: Service; name: string; value: string | number }[] = [];
+  for (const s of w.services) {
+    const st = students.get(s.studentId);
+    if (!st || s.serviceType === "teaching" || workbenchGroup(s, admissions) !== f.phase) continue;
+    if (term && !st.name.toLowerCase().includes(term) && !matching.has(s.id)) continue;
+    if ((f.channel && s.channel !== f.channel) || (f.risk && s.risk !== f.risk)
+      || (f.location && st.location !== f.location) || (f.closure && currentClosure(s)?.kind !== f.closure)) continue;
+    const values = {
+      status: [s.status || missingFilterValue], intake: distinctFilterValues(s.targets),
+      project: distinctFilterValues(s.projects), teacher: [s.teacher || missingFilterValue],
+      manager: [st.manager || missingFilterValue], progress: [s.progress || missingFilterValue],
+    };
+    const mismatches = columnFilterKeys.filter(key => f[key] && !values[key].includes(f[key]));
+    if (mismatches.length > 1) continue;
+    // Each column offers the alternatives that satisfy all the other active filters.
+    for (const key of mismatches.length ? mismatches : columnFilterKeys) {
+      const count = counts[key];
+      count.total++;
+      for (const value of values[key]) count.byValue.set(value, (count.byValue.get(value) ?? 0) + 1);
+    }
+    if (!mismatches.length) matched.push({ service: s, name: st.name, value: sortValue(f.sort, s, st, names) });
+  }
+  matched.sort((a, b) => compareValues(a.value, b.value, sign) || compareStudentNames(a.name, b.name) || a.service.id.localeCompare(b.service.id));
+  return { rows: matched.map(({ service }) => service), counts };
+}
+
+export function serviceRows(w: Workspace, filters: Filters, admissions = admissionsByService(w.applications)): Service[] {
+  return workbenchList(w, filters, admissions).rows;
 }
