@@ -235,6 +235,7 @@ async function run() {
   const sessionWorkspace = await call("access?workspace=1");
   assert.equal(sessionWorkspace.user.id, staff.id);
   assert.equal(sessionWorkspace.canViewCrmOrders, false);
+  assert.equal(sessionWorkspace.canImportCrmOrders, false);
   for (const local of [memberCookie, adminCookie]) {
     const denied = { cookie: local, status: 403 };
     await call("crm-orders", "GET", undefined, denied);

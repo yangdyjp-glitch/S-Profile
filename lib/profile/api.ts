@@ -6,7 +6,7 @@ import {
   setupAvailable,
 } from "./auth";
 import { business } from "./business";
-import { attachCrmOrder, canViewCrmOrders, crmOrderCategories, crmOrders, type CrmServiceType } from "./crm-orders";
+import { attachCrmOrder, crmOrderCategories, crmOrders, hasActiveCrmAccount, type CrmServiceType } from "./crm-orders";
 import {
   automatic,
   batches,
@@ -119,25 +119,38 @@ export async function api(
         await bootstrap(request, env, auth, key, await body(), isSetupOwner),
       );
     const actor = portal?.member || await member(auth, request.headers);
-    if (section === "access" && method === "GET")
+    if (section === "access" && method === "GET") {
+      const canImportCrmOrders = !!actor && await hasActiveCrmAccount(db, portal?.crmLocalId).catch(() => false);
       return json({
         user: actor,
-        canViewCrmOrders: await canViewCrmOrders(db, portal?.crmLocalId).catch(() => false),
+        canViewCrmOrders: actor?.role === "admin" && canImportCrmOrders,
+        canImportCrmOrders,
         canSetup: !actor && (await setupAvailable(request, env, isSetupOwner)),
         ...(actor && url.searchParams.get("workspace") === "1"
           ? { workspace: await workspaceUpdate(db, null) } : {}),
       });
+    }
     if (!actor) throw new Problem(401, "请先使用内部账号登录");
-    const requireCrmAccess = async () => {
-      if (!await canViewCrmOrders(db, portal?.crmLocalId))
+    const requireCrmAccess = async (scope: "page" | "import") => {
+      if (scope === "page" && actor.role !== "admin")
+        throw new Problem(403, "CRM 签约订单页面仅向管理员开放", "crmOrdersPage");
+      if (!await hasActiveCrmAccount(db, portal?.crmLocalId))
         throw new Problem(403, "签约订单需要同时拥有 S Profile 和 CRM 权限", "crmOrderNo");
     };
-    if (section === "crm-orders") await requireCrmAccess();
-    if (section === "crm-orders" && method === "GET") {
+    let importType: CrmServiceType | undefined;
+    if (section === "crm-orders") {
+      if (p.length === 3 && method === "POST") {
+        if (child === "application-service") importType = "application";
+        if (child === "teaching-service") importType = "teaching";
+      }
       const available = url.searchParams.get("available");
-      if (available !== null && available !== "teaching" && available !== "application")
-        throw new Problem(422, "订单服务类型无效");
-      return json(await crmOrders(db, key, available ?? undefined));
+      const importList = method === "GET" && p.length === 1 && (available === "application" || available === "teaching");
+      await requireCrmAccess(importList || importType ? "import" : "page");
+      if (method === "GET" && p.length <= 2) {
+        if (available !== null && available !== "teaching" && available !== "application")
+          throw new Problem(422, "订单服务类型无效");
+        return json(await crmOrders(db, key, available ?? undefined));
+      }
     }
     if (section === "crm-orders" && key && child === "link" && method === "POST") {
       const input = await body();
@@ -233,15 +246,10 @@ export async function api(
       throw new Problem(404, "接口不存在");
     }
     const input = await body();
-    let importType: CrmServiceType | undefined;
-    if (section === "crm-orders" && p.length === 3 && method === "POST") {
-      if (child === "application-service") importType = "application";
-      if (child === "teaching-service") importType = "teaching";
-    }
     if (importType && (input.service as Input | undefined)?.serviceType !== importType)
       throw new Problem(422, "请选择" + crmOrderCategories[importType] + "服务", "serviceType");
     const creatingFromOrder = section === "services" && !key && method === "POST" && Boolean(input.crmOrderNo);
-    if (creatingFromOrder) await requireCrmAccess();
+    if (creatingFromOrder) await requireCrmAccess("page");
     return json(
       await commit(
         db,

@@ -68,8 +68,8 @@ export async function request<T = any>(
   });
   const v: any = await r.json().catch(() => ({ message: "服务器响应异常" }));
   if (!r.ok) {
-    if (r.status === 403 && (v.field === "crmOrderNo" || url.split(/[/?]/, 1)[0] === "crm-orders"))
-      window.dispatchEvent(new Event("profile-crm-access-denied"));
+    if (r.status === 403 && (v.field === "crmOrderNo" || v.field === "crmOrdersPage" || url.split(/[/?]/, 1)[0] === "crm-orders"))
+      window.dispatchEvent(new CustomEvent("profile-crm-access-denied", { detail: v.field === "crmOrdersPage" ? "page" : "all" }));
     if (r.status === 401 && usesTyai()) openTyaiLogin();
     if (r.status === 401 && !url.startsWith("auth/"))
       window.dispatchEvent(new Event("profile-session-expired"));
@@ -82,7 +82,7 @@ export type WorkspaceWrite = (path: string, method: string, data: unknown, key?:
 export const SiteContext = createContext<{
   w: Workspace;
   user: Account;
-  canViewCrmOrders: boolean;
+  canImportCrmOrders: boolean;
   refresh: () => Promise<void>;
   write: WorkspaceWrite;
   open: (title: string, node: ReactNode, wide?: boolean, anchor?: HTMLButtonElement, onCancel?: () => void) => void;

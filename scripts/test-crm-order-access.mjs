@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import pg from "pg";
+import { api } from "../dist/railway/server/api.mjs";
+import { openPostgres } from "../railway/postgres.mjs";
+
+// This fixture lives in the temporary local cluster created by test-postgres.
+export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
+  const owner = new pg.Client({ connectionString: ownerUrl });
+  await owner.connect();
+  try {
+    await owner.query(`CREATE SCHEMA crm;
+      CREATE FUNCTION crm.profile_account_active(text) RETURNS boolean LANGUAGE sql AS $$ SELECT $1 = '1' $$;
+      CREATE VIEW crm.profile_sync_orders(order_no,category,service_ids,signed_day) AS VALUES
+        ('A','申请',ARRAY[]::text[],'2026-01-01'), ('T','授课',ARRAY[]::text[],'2026-01-01'),
+        ('L','申请',ARRAY['linked'],'2026-01-01');
+      GRANT USAGE ON SCHEMA crm TO sprofile_test_app;
+      GRANT SELECT ON crm.profile_sync_orders TO sprofile_test_app`);
+  } finally {
+    await owner.end();
+  }
+  const db = await openPostgres(appUrl, directory);
+  const env = { DB: db.DB, BETTER_AUTH_SECRET: randomBytes(48).toString("hex") };
+  try {
+    for (const role of ["admin", "user"]) for (const active of [true, false]) {
+      const member = { id: "test-" + role, name: "权限测试", username: role, role };
+      const portal = { member, crmLocalId: active ? "1" : "2" };
+      const page = role === "admin" && active;
+      const call = async (path, expected, data) => {
+        const request = new Request("http://127.0.0.1/api/" + path, {
+          method: data ? "POST" : "GET",
+          headers: { origin: "http://127.0.0.1", "content-type": "application/json", "idempotency-key": randomUUID() },
+          body: data && JSON.stringify(data),
+        });
+        const res = await api(request, env, false, portal);
+        assert.equal(res.status, expected, role + " / CRM " + active + " / " + path);
+        return res.json();
+      };
+      const access = await call("access", 200);
+      assert.equal(access.canViewCrmOrders, page);
+      assert.equal(access.canImportCrmOrders, active);
+      for (const [path, ids] of [["crm-orders", ["A","L","T"]], ["crm-orders/L", ["L"]]]) {
+        const result = await call(path, page ? 200 : 403);
+        if (page) assert.deepEqual(result.map(o => o.order_no).sort(), ids);
+      }
+      for (const [type, id] of [["application", "A"], ["teaching", "T"]]) {
+        const result = await call("crm-orders?available=" + type, active ? 200 : 403);
+        if (active) assert.deepEqual(result.map(o => o.order_no), [id]);
+        // Type-specific imports still reach ordinary form validation for authorized staff.
+        const form = await call("crm-orders/" + id + "/" + type + "-service", active ? 422 : 403, { service: {} });
+        if (active) assert.equal(form.field, "serviceType");
+      }
+      if (!page) {
+        await call("crm-orders/L?available=application", 403);
+        await call("crm-orders/L/link", 403, {serviceId:"test"});
+        await call("services", 403, {crmOrderNo:"A"});
+      }
+    }
+  } finally {
+    await db.close();
+  }
+}

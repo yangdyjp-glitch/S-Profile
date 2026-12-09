@@ -23,7 +23,7 @@ export function orderChannel(order: CrmOrder, catalogs: Catalog[]) {
 export function studentNameKey(value: string) {
   return value.normalize("NFKC").replace(/\([^()]*\)\s*$/, "").replace(/\s/g, "").toLowerCase();
 }
-export async function canViewCrmOrders(db: D1Database, crmLocalId?: string) {
+export async function hasActiveCrmAccount(db: D1Database, crmLocalId?: string) {
   if (!crmLocalId || !/^[1-9]\d*$/.test(crmLocalId)) return false;
   try {
     return await db.prepare("SELECT crm.profile_account_active(?) AS active")

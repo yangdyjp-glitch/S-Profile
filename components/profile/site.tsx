@@ -48,7 +48,12 @@ const RewardsPage = lazy(() => import("./rewards-page"));
 const StatisticsPage = lazy(() => import("./statistics-page"));
 const servicePages = ["services", "teaching", "crm-orders"];
 const detailSources = [...servicePages, "students", "statistics", "rewards"];
-type SiteAccess = { user: Account | null; canSetup: boolean; canViewCrmOrders: boolean; workspace?: WorkspaceUpdate };
+type CrmAccess = "none" | "import" | "orders";
+type SiteAccess = { user: Account | null; canSetup: boolean; canViewCrmOrders: boolean; canImportCrmOrders: boolean; workspace?: WorkspaceUpdate };
+function crmAccessFor(a: SiteAccess): CrmAccess {
+  if (!a.user || a.canImportCrmOrders !== true) return "none";
+  return a.user.role === "admin" && a.canViewCrmOrders === true ? "orders" : "import";
+}
 const nav = [
   { key: "services", name: "服务工作台", en: "Services", icon: LayoutDashboard },
   { key: "students", name: "学生档案", en: "Students", icon: UsersRound },
@@ -60,11 +65,12 @@ const nav = [
 export default function Site() {
   const [user, setUser] = useState<Account | null>(null),
     [canSetup, setCan] = useState(false),
-    [canViewCrmOrders, setCanViewCrmOrders] = useState(false),
+    [crmAccess, setCrmAccess] = useState<CrmAccess>("none"),
     [w, setW] = useState<Workspace>(emptyWorkspace),
     [loaded, setLoaded] = useState(false),
     [checking, setChecking] = useState(true),
     [error, setError] = useState("");
+  const canViewCrmOrders = crmAccess === "orders", canImportCrmOrders = crmAccess !== "none";
   const [route, setRoute] = useState("services"),
     [detailList, setDetailList] = useState("students"),
     [filters, setFilters] = useState<Filters>(defaultFilters),
@@ -169,7 +175,7 @@ export default function Site() {
     setMenu(false);
     setProfile(false);
     setCan(false);
-    setCanViewCrmOrders(false);
+    setCrmAccess("none");
     setFilters(defaultFilters);
     setRestoreServiceScroll(false);
     setStudentQuery("");
@@ -188,7 +194,7 @@ export default function Site() {
         return;
       }
       setCan(a.canSetup);
-      setCanViewCrmOrders(a.canViewCrmOrders === true);
+      setCrmAccess(crmAccessFor(a));
       setUser(a.user);
       if (a.workspace) apply(a.workspace, null, generation);
       else if (a.user) await refresh();
@@ -242,13 +248,14 @@ export default function Site() {
       if (!usesTyai() || document.visibilityState !== "visible") return;
       const current = ++sequence;
       const allowed = await request<SiteAccess>("access")
-        .then(a => a.user?.id === user.id && a.canViewCrmOrders === true)
-        .catch(() => false);
-      if (current === sequence) setCanViewCrmOrders(allowed);
+        .then((a): CrmAccess => a.user?.id === user.id ? crmAccessFor(a) : "none")
+        .catch((): CrmAccess => "none");
+      if (current === sequence) setCrmAccess(allowed);
     };
-    const denied = () => {
+    const denied = (event: Event) => {
       sequence++;
-      setCanViewCrmOrders(false);
+      const pageOnly = (event as CustomEvent).detail === "page";
+      setCrmAccess(current => pageOnly && current !== "none" ? "import" : "none");
     };
     const focus = () => {
       if (document.visibilityState === "visible") {
@@ -286,8 +293,8 @@ export default function Site() {
     setMenu(false);
   }, []);
   const close = useCallback(() => setView(null), []);
-  const site = useMemo(() => user && ({ w, user, canViewCrmOrders, refresh, write, open, close, notice, go }),
-    [w, user, canViewCrmOrders, refresh, write, open, close, go]);
+  const site = useMemo(() => user && ({ w, user, canImportCrmOrders, refresh, write, open, close, notice, go }),
+    [w, user, canImportCrmOrders, refresh, write, open, close, go]);
   async function logout() {
     try {
       if (usesTyai()) {

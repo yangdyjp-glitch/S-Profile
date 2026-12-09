@@ -4,10 +4,10 @@ import { crmOrderCategories, studentNameKey, type CrmOrder, type CrmServiceType 
 import { ErrorBox, Field, request, useSite } from "./ui";
 
 export function useCrmOrderImport(studentId?: string) {
-  const { w, canViewCrmOrders, close } = useSite();
+  const { w, canImportCrmOrders, close } = useSite();
   const [selection, setSelection] = useState<{ order?: CrmOrder; archiveChoice?: string } | null>(null);
   const active = selection !== null, order = selection?.order;
-  const denied = active && !canViewCrmOrders;
+  const denied = active && !canImportCrmOrders;
   useEffect(() => { if (denied) close(); }, [denied, close]);
 
   const name = order ? studentNameKey(order.student_name) : "";
@@ -15,7 +15,7 @@ export function useCrmOrderImport(studentId?: string) {
   const archiveId = studentId || (matches.length === 1 ? matches[0].id : matches.find(s => s.id === selection?.archiveChoice)?.id) || "";
   const fixedName = studentId ? w.students.find(s => s.id === studentId)?.name ?? "" : undefined;
   return {
-    active, allowed: canViewCrmOrders, denied, order, matches, archiveId, fixedName,
+    active, allowed: canImportCrmOrders, denied, order, matches, archiveId, fixedName,
     ready: !!order && (matches.length < 2 || !!archiveId),
     start: () => setSelection(current => current ?? {}),
     stop: () => setSelection(null),

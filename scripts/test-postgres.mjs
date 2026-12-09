@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
+import { checkCrmOrderAccess } from "./test-crm-order-access.mjs";
 
 const scratch = await mkdtempDisposable(join(tmpdir(), "sprofile-pg-"));
 const data = join(scratch.path, "cluster");
@@ -124,6 +125,7 @@ try {
         env: { ...process.env, SPROFILE_TEST_PG_URL: url("sprofile_test_app", db) },
       });
       await checkRecentFeedback(url("sprofile_test_app", db));
+      if (mode === "fresh") await checkCrmOrderAccess(url("sprofile_test_owner", db), url("sprofile_test_app", db), scratch.path);
     }
   } finally {
     await admin.end();
