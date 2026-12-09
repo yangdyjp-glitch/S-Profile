@@ -4,6 +4,7 @@ import { phases, roles } from "../../lib/profile/model";
 import { RewardEditor } from "./editors";
 import { Empty, studentPath, useSite } from "./ui";
 import { PageHead, PageNav, SearchBox } from "./workbench";
+import { CountedFilterOption } from "./counted-filter-option";
 
 const rewardRoles = ["teacher", "manager"] as const;
 const pageSize = 24;
@@ -43,29 +44,29 @@ export default function RewardsPage() {
     );
   }, [w.services, w.students, w.catalogs]);
 
-  const months = useMemo(() => {
-    const options = new Set<string>();
-    for (const row of rows) {
-      for (const reward of row.rewards) {
-        if (reward.month) options.add(reward.month);
-      }
-    }
-    // Keep the selected month visible when its last entry moves to another month.
-    if (month && month !== "all") options.add(month);
-    return [...options].sort().reverse();
-  }, [rows, month]);
-
-  const filtered = useMemo(() => {
+  const { filtered, monthCounts } = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return rows.map((row) => {
+    const monthCounts = new Map<string, number>();
+    const filtered = rows.map((row) => {
       const studentMatches = row.studentName.toLowerCase().includes(term);
+      const periods = new Set<string>();
       const rewards = row.rewards.map((reward) => {
         const nameMatches = studentMatches || reward.recipient.toLowerCase().includes(term);
+        if (nameMatches) {
+          periods.add("all");
+          periods.add(reward.month);
+        }
         return { ...reward, matches: nameMatches && (month === "all" || reward.month === month) };
       });
+      // The table shows one row per service, even if both staff share a payroll month.
+      for (const period of periods) monthCounts.set(period, (monthCounts.get(period) ?? 0) + 1);
       return { ...row, rewards };
     }).filter((row) => row.rewards.some((reward) => reward.matches));
+    return { filtered, monthCounts };
   }, [rows, search, month]);
+  const months = [...monthCounts.keys()].filter(value => value && value !== "all").sort().reverse();
+  const monthOption = (value: string) => <CountedFilterOption key={value} value={value} selected={month} reset="all"
+    label={value === "all" ? "全部工资年月" : value || "工资年月未填写"} count={monthCounts.get(value) ?? 0} unit="份" />;
   const current = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)));
 
   return (
@@ -89,9 +90,10 @@ export default function RewardsPage() {
               setPage(1);
             }}
           >
-            <option value="all">全部工资年月</option>
-            <option value="">工资年月未填写</option>
-            {months.map((m) => <option key={m} value={m}>{m}</option>)}
+            {monthOption("all")}
+            {monthOption("")}
+            {month && month !== "all" && !monthCounts.has(month) && monthOption(month)}
+            {months.map(monthOption)}
           </select>
         </div>
         {filtered.length ? (

@@ -20,7 +20,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  catalogOptionLabel,
   choices,
   closureKinds,
   compareNewestEntry,
@@ -38,7 +37,6 @@ import {
   canSortWorkbench,
   defaultFilters,
   filterColumns,
-  isColumnFilter,
   isResultGroup,
   serviceSortLabels,
   showsWorkbenchProgress,
@@ -481,8 +479,8 @@ export function Workbench({
   const listFilters = useMemo(() => ({ ...activeFilters, q: query }), [activeFilters, query]);
   const admissions = useMemo(() => admissionsByService(w.applications), [w.applications]);
   const { rows, counts: filterCounts } = useMemo(() => workbenchList(w, listFilters, admissions), [w, listFilters, admissions]);
-  const columnOptions = useMemo(() => columnFilterOptions(w, listFilters, filterCounts), [w, listFilters, filterCounts]);
-  const columnHeading = (field: ColumnFilter) => (
+  const columnOptions = useMemo(() => columnFilterOptions(w.catalogs, listFilters, filterCounts), [w.catalogs, listFilters, filterCounts]);
+  const columnHeading = (field: Extract<ColumnFilter, ServiceSortField | "intake">) => (
     <span className="column-controls">
       {sortButton(field === "intake" ? "target" : field)}
       <ColumnFilterPicker field={field} value={f[field]} options={columnOptions[field]} change={value => set(field, value)} />
@@ -513,33 +511,11 @@ export function Workbench({
     nFilters = Object.entries(activeFilters).filter(
       ([k, v]) => !["phase", "q", "sort", "sortDirection"].includes(k) && v,
     ).length;
-  const column = (k: ColumnFilter) => ({ k, title: filterColumns[k].label });
-  const filters: {
-    k: Exclude<keyof Filters, "phase" | "q" | "sort" | "sortDirection">;
-    title: string;
-    items?: (string | string[])[];
-  }[] = !more ? [] : [
-    column("teacher"), column("manager"),
-    { k: "channel", title: "甲方渠道", items: w.catalogs
-      .filter(c => c.kind === "channel" && (!c.deleted || c.id === f.channel)).map(c => [c.id, catalogOptionLabel(c)]) },
-    column("project"),
-    ...(resultColumn ? [] : [column("status")]),
-    ...(showsWorkbenchProgress(f.phase) ? [
-      { k: "risk" as const, title: "潜在风险", items: choices.risk },
-      column("progress"),
-    ] : []),
-    { k: "location", title: "所在地", items: choices.location },
-    column("intake"),
-    ...(completed
-      ? [
-          {
-            k: "closure" as const,
-            title: "结单情况",
-            items: Object.entries(closureKinds),
-          },
-        ]
-      : []),
-  ];
+  const filters: ColumnFilter[] = ["teacher", "manager", "channel", "project"];
+  if (!resultColumn) filters.push("status");
+  if (showsWorkbenchProgress(f.phase)) filters.push("risk", "progress");
+  filters.push("location", "intake");
+  if (completed) filters.push("closure");
   return (
     <>
       <div className="phase-grid" role="group" aria-label="工作台服务分类">
@@ -606,8 +582,8 @@ export function Workbench({
         </header>
         {more && (
           <div className="filter-box" id="service-filters">
-            {filters.map(({ k, title, items }) => (
-              <Field label={title} key={k}>
+            {filters.map(k => (
+              <Field label={filterColumns[k].label} key={k}>
                 <select
                   name={k}
                   value={f[k]}
@@ -615,13 +591,7 @@ export function Workbench({
                   data-progress={k === "progress" && f[k] ? f[k] : undefined}
                   data-project-level={k === "project" ? projectLevel(names.get(f[k])) : undefined}
                 >
-                  {isColumnFilter(k) ? <CountedOptions field={k} options={columnOptions[k]} /> : <>
-                    <option value="">全部</option>
-                    {items?.map(o => {
-                      const [v, label] = typeof o === "string" ? [o, o] : o;
-                      return <option value={v} key={v}>{label}</option>;
-                    })}
-                  </>}
+                  <CountedOptions field={k} options={columnOptions[k]} selected={f[k]} />
                 </select>
               </Field>
             ))}

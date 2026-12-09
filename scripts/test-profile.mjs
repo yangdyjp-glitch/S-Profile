@@ -11,6 +11,7 @@ import { languageStatus, upcomingIntakes } from "../lib/profile/model.ts";
 import { findStudentServices, studentList } from "../lib/profile/student-list.ts";
 import "./test-statistics.mjs";
 import "./test-workbench-filters.mjs";
+import "./test-counted-filter-menus.mjs";
 import "./test-student-signing-period.mjs";
 import "./test-student-institutions.mjs";
 import { checkInstitutionEditing } from "./test-institution-editing.mjs";

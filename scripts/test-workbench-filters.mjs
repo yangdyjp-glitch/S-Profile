@@ -8,13 +8,15 @@ const service = (id, studentId, fields = {}) => ({
 });
 const w = {
   ...emptyWorkspace,
-  students: [student("甲", "m1"), student("乙", "m2"), student("丙", "")],
+  students: [student("甲", "m1"), { ...student("乙", "m2"), location: "中国" }, { ...student("丙", ""), location: "" }],
   services: [
-    service("a", "甲", { teacher: "t1", status: "当期申请", progress: "发邮件中",
+    service("a", "甲", { teacher: "t1", channel: "x", status: "当期申请", progress: "发邮件中",
       projects: ["p1", "p2", "p1"], targets: ["2027-04", "2027-10", "2027-04"] }),
-    service("b", "甲", { teacher: "t1", status: "延期", projects: ["p2"], targets: ["2027-10"], risk: "时间风险" }),
-    service("c", "乙", { teacher: "t2", status: "当期申请", progress: "发邮件中", projects: ["p1"], targets: ["2027-04"] }),
-    service("d", "丙"), service("paused", "甲", { phase: "paused" }), service("admitted", "甲"),
+    service("b", "甲", { teacher: "t1", channel: "x", status: "延期", projects: ["p2"], targets: ["2027-10"], risk: "时间风险" }),
+    service("c", "乙", { teacher: "t2", channel: "y", status: "当期申请", progress: "发邮件中", projects: ["p1"], targets: ["2027-04"] }),
+    service("d", "丙"), service("paused", "甲", { phase: "paused", targets: ["2024-04"] }), service("admitted", "甲"),
+    service("closed", "甲", { phase: "completed", closures: [{ kind: "closed_other", undone: true }, { kind: "refund" }] }),
+    service("unspecified", "丙", { phase: "completed" }),
     service("teaching", "甲", { serviceType: "teaching" }),
   ],
   applications: [{ serviceId: "admitted", admitted: true, voided: false }, { serviceId: "d", admitted: true, voided: true }],
@@ -37,9 +39,25 @@ assert.equal(empty.rows.length, 0);
 assert.equal(empty.counts.manager.byValue.get("m2"), 1);
 assert.equal(empty.counts.teacher.byValue.get("t1"), 2);
 assert.equal(empty.counts.project.total, 0);
-for (const key of columnFilterKeys) {
-  const ids = run({ [key]: "none" }).rows.map(s => s.id).sort();
-  assert.deepEqual(ids, key === "progress" ? ["b", "d"] : ["d"]);
+const missingInProgress = { status: ["d"], intake: ["d"], project: ["d"], teacher: ["d"], manager: ["d"],
+  progress: ["b", "d"], channel: ["d"], risk: ["a", "c", "d"], location: ["d"] };
+for (const [key, expected] of Object.entries(missingInProgress)) {
+  assert.deepEqual(run({ [key]: "none" }).rows.map(s => s.id).sort(), expected);
+}
+assert.deepEqual(Object.fromEntries(run({ phase: "completed" }).counts.closure.byValue), { refund: 1, none: 1 });
+assert.deepEqual(run({ phase: "completed", closure: "none" }).rows.map(s => s.id), ["unspecified"]);
+assert.equal(base.counts.intake.byValue.has("2024-04"), false);
+assert.deepEqual([...run({ teacher: "t2" }).counts.intake.byValue.keys()], ["2027-04"]);
+for (const filters of [{}, { channel: "x", location: "日本" }, { teacher: "t2", risk: "时间风险" },
+  { q: "面谈安排" }, { phase: "paused" }, { phase: "completed", closure: "refund" }]) {
+  for (const key of columnFilterKeys) {
+    const counts = run(filters).counts[key];
+    assert.equal(counts.total, run({ ...filters, [key]: "" }).rows.length, key);
+    for (const [value, n] of counts.byValue) {
+      assert(n > 0);
+      assert.equal(n, run({ ...filters, [key]: value }).rows.length, key + "/" + value);
+    }
+  }
 }
 assert.equal(run({ q: "面谈安排", risk: "时间风险" }).counts.manager.total, 1);
 assert.equal(run({ q: "面谈安排", teacher: "t2" }).counts.teacher.byValue.get("t1"), 1);

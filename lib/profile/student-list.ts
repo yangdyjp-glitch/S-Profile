@@ -105,19 +105,19 @@ export function studentList(
   const rows: StudentListRow[] = [], years = new Set<string>();
   const counts = new Map<string, number>(), institutionCounts = new Map<string, number>();
   const count = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
-  // Keep the selected year available if the last matching archive is edited while this list is open.
-  if (orderPeriod && orderPeriod !== missingOrderMonth) years.add(orderPeriod.slice(0, 4));
   for (const row of students) {
     const month = isYearMonth(row.orderMonth) ? row.orderMonth : missingOrderMonth;
     const year = month === missingOrderMonth ? "" : month.slice(0, 4);
-    if (year) years.add(year);
     if (term && !nameMatches(row) && !entryMatches.has(row.id)) continue;
     const matchesPeriod = !orderPeriod || orderPeriod === month || orderPeriod === year;
     const matchesInstitution = !institution || (institution === missingInstitution
       ? row.institutionIds.size === 0 : row.institutionIds.has(institution));
     if (matchesInstitution) {
       count(counts, "");
-      if (year) count(counts, year);
+      if (year) {
+        years.add(year);
+        count(counts, year);
+      }
       count(counts, month);
     }
     if (matchesPeriod) {

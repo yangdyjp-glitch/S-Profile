@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+import { columnFilterKeys, defaultFilters } from "../lib/profile/list.ts";
+
+const server = await createServer({ configFile: false, appType: "custom", logLevel: "error",
+  server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } });
+try {
+  const { columnFilterOptions, CountedOptions, OrderPeriodPicker, InstitutionPicker } =
+    await server.ssrLoadModule("/components/profile/workbench-filters.tsx");
+  const menu = (component, props) => renderToStaticMarkup(h(component, { change() {}, ...props }));
+  const visible = html => [...html.matchAll(/<option\b([^>]*)>([^<]*)<\/option>/g)]
+    .filter(([, attrs]) => !attrs.includes("hidden")).map(([, , label]) => label);
+  const ids = { status: "延期", intake: "2027-04", project: "p", teacher: "t", manager: "m", progress: "发邮件中",
+    channel: "c", risk: "语言风险", location: "中国", closure: "refund" };
+  const catalogs = ["project", "teacher", "manager", "channel"].flatMap(kind => [
+    { kind, id: ids[kind], name: "在用" }, { kind, id: kind + "-unused", name: "闲置" },
+  ]);
+  const counts = Object.fromEntries(columnFilterKeys.map(k => [k, { total: 2, byValue: new Map([[ids[k], 2]]) }]));
+  const selected = { ...defaultFilters, intake: "2024-04" };
+  const options = columnFilterOptions(catalogs, selected, counts);
+  for (const field of columnFilterKeys) {
+    const html = menu(CountedOptions, { field, options: options[field], selected: selected[field] });
+    const labels = visible(html);
+    assert.equal(labels.length, 2, field);
+    assert.equal(labels[0], "全部（2）");
+    assert.match(labels[1], /（2）$/);
+    assert(!html.includes("闲置") && !html.includes("（0）"));
+    if (field === "intake") {
+      assert.deepEqual(labels, ["全部（2）", "2027-04（2）"]);
+      assert.match(html, /<option value="2024-04"[^>]*hidden[^>]*disabled/);
+    }
+  }
+  const periods = menu(OrderPeriodPicker, { value: "2024-04", years: ["2026"],
+    counts: new Map([["", 3], ["none", 1], ["2026", 2], ["2026-06", 2]]) });
+  assert.deepEqual(visible(periods), ["全部（3人）", "签单年月待补（1人）", "2026年全年（2人）", "2026年6月（2人）"]);
+  assert(!periods.includes("2026年7月") && !periods.includes("2024年 · 按月"));
+  const names = new Map([["a", "甲"], ["b", "乙"], ["c", "丙"]]);
+  assert.deepEqual(visible(menu(InstitutionPicker, { value: "b", names, counts: new Map([["", 1], ["a", 1]]) })),
+    ["全部（1人）", "甲（1人）"]);
+  const empty = menu(InstitutionPicker, { value: "b", names, counts: new Map() });
+  assert.deepEqual(visible(empty), ["全部"]);
+  assert(!empty.includes("<optgroup"));
+  assert.match(empty, /<option value="b"[^>]*hidden[^>]*disabled[^>]*selected/);
+} finally {
+  await server.close();
+}

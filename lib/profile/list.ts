@@ -44,6 +44,10 @@ export const filterColumns = {
   teacher: { label: "教务", missing: "待分配" },
   manager: { label: "学管", missing: "待分配" },
   progress: { label: "申请进度", missing: "待补" },
+  channel: { label: "甲方渠道", missing: "渠道待补" },
+  risk: { label: "潜在风险", missing: "风险待补" },
+  location: { label: "所在地", missing: "所在地待补" },
+  closure: { label: "结单情况", missing: "结单情况待补" },
 } as const;
 export type ColumnFilter = keyof typeof filterColumns;
 export const columnFilterKeys = Object.keys(filterColumns) as ColumnFilter[];
@@ -163,12 +167,13 @@ export function workbenchList(w: Workspace, filters: Filters, admissions = admis
     const st = students.get(s.studentId);
     if (!st || s.serviceType === "teaching" || workbenchGroup(s, admissions) !== f.phase) continue;
     if (term && !st.name.toLowerCase().includes(term) && !matching.has(s.id)) continue;
-    if ((f.channel && s.channel !== f.channel) || (f.risk && s.risk !== f.risk)
-      || (f.location && st.location !== f.location) || (f.closure && currentClosure(s)?.kind !== f.closure)) continue;
     const values = {
       status: [s.status || missingFilterValue], intake: distinctFilterValues(s.targets),
       project: distinctFilterValues(s.projects), teacher: [s.teacher || missingFilterValue],
       manager: [st.manager || missingFilterValue], progress: [s.progress || missingFilterValue],
+      channel: [s.channel || missingFilterValue], risk: [s.risk || missingFilterValue],
+      location: [st.location || missingFilterValue],
+      closure: [(f.phase === "completed" ? currentClosure(s)?.kind : "") || missingFilterValue],
     };
     const mismatches = columnFilterKeys.filter(key => f[key] && !values[key].includes(f[key]));
     if (mismatches.length > 1) continue;

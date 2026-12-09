@@ -44,6 +44,7 @@ import { PageHead } from "./workbench";
 import { TeachingDetail, TeachingEditor } from "./teaching";
 import { ProjectNames } from "./project-names";
 import { DetailFields, DetailValue, detailControlId, editableFact } from "./detail-fields";
+import { CountedFilterOption } from "./counted-filter-option";
 function intakeMonths(months: string[], fallback = "待补") {
   return months.length ? months.map((month, i) => (
     <span className="intake-month" key={i}>{month}{i + 1 < months.length && "、"}</span>
@@ -70,9 +71,16 @@ function Timeline({
   const entries = useMemo(() => newestEntries(
     w.entries.filter((e) => e.studentId === st.id && (!e.serviceId || e.serviceId === serviceId) && e.kind === kind && !e.voided),
   ), [w.entries, st.id, serviceId, kind]);
-  const months = useMemo(() =>
-    [...new Set(entries.map((e) => e.date.slice(0, 7) || "unknown"))].sort().reverse(),
-  [entries]);
+  const monthCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of entries) {
+      const month = entry.date.slice(0, 7) || "unknown";
+      counts.set(month, (counts.get(month) ?? 0) + 1);
+    }
+    return counts;
+  }, [entries]);
+  const monthOption = (month: string) => <CountedFilterOption key={month} value={month} selected={filter} unit="条"
+    label={month === "unknown" ? "日期待确认" : month || "全部年月"} count={month ? monthCounts.get(month) ?? 0 : entries.length} />;
   const shown = useMemo(() => filter
     ? entries.filter((e) => (e.date.slice(0, 7) || "unknown") === filter)
     : entries, [entries, filter]);
@@ -96,12 +104,9 @@ function Timeline({
           value={filter}
           onChange={(e) => { setFilter(e.target.value); setLimit(timelinePageSize); }}
         >
-          <option value="">全部年月</option>
-          {months.map((m) => (
-            <option key={m} value={m}>
-              {m === "unknown" ? "日期待确认" : m}
-            </option>
-          ))}
+          {monthOption("")}
+          {filter && !monthCounts.has(filter) && monthOption(filter)}
+          {[...monthCounts.keys()].sort().reverse().map(monthOption)}
         </select>
       }
     >
