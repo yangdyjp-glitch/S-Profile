@@ -597,6 +597,53 @@ summary:hover {
   letter-spacing: 0.12em;
   color: var(--muted);
 }
+.global-student-search {
+  position: relative;
+  flex: none;
+  margin: 0 12px 10px;
+}
+.global-student-results {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 5px);
+  left: 0;
+  width: min(22rem, calc(100vw - 24px));
+  padding: 4px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  box-shadow: 0 8px 26px rgb(24 55 82 / 14%);
+}
+.global-student-results ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(54dvh, 26rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.global-student-results li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 12px;
+  padding: 7px 10px;
+  border-radius: var(--control-radius);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.global-student-results li:hover,
+.global-student-results li[aria-selected="true"] {
+  background: var(--tint);
+}
+.global-student-results small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+.global-student-results p {
+  padding: 8px 10px;
+  color: var(--muted);
+}
 .avatar,
 .record-icon,
 .history-icon {

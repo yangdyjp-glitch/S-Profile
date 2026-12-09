@@ -28,6 +28,7 @@ import { Accounts, CatalogPage } from "./admin";
 import { StudentDetail } from "./detail";
 import { TeachingWorkbench } from "./teaching";
 import { CrmOrders } from "./crm-orders";
+import { GlobalStudentSearch } from "./global-student-search";
 import { PasswordEditor } from "./editors";
 import { Login } from "./login";
 import {
@@ -335,6 +336,7 @@ export default function Site() {
               <X size={18} />
             </button>
           </div>
+          {loaded && <GlobalStudentSearch />}
           <nav aria-label="主导航">
             {nav
               .filter((n) => n.key !== "accounts" || user.role === "admin")

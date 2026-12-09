@@ -573,7 +573,7 @@ export function Workbench({
           <SearchBox
             value={f.q}
             change={(v) => set("q", v)}
-            placeholder="搜索学生姓名或记录正文"
+            placeholder="筛选本分类姓名或记录正文"
           />
           <button
             className={"btn filter-toggle" + (more || nFilters ? " highlight" : "")}

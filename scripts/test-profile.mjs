@@ -8,7 +8,7 @@ import ExcelJS from "exceljs";
 import { Miniflare } from "miniflare";
 import { mergeWorkspace } from "../lib/profile/sync.ts";
 import { languageStatus, upcomingIntakes } from "../lib/profile/model.ts";
-import { studentListRows } from "../lib/profile/student-list.ts";
+import { findStudentServices, studentListRows } from "../lib/profile/student-list.ts";
 import "./test-statistics.mjs";
 import { cleanStoredEntry, withoutRepeatedEntryDate } from "../lib/profile/entry-text.mjs";
 
@@ -71,6 +71,22 @@ assert.equal(upcomingIntakes(new Date("2026-09-30T15:00:00Z"))[0], "2027-04");
   const tied = [{ ...students[0], id: "d" }, students[0], { ...students[1], serviceCount: 10 }];
   assert.equal(ids(studentListRows(tied, "", new Set(), { field: "serviceCount", direction: "descending" })), "acd");
   assert.equal(ids(students), "cab");
+}
+{
+  const students = [
+    { id: "archive", name: "林安安" }, { id: "lin", name: "⭐林 安" }, { id: "other", name: "陈林安" },
+    { id: "english", name: "Ａｌｅｘ Lee" },
+  ];
+  const services = [
+    { id: "finished", studentId: "lin", phase: "completed", updatedAt: "2025-02" },
+    { id: "teaching", studentId: "lin", serviceType: "teaching", phase: "progress", updatedAt: "2026-09" },
+    { id: "paused", studentId: "other", phase: "paused", updatedAt: "2026-11" },
+  ];
+  const hits = query => findStudentServices(students, services, query).map(r => r.service?.id ?? r.student.id);
+  assert.deepEqual(hits("林 安"), ["teaching", "finished", "archive", "paused"]);
+  assert.deepEqual(hits("alex"), ["english"]);
+  assert.deepEqual(hits("不存在"), []);
+  assert.deepEqual(hits(" ⭐️ "), []);
 }
 const railway = process.argv.includes("--railway");
 const runtime = railway

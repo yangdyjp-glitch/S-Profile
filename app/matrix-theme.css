@@ -57,7 +57,7 @@
   --phase-ink: #355e91;
   --phase-bg: #e2edfc;
 }
-.phase-card.admitted {
+:is(.phase-card, .stage-pill).admitted {
   --phase-ink: #176442;
   --phase-bg: #e4f4eb;
 }

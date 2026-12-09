@@ -133,7 +133,7 @@ export function TeachingWorkbench() {
     <section className="panel"><div className="section-pad actions"><div className="segmented">
       {[["progress","正在授课"],["completed","结束授课"]].map(([v,label]) => <button key={v} className={phase===v?"selected":""}
         onClick={() => setPhase(v)}>{label}</button>)}</div>
-      <input className="compact" aria-label="按学生姓名搜索" placeholder="搜索学生姓名" value={q} onChange={e=>setQ(e.target.value)} /></div>
+      <input className="compact" aria-label="筛选本分类学生姓名" placeholder="筛选本分类学生姓名" value={q} onChange={e=>setQ(e.target.value)} /></div>
     {rows.length ? <div className="table-scroll"><table className="data-table"><thead><tr>
       {["学生姓名","授课总时长","已授课时长","剩余时长","最近授课总结"].map(h=><th key={h}>{h}</th>)}</tr></thead>
     <tbody>{rows.map(({s,name}) => { const t=s.teaching!, used=taughtMinutes(t), latest=lessonsOf(s)[0]; return <tr key={s.id}>
