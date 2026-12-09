@@ -159,6 +159,15 @@ export interface Reward {
   month: string;
   confirmed: boolean;
 }
+export interface PerformanceReview {
+  status: "pending" | "included" | "excluded" | "legacy";
+  endedAt: string;
+  handledAt?: string;
+  handledBy?: string;
+  defaultMonth?: string;
+  reason?: string;
+  adjustment?: { at: string; by: string; reason: string };
+}
 export interface Service extends Row {
   tailPayment?: ManualTailState;
   serviceType?: "application" | "teaching";
@@ -182,6 +191,7 @@ export interface Service extends Row {
   pauses: Pause[];
   closures: Closure[];
   rewards: Partial<Record<keyof typeof roles, Reward>>;
+  performance?: PerformanceReview;
   missing?: string[];
 }
 export interface Application extends Row {
@@ -398,6 +408,7 @@ export const labels: Record<string, string> = {
   pauses: "暂停记录",
   closures: "结案记录",
   rewards: "奖励结算",
+  performance: "绩效办理",
   school: "学校名称",
   project: "实际项目",
   program: "具体项目名称",

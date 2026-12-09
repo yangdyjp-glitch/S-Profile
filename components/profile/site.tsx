@@ -30,6 +30,7 @@ import { TeachingWorkbench } from "./teaching";
 import { CrmOrders } from "./crm-orders";
 import { GlobalStudentSearch } from "./global-student-search";
 import { TailPaymentsProvider, TailReminder, type TailNotice } from "./tail-payments";
+import { PerformancePrompt } from "./performance";
 import { PasswordEditor } from "./editors";
 import { Login } from "./login";
 import {
@@ -87,6 +88,9 @@ export default function Site() {
     [profile, setProfile] = useState(false);
   const accountMenu = useRef<HTMLDivElement>(null);
   const [tailNotice, setTailNotice] = useState<TailNotice | null>(null);
+  const [performanceNotice, setPerformanceNotice] = useState("");
+  const promptService = performanceNotice ? w.services.find(s => s.id === performanceNotice) : undefined;
+  const dismissPerformance = useCallback(() => setPerformanceNotice(""), []);
   const lastTailKey = useRef("");
   const dismissTail = useCallback(() => setTailNotice(null), []);
   const serviceListScrollRef = useRef({ top: 0, left: 0 });
@@ -171,6 +175,7 @@ export default function Site() {
       && typeof result.serviceId === "string" && lastTailKey.current !== key) {
       lastTailKey.current = key;
       setTailNotice({ key, serviceId: result.serviceId, event: result.tailEvent });
+      if (result.performancePending === true) setPerformanceNotice(result.serviceId);
     }
     return result;
   }, [apply, refresh]);
@@ -184,6 +189,7 @@ export default function Site() {
     setLoaded(false);
     setView(null);
     setTailNotice(null);
+    setPerformanceNotice("");
     lastTailKey.current = "";
     setMenu(false);
     setProfile(false);
@@ -508,7 +514,8 @@ export default function Site() {
         </div>
       </div>
       {view && !blockedOrderRoute && <Dialog view={view} close={() => setView(null)} />}{" "}
-      {tailNotice && <TailReminder item={tailNotice} dismiss={dismissTail} />}
+      {!view && promptService && <PerformancePrompt key={promptService.id} s={promptService} dismiss={dismissPerformance} />}
+      {!view && !promptService && tailNotice && <TailReminder item={tailNotice} dismiss={dismissTail} />}
       {toast && (
         <div role="status" className="toast">
           {toast}

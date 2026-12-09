@@ -51,6 +51,7 @@ import {
 import { institutionFilterLabel, orderPeriodLabel, studentArchiveData, studentColumns, studentList, studentNameOrder, type StudentSort } from "../../lib/profile/student-list";
 import { Empty, ErrorBox, Field, request, studentPath, useSite } from "./ui";
 import { TailBadge } from "./tail-payments";
+import { PerformanceBadge } from "./performance";
 import { InstitutionCell, institutionChoices } from "./institution-cell";
 import { ActionEditor, EntryEditor, SchoolEditor, ServiceEditor, StudentEditor, type EntryDraft, type ServiceListField } from "./editors";
 import { projectLevel, ProjectNames } from "./project-names";
@@ -403,6 +404,10 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
             ) : (
               <span className="tag">待补</span>
             )}
+            <div className="result-performance"><PerformanceBadge s={s} />
+              {group === "admitted" && s.phase !== "completed" && <button type="button" className="link"
+                onClick={() => open("完成服务 · " + st.name, <ActionEditor s={s} action="close" defaultKind="admission" />)}>完成服务</button>}
+            </div>
           </td>
         )}
         {result && <td className="tail-col"><TailBadge service={s} /></td>}

@@ -20,6 +20,8 @@ import {
   phases,
   serviceLabel,
   retiredProgress,
+  roles,
+  timeLabel,
   upcomingIntakes,
   type Account,
   type Catalog,
@@ -199,9 +201,11 @@ export function FormShell({
   children,
   save,
   submit = "保存",
+  cancelLabel = "取消",
   unchanged = false,
   successMessage = "已保存",
   sources = [],
+  onReload,
   after,
   onDismiss,
   onCancel,
@@ -209,9 +213,11 @@ export function FormShell({
   children: ReactNode | ((busy: boolean) => ReactNode);
   save: (versions: Values, key: string, write: WorkspaceWrite) => Promise<any>;
   submit?: string;
+  cancelLabel?: string;
   unchanged?: boolean;
   successMessage?: string;
   sources?: { path: string; row: Values; key: string }[];
+  onReload?: (rows: Values[]) => void;
   after?: (r: any) => void;
   onDismiss?: () => void;
   onCancel?: () => void;
@@ -288,6 +294,7 @@ export function FormShell({
               className="btn"
               type="button"
               onClick={() => {
+                if (onReload) { onReload(latest); return; }
                 setVersions(
                   Object.fromEntries(
                     latest.map((r, i) => [sources[i].key, r.version]),
@@ -297,14 +304,14 @@ export function FormShell({
                 setError("");
               }}
             >
-              已核对，使用最新版本继续编辑
+              {onReload ? "载入最新记录" : "已核对，使用最新版本继续编辑"}
             </button>
           </div>
         )}
       </div>
       <footer className="dialog-foot">
         <button type="button" className="btn" onClick={onCancel ?? dismiss}>
-          取消
+          {cancelLabel}
         </button>
         <button className="btn primary" disabled={busy || !!latest || unchanged}>
           {busy ? (
@@ -331,6 +338,20 @@ export function display(v: unknown, items: Catalog[]): string {
   );
 }
 export function displayField(key: string, value: unknown, w: Workspace): ReactNode {
+  if (key === "performance") {
+    const p = value as import("../../lib/profile/model").PerformanceReview | undefined;
+    if (!p) return "未登记";
+    return [{ pending: "绩效待确认", included: "已计入工资", excluded: "未登记部分不计绩效", legacy: "历史记录" }[p.status],
+      p.handledBy, p.handledAt && timeLabel(p.handledAt), p.defaultMonth && ("办理当月 " + p.defaultMonth), p.reason,
+      p.adjustment && ("更正 · " + p.adjustment.by + " · " + timeLabel(p.adjustment.at) + " · " + p.adjustment.reason)].filter(Boolean).join(" · ");
+  }
+  if (key === "rewards") {
+    const records = value as import("../../lib/profile/model").Service["rewards"] | undefined;
+    return (["teacher", "manager"] as const).flatMap(role => {
+      const r = records?.[role];
+      return r ? [roles[role] + " " + labelOf(w.catalogs, r.recipient) + " · " + (r.month || "工资月未登记")] : [];
+    }).join(" / ") || "未登记";
+  }
   if (key === "tailPayment") return isManualTail(value) ? manualTailLabels[value] : "待核对";
   if (key === "serviceId") {
     if (!value) return "未关联";

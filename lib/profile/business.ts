@@ -7,7 +7,6 @@ import {
   emptyStudent,
   entryKinds,
   phases,
-  roles,
   tokyoDay,
 } from "./model";
 import type {
@@ -27,7 +26,6 @@ import {
   fail,
   fields,
   id,
-  month,
   Problem,
   reference,
   required,
@@ -44,9 +42,11 @@ import { all, bump, catalogItem, expect, meta, one, record, serviceEditContext, 
 import { editTeaching, teachingHours } from "./teaching";
 import { consumePendingInstitution, editInstitution } from "./institution-store";
 import type { TailEvent } from "./tail-payment";
+import { startPerformanceReview } from "./performance";
+import { handlePerformance } from "./performance-store";
 export interface Plan {
   sql: D1PreparedStatement[];
-  result: { id: string; studentId?: string; serviceId?: string; tailEvent?: TailEvent };
+  result: { id: string; studentId?: string; serviceId?: string; tailEvent?: TailEvent; performancePending?: true };
 }
 const object = (v: unknown): Input =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Input) : {};
@@ -167,6 +167,7 @@ export function transition(
         },
       ];
       s.phase = "completed";
+      startPerformanceReview(s, at);
       return "结案 · " + closureKinds[kind];
     }
     case "reopen": {
@@ -176,6 +177,7 @@ export function transition(
       s.status = c.status || (s.phase === "paused" ? "暂停中" : "");
       if (!s.status) s.missing = [...new Set([...(s.missing || []), "status"])];
       s.closures = s.closures.map((v) => (v === c ? { ...c, undone: at } : v));
+      if (s.performance?.status === "pending") delete s.performance;
       return "撤回误结案";
     }
     default:
@@ -315,7 +317,8 @@ export async function business(
         ),
       );
     const tailEvent = apps.some(a => a.admitted && !a.voided) ? "admitted" : s.phase === "completed" ? "closed" : undefined;
-    return { sql, result: { id: s.id, studentId: st.id, serviceId: s.id, ...(tailEvent && { tailEvent }) } };
+    return { sql, result: { id: s.id, studentId: st.id, serviceId: s.id, ...(tailEvent && { tailEvent }),
+      ...(s.performance?.status === "pending" && { performancePending: true as const }) } };
   }
   if ((section === "services" && key) || section === "applications") {
     const oldApp =
@@ -371,19 +374,12 @@ export async function business(
     }
     if (child === "actions") {
       action = transition(s, arg, input, apps, actor);
+    } else if (child === "performance" && p.length === 3 && method === "PUT") {
+      action = handlePerformance(s, list, input, actor);
+      return { sql: record(db, "services", old, s, actor, action, s.studentId, s.id),
+        result: { id: s.id, serviceId: s.id } };
     } else if (child === "rewards") {
-      if (!Object.hasOwn(roles, arg)) fail("role", "无效的奖励角色");
-      const role = arg as keyof typeof roles,
-        recipient = string(input.recipient),
-        payroll = string(input.month);
-      if (!recipient) fail("recipient", "请选择要确认的奖励归属人");
-      reference(list, role, recipient, role, s.rewards[role]?.recipient);
-      if (payroll && !month(payroll)) fail("month", "请填写有效的工资年月");
-      s.rewards = {
-        ...s.rewards,
-        [role]: { recipient, month: payroll, confirmed: true },
-      };
-      action = "确认" + roles[role] + "奖励归属";
+      fail("performance", "请刷新页面，使用「绩效确认」统一办理教务和学管的奖励");
     } else if (!child && method === "PATCH") {
       Object.assign(s, fields(emptyService, input, old), {
         version: old.version + 1,
@@ -407,7 +403,8 @@ export async function business(
     validateService(s, list, apps, old);
     sql.push(...record(db, "services", old, s, actor, action, s.studentId, s.id));
     return { sql, result: { id: s.id, serviceId: s.id,
-      ...(child === "actions" && arg === "close" && { tailEvent: "closed" as const }) } };
+      ...(child === "actions" && arg === "close" && { tailEvent: "closed" as const,
+        ...(s.performance?.status === "pending" && { performancePending: true as const }) }) } };
   }
   if (
     (section === "students" && child === "entries") ||

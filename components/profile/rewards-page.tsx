@@ -1,162 +1,63 @@
 "use client";
 import { useMemo, useState } from "react";
-import { phases, roles } from "../../lib/profile/model";
-import { RewardEditor } from "./editors";
+import { roles } from "../../lib/profile/model";
+import { payrollList, payrollRows } from "../../lib/profile/payroll-list";
+import { performanceLabels } from "../../lib/profile/performance";
+import { CountedFilterOption } from "./counted-filter-option";
+import { PerformanceActions, PerformanceBadge } from "./performance";
 import { Empty, studentPath, useSite } from "./ui";
 import { PageHead, PageNav, SearchBox } from "./workbench";
-import { CountedFilterOption } from "./counted-filter-option";
 
-const rewardRoles = ["teacher", "manager"] as const;
 const pageSize = 24;
-const byName = new Intl.Collator("zh-CN");
-
 export default function RewardsPage() {
-  const { w, open, go } = useSite();
-  const [search, setSearch] = useState("");
-  const [month, setMonth] = useState("all");
+  const { w, go } = useSite();
+  const [search, setSearch] = useState(""), [month, setMonth] = useState("all"), [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
-
-  const rows = useMemo(() => {
-    const students = new Map(w.students.map((s) => [s.id, s]));
-    const names = new Map(w.catalogs.map((c) => [c.id, c.name]));
-    return w.services.filter(service => service.serviceType !== "teaching").map((service) => {
-      const student = students.get(service.studentId);
-      const rewards = rewardRoles.map((role) => {
-        const saved = service.rewards[role];
-        const assigned = role === "teacher" ? service.teacher : student?.manager;
-        const recipientId = saved?.recipient || assigned;
-        return {
-          role,
-          recipient: names.get(recipientId || "") || "",
-          otherAssignee: recipientId !== assigned ? names.get(assigned || "") || "待分配" : "",
-          confirmed: saved?.confirmed,
-          month: saved?.month || "",
-        };
-      });
-      return {
-        service,
-        studentName: student?.name || "姓名待补",
-        projects: service.projects.map((id) => names.get(id) || "项目待补").join("、"),
-        rewards,
-      };
-    }).sort((a, b) =>
-      byName.compare(a.studentName, b.studentName) || a.service.id.localeCompare(b.service.id)
-    );
-  }, [w.services, w.students, w.catalogs]);
-
-  const { filtered, monthCounts } = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    const monthCounts = new Map<string, number>();
-    const filtered = rows.map((row) => {
-      const studentMatches = row.studentName.toLowerCase().includes(term);
-      const periods = new Set<string>();
-      const rewards = row.rewards.map((reward) => {
-        const nameMatches = studentMatches || reward.recipient.toLowerCase().includes(term);
-        if (nameMatches) {
-          periods.add("all");
-          periods.add(reward.month);
-        }
-        return { ...reward, matches: nameMatches && (month === "all" || reward.month === month) };
-      });
-      // The table shows one row per service, even if both staff share a payroll month.
-      for (const period of periods) monthCounts.set(period, (monthCounts.get(period) ?? 0) + 1);
-      return { ...row, rewards };
-    }).filter((row) => row.rewards.some((reward) => reward.matches));
-    return { filtered, monthCounts };
-  }, [rows, search, month]);
-  const months = [...monthCounts.keys()].filter(value => value && value !== "all").sort().reverse();
+  const all = useMemo(() => payrollRows(w), [w]);
+  const { rows, monthCounts, statusCounts, summary } = useMemo(() => payrollList(all, search, status, month), [all, search, status, month]);
+  const current = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
+  const months = [...monthCounts.keys()].filter(k => k && k !== "all").sort().reverse();
   const monthOption = (value: string) => <CountedFilterOption key={value} value={value} selected={month} reset="all"
-    label={value === "all" ? "全部工资年月" : value || "工资年月未填写"} count={monthCounts.get(value) ?? 0} unit="份" />;
-  const current = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)));
-
-  return (
-    <>
-      <PageHead title="奖励结算" />
-      <section className="panel" aria-label="奖励结算明细">
-        <div className="toolbar rewards-toolbar">
-          <SearchBox
-            placeholder="搜索学生姓名或奖励归属人"
-            value={search}
-            change={(value) => {
-              setSearch(value);
-              setPage(1);
-            }}
-          />
-          <select
-            aria-label="按计入工资年月筛选"
-            value={month}
-            onChange={(e) => {
-              setMonth(e.target.value);
-              setPage(1);
-            }}
-          >
-            {monthOption("all")}
-            {monthOption("")}
-            {month && month !== "all" && !monthCounts.has(month) && monthOption(month)}
-            {months.map(monthOption)}
-          </select>
-        </div>
-        {filtered.length ? (
-          <div className="table-scroll">
-            <table className="data-table rewards-table" aria-label="各服务的奖励归属和工资年月">
-              <thead>
-                <tr>
-                  <th scope="col">学生与服务</th>
-                  {rewardRoles.map((role) => <th key={role} scope="col">{roles[role]}奖励</th>)}
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.slice((current - 1) * pageSize, current * pageSize).map(({ service, studentName, projects, rewards }) => (
-                  <tr key={service.id}>
-                    <td>
-                      <div className="actions">
-                        <button className="row-name" onClick={() => go(studentPath(service.studentId, service.id))}>{studentName}</button>
-                        <span className={"stage-pill " + service.phase}>{phases[service.phase]}</span>
-                      </div>
-                      <small>{projects || "合同项目待补"}{service.major && " · " + service.major}</small>
-                      {service.targets.length > 0 && <small>{service.targets.join("、")}</small>}
-                    </td>
-                    {rewards.map((reward) => {
-                      const role = reward.role;
-                      const title = roles[role] + "奖励";
-                      return (
-                        <td key={role}>
-                          <span className="reward-role-label" aria-hidden="true">{title}</span>
-                          {reward.matches ? (
-                            <>
-                              <div className="reward-recipient">
-                                <strong>{reward.recipient || "待分配"}</strong>
-                                <span className={"tag " + (reward.confirmed ? "positive" : "amber")}>
-                                  {reward.confirmed ? "已确认归属" : "建议归属"}
-                                </span>
-                                <button
-                                  className="row-action edit"
-                                  aria-label={"编辑" + studentName + "的" + title}
-                                  onClick={() => open(
-                                    [studentName, projects, title + "结算"].filter(Boolean).join(" · "),
-                                    <RewardEditor s={service} role={role} />,
-                                  )}
-                                >
-                                  编辑
-                                </button>
-                              </div>
-                              <small>计入工资年月　{reward.month || "未填写"}</small>
-                              {reward.otherAssignee && <small>当前{roles[role]}　{reward.otherAssignee}</small>}
-                            </>
-                          ) : <span className="subtle" aria-label="不符合当前筛选">—</span>}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <Empty title={rows.length ? "没有符合条件的奖励记录" : "暂无服务奖励记录"} />
-        )}
-        <PageNav page={current} total={filtered.length} size={pageSize} change={setPage} />
-      </section>
-    </>
-  );
+    label={value === "all" ? "全部工资年月" : value || "工资月未登记"} count={monthCounts.get(value) ?? 0} unit="份" />;
+  return <>
+    <PageHead title="奖励结算" subtitle="申请服务结束后，教务和学管可一起确认。工资月默认按实际办理月份计算。" />
+    <section className="panel" aria-label="奖励结算明细">
+      <div className="toolbar rewards-toolbar">
+        <SearchBox placeholder="搜索学生姓名或奖励归属人" value={search} change={v => { setSearch(v); setPage(1); }} />
+        <select aria-label="按绩效状态筛选" value={status} onChange={e => { setStatus(e.target.value); setPage(1); }}>
+          <CountedFilterOption value="" selected={status} label="全部绩效状态" count={statusCounts.get("") ?? 0} unit="份" />
+          {Object.entries(performanceLabels).filter(([k]) => k !== "ongoing").map(([k, label]) =>
+            <CountedFilterOption key={k} value={k} selected={status} label={label} count={statusCounts.get(k) ?? 0} unit="份" />)}
+        </select>
+        <select aria-label="按计入工资年月筛选" value={month} onChange={e => { setMonth(e.target.value); setPage(1); }}>
+          {monthOption("all")}{monthOption("")}{month && month !== "all" && !monthCounts.has(month) && monthOption(month)}{months.map(monthOption)}
+        </select>
+        <small role="status">共 {rows.length} 份服务</small>
+      </div>
+      {summary.some(group => group.people.length > 0) && <section className="payroll-summary" aria-label="当月绩效汇总">
+        <strong>{month} 工资汇总</strong>
+        {summary.filter(group => group.people.length > 0).map(({ role, people }) => <div key={role}>
+          <b>{roles[role]}</b>　{people.map(([, p]) => p.name + " " + p.count + " 份").join("、")}</div>)}
+      </section>}
+      {rows.length ? <div className="table-scroll"><table className="data-table rewards-table" aria-label="各服务的绩效和工资年月">
+        <thead><tr><th scope="col">学生与服务</th><th scope="col">教务奖励</th><th scope="col">学管奖励</th><th scope="col">绩效办理</th></tr></thead>
+        <tbody>{rows.slice((current - 1) * pageSize, current * pageSize).map(row => <tr key={row.service.id}>
+          <td><button className="row-name" onClick={() => go(studentPath(row.service.studentId, row.service.id))}>{row.studentName}</button>
+            <small>{row.projects || "合同项目待补"} · {row.service.phase === "completed" ? "服务已结束" : "服务未结束"}</small></td>
+          {row.rewards.map(r => <td key={r.role}>
+            <span className="reward-role-label" aria-hidden="true">{roles[r.role]}奖励</span>
+            {!r.matches ? <span className="subtle" aria-label="不符合当前筛选">—</span> : r.month === null ? "不计绩效" : <>
+              <strong>{r.name || "待分配"}</strong>
+              <small>{r.registered ? r.month + " 工资" : row.status === "legacy" ? "工资月待核对" : "待确认归属"}</small>
+              {r.otherAssignee && <small>当前{roles[r.role]} · {r.otherAssignee}</small>}
+            </>}
+          </td>)}
+          <td><PerformanceBadge s={row.service} /><PerformanceActions s={row.service} /></td>
+        </tr>)}</tbody>
+      </table></div> : <Empty title={all.length ? "没有符合条件的绩效记录" : "暂无需要办理的绩效"}>
+        {search || status || month !== "all" ? <button className="link" onClick={() => { setSearch(""); setStatus(""); setMonth("all"); setPage(1); }}>清除筛选</button>
+          : "办理结案后，会在这里列出待确认的服务。"}</Empty>}
+      <PageNav page={current} total={rows.length} size={pageSize} change={setPage} />
+    </section>
+  </>;
 }

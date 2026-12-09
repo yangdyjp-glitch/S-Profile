@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs/dist/exceljs.min.js";
 import type { ExportData } from "./exports";
 import { filterColumns, isColumnFilter, missingFilterValue, serviceSortLabels, workbenchGroups } from "./list";
+import { performanceText } from "./performance";
 import {
   closureKinds,
   currentClosure,
@@ -174,6 +175,12 @@ function workbook(data: ExportData) {
         "结案历史",
         "历史待补",
         "最近更新",
+        "绩效状态",
+        "绩效办理时间",
+        "绩效办理人",
+        "办理时默认工资月",
+        "绩效办理备注",
+        "最近更正原因",
       ],
       rows.map((s) => {
         const st = students.get(s.studentId),
@@ -218,6 +225,12 @@ function workbook(data: ExportData) {
           s.closures,
           s.missing?.map((k) => labels[k] || k).join("、"),
           timeLabel(s.updatedAt),
+          s.serviceType === "teaching" ? "" : performanceText(s),
+          s.performance?.handledAt ? timeLabel(s.performance.handledAt) : "",
+          s.performance?.handledBy,
+          s.performance?.defaultMonth,
+          s.performance?.reason,
+          s.performance?.adjustment?.reason,
         ];
       }),
       2,

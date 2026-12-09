@@ -1395,14 +1395,19 @@ select[name="progress"] option {
 .rewards-toolbar select {
   width: auto;
 }
-.reward-recipient {
+.result-performance, .payroll-summary {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: 4px 10px;
 }
-.reward-recipient .row-action {
-  margin-inline-start: auto;
+.result-performance, .performance-actions:not(:empty) { margin-top: 4px; }
+.performance-actions:empty { display: none; }
+.payroll-summary {
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--tint);
+  gap: 8px 22px;
 }
 .rewards-table td small {
   margin-top: 3px;
@@ -1441,9 +1446,6 @@ select[name="progress"] option {
     color: var(--deep);
     font-weight: 700;
     margin-bottom: 4px;
-  }
-  .reward-recipient .row-action {
-    margin-inline-start: 0;
   }
 }
 .accounts-table th:last-child {

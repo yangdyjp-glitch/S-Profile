@@ -4,7 +4,6 @@ import { Plus } from "lucide-react";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
 import { CrmImportFields, CrmImportSource, useCrmOrderImport } from "./crm-import";
 import {
-  catalogOptionLabel,
   choices,
   closureKinds,
   emptyApplication,
@@ -16,7 +15,6 @@ import {
   languageStatus,
   passwordLength,
   phases,
-  roles,
   tokyoDay,
   type Application,
   type Catalog,
@@ -415,15 +413,15 @@ export function ServiceEditor({
     </FormShell>
   );
 }
-export function ActionEditor({ s, action, resumeStatus = "", onDismiss }: {
-  s: Service; action: string; resumeStatus?: string; onDismiss?: () => void;
+export function ActionEditor({ s, action, resumeStatus = "", defaultKind = "", onDismiss }: {
+  s: Service; action: string; resumeStatus?: string; defaultKind?: string; onDismiss?: () => void;
 }) {
   const { w } = useSite(),
     b = useValues({
       phase: s.pauses.at(-1)?.from || "progress",
       status: resumeStatus,
       targets: s.targets,
-      kind: "",
+      kind: defaultKind,
       note: "",
       reason: "",
       confirmed: false,
@@ -433,7 +431,7 @@ export function ActionEditor({ s, action, resumeStatus = "", onDismiss }: {
     apply: "将此服务移至出愿中，原有工作可继续维护。",
     return: "将此服务退回进行中，保留已递交的学校申请。",
     reopen: "恢复结案前阶段和学生状况，保留结案后的资料修改。",
-    close: "结案时会保存当前入学目标并提醒核对尾款。尾款未回收也可以结单。",
+    close: "保存即结束这份服务，随后可办理绩效并核对尾款。绩效可以稍后补办。",
   };
   const submit: Record<string, string> = {
     pause: "暂停服务",
@@ -628,51 +626,6 @@ export function EntryEditor({
           <Text b={b} k="body" type="area" title="跟进内容" required />
         </div>
       )}
-    </FormShell>
-  );
-}
-export function RewardEditor({
-  s,
-  role,
-}: {
-  s: Service;
-  role: keyof typeof roles;
-}) {
-  const { w } = useSite(),
-    st = w.students.find((x) => x.id === s.studentId)!,
-    reward = s.rewards[role],
-    recipients = w.catalogs.filter(
-      (c) => c.kind === role && (c.active || c.id === reward?.recipient),
-    ),
-    assigned = role === "teacher" ? s.teacher : st.manager,
-    b = useValues({
-      recipient:
-        reward?.recipient || (recipients.some((c) => c.id === assigned) ? assigned : ""),
-      month: reward?.month || "",
-    });
-  return (
-    <FormShell
-      sources={[{ path: "services/" + s.id, row: s, key: "expectedVersion" }]}
-      save={(vs, key, write) =>
-        write(
-          "services/" + s.id + "/rewards/" + role,
-          "PUT",
-          { ...b.v, expectedVersion: s.version, ...vs },
-          key,
-        )
-      }
-    >
-      <div className="form-grid">
-        <Select
-          b={b}
-          k="recipient"
-          title={roles[role] + "奖励归属人"}
-          required
-          items={recipients.map((c) => [c.id, catalogOptionLabel(c)])}
-        />
-        <Text b={b} k="month" type="month" title="计入工资年月（选填）" />
-      </div>
-      <p className="form-intro">确认后的奖励归属独立保存，人员交接后仍保留。</p>
     </FormShell>
   );
 }

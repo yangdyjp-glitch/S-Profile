@@ -45,6 +45,7 @@ import { TeachingDetail, TeachingEditor } from "./teaching";
 import { ProjectNames } from "./project-names";
 import { DetailFields, DetailValue, detailControlId, editableFact } from "./detail-fields";
 import { CountedFilterOption } from "./counted-filter-option";
+import { PerformanceActions, PerformanceBadge } from "./performance";
 function intakeMonths(months: string[], fallback = "待补") {
   return months.length ? months.map((month, i) => (
     <span className="intake-month" key={i}>{month}{i + 1 < months.length && "、"}</span>
@@ -592,7 +593,8 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
               <Facts values={[
                 editableFact("合同项目", { service: s, field: "projects" }),
                 editableFact("甲方渠道", { service: s, field: "channel" }),
-                ["尾款", <TailField service={s} />],
+                ["尾款", <TailField key="tail" service={s} />],
+                ["绩效", <div key="performance"><PerformanceBadge s={s} /><PerformanceActions s={s} /></div>],
                 editableFact("原合同入学目标", { service: s, field: "original" }),
                 editableFact("当前入学目标", { service: s, field: "targets" }),
                 editableFact("教务老师", { service: s, field: "teacher" }),

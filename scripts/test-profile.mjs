@@ -18,6 +18,8 @@ import { checkInstitutionEditing } from "./test-institution-editing.mjs";
 import "./test-tail-payment.mjs";
 import { cleanStoredEntry, withoutRepeatedEntryDate } from "../lib/profile/entry-text.mjs";
 
+await import("./test-performance.mjs");
+
 async function createSitesRuntime() {
   const root = resolve("dist/server");
   const files = (await readdir(root, { recursive: true })).filter(
@@ -394,6 +396,8 @@ async function run() {
     });
   const a1 = await add("研究科甲");
   assert.equal(a1.tailEvent, "admitted");
+  assert.equal(a1.performancePending, undefined);
+  assert.equal((await svc()).performance, undefined);
   assert.equal(a1.serviceId, vid);
   assert.equal((await add("研究科乙")).tailEvent, undefined);
   const groupIds = async (phase) => {
@@ -413,12 +417,15 @@ async function run() {
     recipient: before.teacher,
     month: "",
     expectedVersion: before.version,
-  });
+  }, { status: 422 });
+  const perfPath = "services/" + vid + "/performance";
+  const recipients = { teacher: before.teacher, manager: cat("manager") };
+  await call(perfPath, "PUT", { decision: "include", recipients, expectedVersion: before.version }, { status: 422 });
   await call("services/" + vid, "PATCH", {
     expectedVersion: (await svc()).version,
     teacher: cat("teacher", 1),
   });
-  assert.equal((await svc()).rewards.teacher.recipient, before.teacher);
+  assert.equal((await svc()).rewards.teacher, undefined);
   const version = (await svc()).version,
     updates = await Promise.all(
       ["甲", "乙"].map((notes) =>
@@ -446,7 +453,35 @@ async function run() {
   assert.ok(Object.values(unchanged.data).every((records) => records.length === 0));
   const beforeClosure = await svc();
   assert.equal(beforeClosure.version, version + 1);
-  assert.equal((await act("close", { kind: "admission" })).tailEvent, "closed");
+  const closed = await act("close", { kind: "admission" });
+  assert.equal(closed.tailEvent, "closed");
+  assert.equal(closed.performancePending, true);
+  const pendingPay = await svc();
+  assert.equal(pendingPay.performance.status, "pending");
+  assert.equal(pendingPay.performance.endedAt, pendingPay.closures.at(-1).at);
+  const include = { decision: "include", recipients, expectedVersion: pendingPay.version };
+  await call(perfPath, "PUT", { ...include, recipients: { teacher: before.teacher } }, { status: 422 });
+  assert.deepEqual((await svc()).rewards, {});
+  const payKey = randomUUID();
+  await call(perfPath, "PUT", include, { key: payKey });
+  await call(perfPath, "PUT", include, { key: payKey });
+  const registered = await svc();
+  assert.equal(registered.version, pendingPay.version + 1);
+  assert.equal(registered.performance.status, "included");
+  assert.equal(registered.rewards.teacher.recipient, before.teacher);
+  assert.equal(registered.rewards.teacher.month, registered.performance.defaultMonth);
+  assert.equal(registered.rewards.manager.month, registered.rewards.teacher.month);
+  await call(perfPath, "PUT", { ...include, expectedVersion: registered.version }, { status: 422 });
+  const change = { decision: "adjust", changes: { manager: { recipient: cat("manager"), month: "2025-09" } }, expectedVersion: registered.version };
+  await call(perfPath, "PUT", change, { status: 422 });
+  await call(perfPath, "PUT", { ...change, reason: "验收跨月更正" });
+  const adjusted = await svc();
+  assert.deepEqual(adjusted.rewards.teacher, registered.rewards.teacher);
+  assert.equal(adjusted.rewards.manager.month, "2025-09");
+  assert.equal(adjusted.performance.adjustment.reason, "验收跨月更正");
+  const editLog = (await call("history/services/" + vid)).find(r => r.action.includes("验收跨月更正"));
+  assert.equal(JSON.parse(editLog.before).rewards.manager.month, registered.rewards.manager.month);
+  assert.equal(JSON.parse(editLog.after).rewards.manager.month, "2025-09");
   assert.deepEqual(await groupIds("admitted"), [vid]);
   assert.deepEqual(await groupIds("completed"), []);
   await editService({ targets: ["2029-04"] });
@@ -482,10 +517,12 @@ async function run() {
     expectedVersion: await secondVersion(), kind: "refund", note: "已退清", confirmed: true,
   });
   assert.equal(closedSecond.tailEvent, "closed");
+  assert.equal(closedSecond.performancePending, true);
   assert.equal(closedSecond.serviceId, second.id);
   assert.deepEqual(await groupIds("completed"), [second.id]);
   assert.deepEqual(await groupIds("admitted"), [vid]);
   await call(secondPath + "/actions/reopen", "POST", { expectedVersion: await secondVersion() });
+  assert.equal((await call(secondPath)).performance, undefined);
   await act("reopen");
   assert.equal((await svc()).phase, "applying");
   assert.equal((await call("students/" + sid)).name, "验收新姓名");
@@ -494,7 +531,8 @@ async function run() {
     { kind: "refund", note: "退款完成", confirmed: false },
     422,
   );
-  await act("close", { kind: "refund", note: "已全部退清", confirmed: true });
+  assert.equal((await act("close", { kind: "refund", note: "已全部退清", confirmed: true })).performancePending, undefined);
+  assert.deepEqual((await svc()).rewards, adjusted.rewards);
   assert.deepEqual(await groupIds("admitted"), [vid]);
   assert.deepEqual(await groupIds("completed"), []);
   await act("reopen");
@@ -817,6 +855,11 @@ async function run() {
     assert.equal(missingSummary.get("入学目标"), "目标待补");
     const admittedReport = await renderReport(admittedList);
     assert.equal(admittedReport.getWorksheet("当前筛选").getCell("C2").text, "已合格");
+    const paySheet = admittedReport.getWorksheet("当前筛选"), payHeaders = paySheet.getRow(1).values;
+    for (const [label, value] of [["教务工资年月", registered.rewards.teacher.month], ["学管工资年月", "2025-09"],
+      ["办理时默认工资月", registered.performance.defaultMonth], ["最近更正原因", "验收跨月更正"]]) {
+      assert.equal(paySheet.getRow(2).getCell(payHeaders.indexOf(label)).text, value);
+    }
     const groupFilter = admittedReport.getWorksheet("筛选条件").getSheetValues().find((row) => row?.[1] === "工作台分类");
     assert.equal(groupFilter[2], "已合格");
     const roster = output.getWorksheet("业务名册").getSheetValues();
@@ -979,13 +1022,26 @@ async function run() {
   const activeId = kind => activeCatalog.find(c => c.kind === kind).id;
   const newService = { ...service, status: "当期申请", projects: [activeId("project")], teacher: activeId("teacher"), channel: activeId("channel") };
   const directlyClosed = { service: newService, phase: "completed", closure: { kind: "closed_other" } };
-  assert.equal((await call("students/" + sid + "/services", "POST", directlyClosed)).tailEvent, "closed");
+  const createdClosed = await call("students/" + sid + "/services", "POST", directlyClosed);
+  assert.equal(createdClosed.tailEvent, "closed");
+  assert.equal(createdClosed.performancePending, true);
+  const concurrentPay = "services/" + createdClosed.id + "/performance";
+  const competing = await Promise.all(["include", "exclude"].map(decision => runtime.dispatchFetch(origin + "/api/" + concurrentPay, {
+    method: "PUT", headers: { origin, cookie, "content-type": "application/json", "Idempotency-Key": randomUUID() },
+    body: JSON.stringify({ expectedVersion: 1, decision, recipients: { teacher: activeId("teacher"), manager: activeId("manager") } }),
+  })));
+  assert.deepEqual(competing.map(r => r.status).sort(), [200, 409]); await Promise.all(competing.map(r => r.json()));
+  const won = await call("services/" + createdClosed.id);
+  assert.equal(won.version, 2);
+  assert.equal(Object.keys(won.rewards).length, won.performance.status === "included" ? 2 : 0);
   const directlyAdmitted = await call("students/" + sid + "/services", "POST", { ...directlyClosed,
     applications: [{ school: activeId("school"), project: activeId("project"), admitted: true, received: "2026-01-01" }] });
   assert.equal(directlyAdmitted.tailEvent, "admitted");
+  assert.equal(directlyAdmitted.performancePending, true);
   const [onlyOffer] = await call("services/" + directlyAdmitted.serviceId + "/applications");
   const revoke = await call("applications/" + onlyOffer.id + "/void", "POST", { expectedVersion: 1, serviceVersion: 1 });
   assert.equal(revoke.tailEvent, "closed");
+  assert.equal(revoke.performancePending, undefined);
   assert.equal(revoke.serviceId, directlyAdmitted.serviceId);
   await checkInstitutionEditing(call, service, { importPath: checkPath, rowId: unresolved.rows[0].id, memberCookie: renewed });
   const temporary = await call("students", "POST", { name: "同步删除验收", orderMonth: "2026-11", location: "日本" });
