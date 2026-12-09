@@ -769,11 +769,14 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
                       <th key={field} scope="col" aria-sort={direction} className={isUpdated ? "updated-col" : undefined}
                         aria-label={isUpdated ? "更新时间" : undefined}
                         title={field === "institutionName" ? "同一学生在每家机构只计一次。尚无服务的学生按档案中登记的机构统计。" : undefined}>
-                        {field === "orderMonth" || field === "institutionName" ? <div className="column-controls">{sortButton}
-                          {field === "orderMonth"
-                            ? <OrderPeriodPicker value={orderPeriod} years={years} counts={counts} change={changeOrderPeriod} />
-                            : <InstitutionPicker value={institution} names={institutionNames} counts={institutionCounts} change={changeInstitution} />}
-                        </div> : sortButton}
+                        {field === "orderMonth" || field === "institutionName" ? (
+                          <div className={field === "orderMonth" ? "column-controls order-month-content" : "column-controls"}>
+                            {sortButton}
+                            {field === "orderMonth"
+                              ? <OrderPeriodPicker value={orderPeriod} years={years} counts={counts} change={changeOrderPeriod} />
+                              : <InstitutionPicker value={institution} names={institutionNames} counts={institutionCounts} change={changeInstitution} />}
+                          </div>
+                        ) : sortButton}
                       </th>
                     );
                   })}
@@ -791,7 +794,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
                         {s.name}
                       </button>
                     </td>
-                    <td>{s.orderMonth || "待补"}</td>
+                    <td><span className="order-month-content">{s.orderMonth || "待补"}</span></td>
                     <td><InstitutionCell row={s} channels={channels} /></td>
                     <td>{s.location || "待补"}</td>
                     <td>{s.language || "暂无语言成绩"}</td>

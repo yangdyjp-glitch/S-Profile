@@ -1312,6 +1312,11 @@ select[name="progress"] option {
   box-sizing: content-box;
   width: var(--student-name-width);
 }
+.students-table .order-month-content {
+  /* Half the difference in column widths places the text midway between the adjacent labels. */
+  margin-inline-start: max(0px, calc((100% - var(--student-name-width)) / 2));
+  white-space: nowrap;
+}
 .table-sort {
   display: flex;
   align-items: center;
