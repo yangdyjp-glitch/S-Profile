@@ -166,8 +166,7 @@ summary:hover {
   font-size: 0.9rem;
 }
 .btn:hover:not(:disabled),
-.icon:hover,
-.sort:hover {
+.icon:hover {
   background-color: var(--tint);
 }
 .btn.primary {
@@ -931,8 +930,8 @@ summary:hover {
 .workbench-toolbar {
   flex: none;
   display: grid;
-  grid-template-columns: auto minmax(9rem, 22.5rem) auto minmax(0, 1fr) auto auto;
-  grid-template-areas: "title search filter . sort create";
+  grid-template-columns: auto minmax(9rem, 22.5rem) auto minmax(0, 1fr) auto;
+  grid-template-areas: "title search filter . create";
   align-items: center;
   gap: 8px;
   padding: 12px 16px;
@@ -962,12 +961,6 @@ summary:hover {
 .workbench-toolbar .filter-toggle {
   grid-area: filter;
 }
-.workbench-toolbar .sort {
-  grid-area: sort;
-  justify-self: end;
-  width: auto;
-  font-size: 0.88rem;
-}
 .workbench-toolbar .create-service {
   grid-area: create;
   justify-self: end;
@@ -978,10 +971,10 @@ summary:hover {
 }
 @container (max-width: 42rem) {
   .workbench-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      "title sort create"
-      "search search filter";
+      "title create"
+      "search filter";
     padding: 10px;
   }
   .workbench-toolbar h1 {
@@ -991,10 +984,6 @@ summary:hover {
   .workbench-toolbar .btn {
     padding-inline: 0.6rem;
   }
-  .workbench-toolbar .sort {
-    padding-inline: 0.5rem 1.7rem;
-    background-position: right 0.4rem center;
-  }
 }
 @container (max-width: 22rem) {
   .workbench-toolbar {
@@ -1002,7 +991,7 @@ summary:hover {
     grid-template-areas:
       "title create"
       "search search"
-      "filter sort";
+      "filter .";
   }
   .workbench-toolbar .filter-toggle {
     justify-self: start;

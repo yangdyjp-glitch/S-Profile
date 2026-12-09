@@ -34,7 +34,6 @@ import {
 import {
   activeWorkbenchFilters,
   admissionsByService,
-  canSortWorkbench,
   defaultFilters,
   filterColumns,
   isResultGroup,
@@ -473,9 +472,7 @@ export function Workbench({
   const resultColumn = completed ? "结单情况" : f.phase === "admitted" ? "合格学校" : "";
   const activeFilters = useMemo(() => activeWorkbenchFilters(f), [f]);
   const directionFor = (field: ServiceSortField) => activeFilters.sort === field ? activeFilters.sortDirection : undefined;
-  const sortBy = (sort: ServiceSortField, sortDirection?: StudentSort["direction"]) => changeFilters({ ...f, sort, sortDirection });
-  const sortMenuLabels = { ...serviceSortLabels, name: "姓名排序", target: "入学目标",
-    updated: directionFor("updated") === "ascending" ? "最早更新" : "最近更新" };
+  const sortBy = (sort: ServiceSortField, sortDirection: StudentSort["direction"]) => changeFilters({ ...f, sort, sortDirection });
   const sortButton = (field: ServiceSortField, label: string = serviceSortLabels[field]) => (
     <SortButton label={label} title={serviceSortLabels[field]} direction={directionFor(field)}
       initial={field === "updated" ? "descending" : "ascending"} onSort={(direction) => sortBy(field, direction)} />
@@ -565,17 +562,6 @@ export function Workbench({
             <ListFilter size={16} />
             筛选{nFilters || ""}
           </button>
-          <select
-            className="sort"
-            aria-label="服务排序"
-            value={activeFilters.sort}
-            onChange={(e) => sortBy(e.target.value as ServiceSortField)}
-          >
-            {Object.entries(sortMenuLabels).filter(([key]) => canSortWorkbench(f.phase, key))
-              .map(([key, label]) => (
-                <option key={key} value={key}>{label}</option>
-              ))}
-          </select>
           <button
             className="btn primary create-service"
             aria-haspopup="dialog"
@@ -628,7 +614,7 @@ export function Workbench({
             <table className={"data-table sticky services-table" + (resultColumn ? " with-closures" : "")} data-phase={f.phase}>
               <thead>
                 <tr>
-                  <th scope="col" className="name-col">姓名</th>
+                  <th scope="col" className="name-col" aria-sort={directionFor("name")}>{sortButton("name")}</th>
                   <th scope="col" className="status-target-col" aria-sort={directionFor("status") ?? directionFor("target")}>
                     <div className="status-target-sort">
                       {resultColumn ? <span>服务状态</span> : columnHeading("status")}

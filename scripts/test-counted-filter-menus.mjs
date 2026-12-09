@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
-import { columnFilterKeys, defaultFilters } from "../lib/profile/list.ts";
+import { columnFilterKeys, defaultFilters, workbenchGroups } from "../lib/profile/list.ts";
+import { emptyWorkspace } from "../lib/profile/model.ts";
 
 const server = await createServer({ configFile: false, appType: "custom", logLevel: "error",
   server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } });
@@ -43,6 +44,16 @@ try {
   assert.deepEqual(visible(empty), ["全部"]);
   assert(!empty.includes("<optgroup"));
   assert.match(empty, /<option value="b"[^>]*hidden[^>]*disabled[^>]*selected/);
+  const { Workbench } = await server.ssrLoadModule("/components/profile/workbench.tsx");
+  const { SiteContext } = await server.ssrLoadModule("/components/profile/ui.tsx");
+  for (const phase of Object.keys(workbenchGroups)) {
+    const html = renderToStaticMarkup(h(SiteContext.Provider, { value: { w: emptyWorkspace } },
+      h(Workbench, { filters: { ...defaultFilters, phase, q: "查找", sort: "progress" }, setFilters() {},
+        scrollPositionRef: { current: { top: 0, left: 0 } }, restoringScroll: false })));
+    assert(!html.includes('aria-label="服务排序"'));
+    assert(html.includes('title="按姓名升序排列"'));
+    assert.equal(html.includes('aria-label="筛选申请进度"'), phase === "progress" || phase === "paused");
+  }
 } finally {
   await server.close();
 }
