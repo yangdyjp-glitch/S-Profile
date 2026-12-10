@@ -18,8 +18,9 @@ import {
   upload,
 } from "./imports";
 import { exportData } from "./exports";
-import type { Account, Catalog } from "./model";
-import { all, catalogItem, commit, history, isUniqueViolation, one, snapshot, workspaceUpdate, type Input } from "./store";
+import type { Account, Catalog, Service } from "./model";
+import { activeStudentGuard, all, catalogItem, commit, history, isUniqueViolation, one, snapshot, workspaceUpdate, type Input } from "./store";
+import { changeStudentVisibility, recycleBin, requireStudentDeletion } from "./student-recycle";
 import { Problem } from "./validation";
 import { crmTailStates, editManualTail } from "./tail-payment-store";
 import { requirePerformanceSupervisor } from "./performance-store";
@@ -137,6 +138,16 @@ export async function api(
       });
     }
     if (!actor) throw new Problem(401, "请先使用内部账号登录");
+    const deleteStudent = section === "students" && p.length === 2 && method === "DELETE";
+    const restoreStudent = section === "deleted-students" && p.length === 3 && child === "restore" && method === "POST";
+    if (section === "deleted-students" || deleteStudent) {
+      requireStudentDeletion(actor);
+      if (section === "deleted-students" && p.length === 1 && method === "GET") return json(await recycleBin(db, actor));
+      if (!deleteStudent && !restoreStudent) throw new Problem(404, "回收站操作不存在");
+      const input = await body();
+      return json(await commit(db, actor, request.headers.get("idempotency-key"), method + " " + url.pathname, input,
+        () => changeStudentVisibility(db, actor, key, input, restoreStudent), cursorValue(request.headers.get("x-workspace-since"))));
+    }
     if (section === "services" && p.length === 3 && child === "performance" && method === "PUT")
       requirePerformanceSupervisor(actor);
     if (section === "tail-payments" && p.length === 1 && method === "GET")
@@ -165,9 +176,9 @@ export async function api(
     if (section === "crm-orders" && key && child === "link" && method === "POST") {
       const input = await body();
       return json(await commit(db, actor, request.headers.get("idempotency-key"), url.pathname, input, async () => {
-        const s = await one(db, "services", String(input.serviceId));
+        const s = await one<Service>(db, "services", String(input.serviceId));
         const stmt = await attachCrmOrder(db, key, s.id, actor.name, "link");
-        return { sql: [stmt], result: { id: s.id } };
+        return { sql: [activeStudentGuard(db, s.studentId), stmt], result: { id: s.id } };
       }, cursorValue(request.headers.get("x-workspace-since"))));
     }
     if (section === "workspace" && method === "GET") {

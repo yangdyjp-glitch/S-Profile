@@ -267,11 +267,14 @@ export default function Site() {
     let sequence = 0;
     const updateAccount = (next?: Account | null) => {
       const allowed = next?.canConfirmPerformance === true;
+      const canDeleteStudents = next?.canDeleteStudents === true;
+      const isAcademicSupervisor = next?.isAcademicSupervisor === true;
       if (!allowed) setPerformanceNotice("");
       setUser(old => {
         if (!old || old.id !== accountId) return old;
         const role = next?.role ?? old.role;
-        return old.role === role && (old.canConfirmPerformance === true) === allowed ? old : { ...old, role, canConfirmPerformance: allowed };
+        return old.role === role && old.canConfirmPerformance === allowed && old.canDeleteStudents === canDeleteStudents &&
+          old.isAcademicSupervisor === isAcademicSupervisor ? old : { ...old, role, canConfirmPerformance: allowed, canDeleteStudents, isAcademicSupervisor };
       });
     };
     let focusTask: Promise<void> | null = null;

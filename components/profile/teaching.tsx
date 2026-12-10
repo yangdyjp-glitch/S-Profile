@@ -1,5 +1,6 @@
 "use client";
 import { TailField } from "./tail-payments";
+import { DeleteStudentButton } from "./student-recycle";
 import { useDeferredValue, useMemo, useState } from "react";
 import { durationLabel, serviceLabel, servicePhaseLabel, taughtMinutes, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
@@ -107,6 +108,7 @@ export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
     <button className="btn" onClick={() => open("修改学生姓名", <StudentEditor old={st} field="name" />)}>修改姓名</button>
     <button className="btn" onClick={() => open("新建申请服务", <ServiceEditor studentId={st.id} />, true)}>新建申请服务</button>
     <button className="btn" onClick={() => open("新建授课服务", <TeachingEditor studentId={st.id} />)}>新建授课服务</button>
+    <DeleteStudentButton student={st} />
   </>} />
   <div className="stack"><Section title="授课服务" action={siblings.length > 1 && <select aria-label="切换服务" className="compact" value={s.id}
     onChange={e => go(studentPath(st.id, e.target.value))}>{siblings.map(item => <option key={item.id} value={item.id}>

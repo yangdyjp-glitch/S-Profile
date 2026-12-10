@@ -5,6 +5,7 @@ import { createServer } from "vite";
 import { emptyService, emptyWorkspace } from "../lib/profile/model.ts";
 import { handlingMonth, performanceStatus, startPerformanceReview } from "../lib/profile/performance.ts";
 import { payrollList, payrollRows } from "../lib/profile/payroll-list.ts";
+import { profileAccess, profileRoleLabel } from "../lib/profile/account-access.mjs";
 
 const server = await createServer({ configFile: false, appType: "custom", logLevel: "error",
   server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] } });
@@ -81,20 +82,29 @@ try {
   const pending = service(); startPerformanceReview(pending, dec);
   const render = (component, s, user) => renderToStaticMarkup(h(SiteContext.Provider,
     { value: { user, w: { ...emptyWorkspace, catalogs } } }, h(component, { s })));
-  for (const role of ["admin", "user"]) {
-    const viewer = { ...actor, role, canConfirmPerformance: false };
-    for (const s of [pending, ex, deferred]) {
-      const previous = structuredClone(s);
-      assert.equal(render(PerformanceActions, s, viewer), "");
-      assert(!render(PerformanceEditor, s, viewer).includes('type="submit"'));
-      for (const data of [include, { decision: "exclude" }, correction]) {
-        assert.throws(() => handlePerformance(s, catalogs, data, viewer, jan), e => e.status === 403);
-        assert.deepEqual(s, previous);
+  for (const role of ["user", "academic_supervisor", "admin", "admin_academic_supervisor"]) {
+    const viewer = { ...actor, ...profileAccess(role) };
+    assert.equal(viewer.canDeleteStudents, role !== "user");
+    assert.equal(viewer.canConfirmPerformance, role !== "user");
+    assert.equal(profileRoleLabel(viewer), ({user:"普通成员", admin:"管理员", academic_supervisor:"教务主管", admin_academic_supervisor:"管理员 · 教务主管"})[role]);
+    if (role === "user") {
+      for (const s of [pending, ex, deferred]) {
+        const previous = structuredClone(s);
+        assert.equal(render(PerformanceActions, s, viewer), "");
+        assert(!render(PerformanceEditor, s, viewer).includes('type="submit"'));
+        for (const data of [include, { decision: "exclude" }, correction]) {
+          assert.throws(() => handlePerformance(s, catalogs, data, viewer, jan), e => e.status === 403);
+          assert.deepEqual(s, previous);
+        }
       }
+      continue;
     }
-    const supervisor = { ...viewer, canConfirmPerformance: true };
-    assert.match(render(PerformanceActions, pending, supervisor), /办理绩效/);
-    assert.match(render(PerformanceActions, ex, supervisor), /重新核对/);
-    assert.match(render(PerformanceActions, deferred, supervisor), /更正绩效/);
+    assert.match(render(PerformanceActions, pending, viewer), /办理绩效/);
+    assert.match(render(PerformanceActions, ex, viewer), /重新核对/);
+    assert.match(render(PerformanceActions, deferred, viewer), /更正绩效/);
+    const test = structuredClone(pending);
+    handlePerformance(test, catalogs, include, viewer, jan);
+    handlePerformance(test, catalogs, correction, viewer, jan);
+    assert.equal(test.rewards.manager.month, "2027-02");
   }
 } finally { await server.close(); }

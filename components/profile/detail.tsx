@@ -1,5 +1,6 @@
 "use client";
 import { TailField } from "./tail-payments";
+import { DeleteStudentButton } from "./student-recycle";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { archiveServiceOrder } from "../../lib/profile/student-list";
 import {
@@ -535,6 +536,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
               新建申请服务
             </button>
             <button className="btn" onClick={()=>open("为该生新建授课服务",<TeachingEditor studentId={id}/>)}>新建授课服务</button>
+            <DeleteStudentButton student={st} />
           </>
         }
       />

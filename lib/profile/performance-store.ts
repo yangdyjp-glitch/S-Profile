@@ -6,7 +6,7 @@ import type { Input } from "./store";
 const object = (value: unknown): Input => value && typeof value === "object" && !Array.isArray(value) ? value as Input : {};
 
 export function requirePerformanceSupervisor(actor: Account) {
-  if (actor.canConfirmPerformance !== true) throw new Problem(403, "只有获授教务主管权限的账号可以确认或更正绩效", "academicSupervisor");
+  if (actor.role !== "admin" && actor.canConfirmPerformance !== true) throw new Problem(403, "只有教务主管或管理员可以确认或更正绩效", "academicSupervisor");
 }
 
 // Persist both roles and their decision as a single versioned service update.

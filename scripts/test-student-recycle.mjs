@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { payrollList, payrollRows } from "../lib/profile/payroll-list.ts";
+
+export async function checkStudentRecycling(call, { id, staffCookie, adminCookie, grant }) {
+  const path = "students/" + id, bin = "deleted-students", restore = bin + "/" + id + "/restore";
+  const admin = { cookie: adminCookie }, staff = { cookie: staffCookie };
+  const teaching = await call(path + "/services", "POST", { service: { serviceType: "teaching", totalMinutes: 120 } }, admin);
+  await call("services/" + teaching.id + "/lessons", "POST", { date: "2026-11-10", minutes: 30, body: "回收站验收课次", expectedVersion: 1 }, admin);
+  const initial = await call("workspace?sync=1"), student = initial.data.students.find(s => s.id === id);
+  const services = initial.data.services.filter(s => s.studentId === id), ids = new Set(services.map(s => s.id));
+  const apps = initial.data.applications.filter(a => ids.has(a.serviceId)), notes = initial.data.entries.filter(e => e.studentId === id);
+  assert(services.some(s => s.serviceType === "teaching") && apps.length && notes.length);
+  const allPay = payrollRows(initial.data);
+  const month = allPay.find(r => r.service.studentId === id && r.rewards.some(a => a.registered)).rewards.find(a => a.registered).month;
+  const monthly = data => payrollList(payrollRows(data), student.name, "", month);
+  assert(monthly(initial.data).summary.some(group => group.people.length));
+  const fields = { name: student.name, expectedVersion: student.version }, key = randomUUID();
+  await grant(false);
+  await call(bin, "GET", undefined, { ...staff, status: 403 });
+  await call(path, "DELETE", fields, { ...staff, status: 403 });
+  await call(restore, "POST", { expectedVersion: student.version }, { ...staff, status: 403 });
+  await call(path, "DELETE", { ...fields, name: "错误姓名" }, { ...admin, status: 422 });
+  await call(path, "DELETE", { ...fields, expectedVersion: student.version - 1 }, { ...admin, status: 409 });
+
+  await grant(true);
+  const changed = await call(path, "DELETE", fields, { ...staff, key, headers: { "X-Workspace-Since": initial.cursor } });
+  assert(changed.workspace.full);
+  const hidden = changed.workspace.data;
+  assert(!hidden.students.some(s => s.id === id));
+  assert(!hidden.services.some(s => ids.has(s.id)));
+  assert(!hidden.entries.some(e => e.studentId === id));
+  assert(!hidden.applications.some(a => ids.has(a.serviceId)));
+  assert.equal(hidden.students.length, initial.data.students.length - 1);
+  assert.deepEqual(monthly(hidden).summary.map(r => r.people), [[], []]);
+  assert(!payrollRows(hidden).some(r => r.service.studentId === id));
+  for (const route of [path, "services/" + services[0].id, "applications/" + apps[0].id, "entries/" + notes[0].id])
+    await call(route, "GET", undefined, { ...admin, status: 404 });
+  assert.deepEqual(await call("history/students/" + id), []);
+  assert.deepEqual(await call("services/" + services[0].id + "/applications"), []);
+  await call(path + "/entries", "POST", { kind: "progress", body: "不应写入回收站" }, { ...staff, status: 404 });
+  await call("services/" + services[0].id + "/performance", "PUT", { decision: "exclude", expectedVersion: services[0].version }, { ...admin, status: 404 });
+  const exported = await call("exports", "POST", {scope: "full"});
+  assert(!exported.students.some(s => s.id === id) && !exported.revisions.some(r => r.studentId === id) && !exported.sources.some(r => r.student_id === id));
+  const [once] = (await call(bin, "GET", undefined, staff)).filter(row => row.id === id);
+  assert.equal(once.name, student.name);
+  assert(once.deletedBy && once.deletedAt && once.version === student.version + 1);
+  assert.deepEqual(Object.keys(once).sort(), ["deletedAt", "deletedBy", "id", "name", "version"]);
+  await call(path, "DELETE", fields, { ...staff, key });
+  await grant(false);
+  await call(path, "DELETE", fields, { ...staff, key, status: 403 });
+  await call(bin, "GET", undefined, { ...staff, status: 403 });
+  await call(restore, "POST", { expectedVersion: once.version }, { ...staff, status: 403 });
+  await call(restore, "POST", { expectedVersion: student.version }, { ...admin, status: 409 });
+  const restored = await call(restore, "POST", { expectedVersion: once.version }, { ...admin, headers: { "X-Workspace-Since": changed.workspace.cursor } });
+  assert(restored.workspace.full);
+  const w = restored.workspace.data;
+  assert.equal(w.students.find(s => s.id === id).version, student.version + 2);
+  for (const table of ["services", "applications", "entries"]) assert.deepEqual(w[table], initial.data[table]);
+  assert.deepEqual(monthly(w), monthly(initial.data));
+  assert(!(await call(bin, "GET", undefined, admin)).some(row => row.id === id));
+  assert.deepEqual((await call("history/students/" + id)).slice(0,2).map(r => r.action), ["恢复学生档案", "删除学生档案"]);
+  const restoredStudent = await call(path);
+  await call(path, "DELETE", { name: student.name, expectedVersion: restoredStudent.version }, admin);
+  await grant(true);
+  await call(restore, "POST", { expectedVersion: restoredStudent.version + 1 }, staff);
+  await grant(false);
+}

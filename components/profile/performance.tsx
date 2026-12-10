@@ -33,7 +33,7 @@ const noAward = "__no_award__";
 export function PerformanceEditor({ s: initial, adjust = false, dismiss }: EditorProps) {
   const { close, user } = useSite(), [s, reload] = useState(initial);
   if (user?.canConfirmPerformance !== true) return <>
-    <div className="dialog-body">只有获授教务主管权限的账号可以办理绩效。</div>
+    <div className="dialog-body">只有教务主管或管理员可以办理绩效。</div>
     <footer className="dialog-foot"><button className="btn" onClick={dismiss ?? close}>关闭</button></footer>
   </>;
   if (!adjust && (s.phase !== "completed" || performanceStatus(s) === "included")) return <>

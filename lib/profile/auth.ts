@@ -228,7 +228,7 @@ export async function accountAdmin(
       db,
       auth,
       input,
-      storedProfileRole(input.role === "admin" ? "admin" : "user", input.canConfirmPerformance === true),
+      storedProfileRole(input.role === "admin" ? "admin" : "user", (input.isAcademicSupervisor ?? input.canConfirmPerformance) === true),
     );
     await db.batch(sql);
     return { id: uid };

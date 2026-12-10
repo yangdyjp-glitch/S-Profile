@@ -26,9 +26,9 @@ export async function exportData(
   const queries = workspaceQueries(db);
   if (full)
     queries.push(
-      db.prepare(revisionSelect + " ORDER BY seq"),
+      db.prepare(revisionSelect + " WHERE student_id NOT IN (SELECT student_id FROM deleted_students) ORDER BY seq"),
       db.prepare("SELECT * FROM imports ORDER BY at"),
-      db.prepare("SELECT * FROM sources ORDER BY batch_id,sheet,row"),
+      db.prepare("SELECT * FROM sources WHERE student_id IS NULL OR student_id NOT IN (SELECT student_id FROM deleted_students) ORDER BY batch_id,sheet,row"),
     );
   const rows = await db.batch<Record<string, unknown>>(queries),
     w = unpackWorkspace(rows);

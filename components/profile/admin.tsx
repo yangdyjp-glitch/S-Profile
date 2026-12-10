@@ -169,8 +169,9 @@ function UserEditor({
   done: () => void;
 }) {
   const b = useValues({ name: "", username: "", password: "", role: "user" });
-  const [supervisor, setSupervisor] = useState(account?.canConfirmPerformance === true);
-  const supervisorInput = <label><input type="checkbox" checked={supervisor} onChange={e => setSupervisor(e.target.checked)} /> 教务主管（可确认和更正绩效）</label>;
+  const [supervisor, setSupervisor] = useState(account?.isAcademicSupervisor === true);
+  const supervisorInput = <div className="form-stack"><label><input type="checkbox" checked={supervisor} onChange={e => setSupervisor(e.target.checked)} /> 教务主管（可确认和更正奖励结算、删除和恢复学生）</label>
+    <small>学生服务管理员自动拥有上述权限，无需另行勾选。</small></div>;
   return (
     <FormShell
       submit={
@@ -188,7 +189,7 @@ function UserEditor({
         request(
           "admin/users" + (account ? "/" + account.id : ""),
           account ? "PATCH" : "POST",
-          action === "academicSupervisor" ? { action, enabled: supervisor } : { ...b.v, action, canConfirmPerformance: supervisor },
+          action === "academicSupervisor" ? { action, enabled: supervisor } : { ...b.v, action, isAcademicSupervisor: supervisor },
         )
       }
     >

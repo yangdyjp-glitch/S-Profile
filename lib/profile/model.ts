@@ -272,7 +272,16 @@ export interface Account {
   username: string;
   role: string;
   canConfirmPerformance?: boolean;
+  canDeleteStudents?: boolean;
+  isAcademicSupervisor?: boolean;
   banned?: boolean;
+}
+export interface DeletedStudent {
+  id: string;
+  name: string;
+  version: number;
+  deletedAt: string;
+  deletedBy: string;
 }
 export interface Workspace {
   students: Student[];

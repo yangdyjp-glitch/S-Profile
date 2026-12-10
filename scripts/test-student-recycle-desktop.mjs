@@ -1,0 +1,91 @@
+// Exercise the actual desktop and HTTP API using a disposable loopback database.
+import assert from "node:assert/strict";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtempDisposable } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serve } from "@hono/node-server";
+import { createRailwayApp } from "../railway/server.mjs";
+
+const { chromium } = await import(process.env.PROFILE_PLAYWRIGHT || "playwright");
+const tmp = await mkdtempDisposable(join(tmpdir(), "sprofile-recycle-ui-"));
+let runtime, browser;
+const server = serve({ port: 0, hostname: "127.0.0.1", fetch: req => runtime.app.fetch(req) });
+if (!server.listening) await once(server, "listening");
+const origin = "http://127.0.0.1:" + server.address().port, key = randomUUID(), password = randomBytes(20).toString("hex");
+try {
+  runtime = await createRailwayApp({ directory: tmp.path, origin, secret: randomBytes(40).toString("hex"),
+    ownerDigest: createHash("sha256").update(key).digest("hex") });
+  browser = await chromium.launch({ ...(process.env.PROFILE_BROWSER && { executablePath: process.env.PROFILE_BROWSER }), headless: true });
+  const ctx = () => browser.newContext({ baseURL: origin, viewport: { width: 1440, height: 950 } });
+  const admin = await ctx(), supervisor = await ctx(), ordinary = await ctx();
+  async function post(c, path, data, headers = {}) {
+    const r = await c.request.post("/api/" + path, { data, headers: { origin, "idempotency-key": randomUUID(), ...headers } });
+    assert(r.ok(), path + " " + r.status() + " " + (r.ok() ? "" : await r.text()));
+    return r.json();
+  }
+  const setup = { "x-s-profile-setup": key }, { ticket } = await post(admin, "setup/ticket", {}, setup);
+  await post(admin, "setup/complete", { ticket, username: "qa.admin", name: "测试管理员", password }, setup);
+  await post(admin, "auth/sign-in/username", { username: "qa.admin", password });
+  for (const [c, username, granted] of [[supervisor, "qa.supervisor", true], [ordinary, "qa.ordinary", false]]) {
+    await post(admin, "admin/users", { username, name: username, password, role: "user", isAcademicSupervisor: granted });
+    await post(c, "auth/sign-in/username", { username, password });
+  }
+  const name = "回收验收学生";
+  const { catalogs } = await (await admin.request.get("/api/workspace")).json();
+  const cat = kind => catalogs.find(c => c.kind === kind).id;
+  const { studentId } = await post(admin, "services", {
+    student: { name, orderMonth: "2026-11", location: "日本", manager: cat("manager") },
+    service: { teacher: cat("teacher"), channel: cat("channel"), projects: [cat("project")], major: "法学",
+      original: ["2027-04"], status: "当期申请", collection: "收集中", production: "制作中", progress: "研究计划", risk: "暂无风险", publication: "未发布" },
+    phase: "completed", closure: { kind: "closed_other" },
+  });
+  const errs = [];
+  async function pageAt(c, route) {
+    const p = await c.newPage();
+    p.on("pageerror", e => errs.push(e.message));
+    p.setDefaultTimeout(8000);
+    await p.goto("/#" + route);
+    return p;
+  }
+  const btn = (p, name) => p.getByRole("button", { name, exact: true });
+  const detail = "student/" + studentId, member = await pageAt(ordinary, detail);
+  await member.getByRole("heading", { name, exact: true }).waitFor();
+  assert.equal(await btn(member, "删除学生").count(), 0);
+  assert.equal(await btn(member, "办理绩效").count(), 0);
+  await member.goto("/#students");
+  await btn(member, name).waitFor(); assert.equal(await btn(member, "回收站").count(), 0);
+  const chief = await pageAt(supervisor, "rewards");
+  await btn(chief, "办理绩效").click();
+  await btn(chief.getByRole("dialog"), "确认计入").click();
+  await btn(chief, "更正绩效").waitFor();
+  const owner = await pageAt(admin, "rewards");
+  await btn(owner, "更正绩效").click();
+  const form = owner.getByRole("dialog");
+  await form.locator("input[name=teacherMonth]").fill("2025-06");
+  await form.locator("textarea[name=reason]").fill("测试更正工资月");
+  await btn(form, "保存更正").click();
+  await owner.getByText("2025-06 工资", { exact: true }).waitFor();
+  await btn(chief, name).click();
+  await btn(chief, "删除学生").click();
+  const deletion = chief.getByRole("dialog");
+  assert(!(await btn(deletion, "确认移入回收站").isEnabled()));
+  await deletion.getByLabel("输入学生全名以确认").fill(name);
+  await btn(deletion, "确认移入回收站").click();
+  await chief.getByRole("heading", { name:"学生档案", exact:true }).waitFor();
+  assert.equal(await btn(chief, name).count(), 0);
+  await owner.reload(); await owner.getByText("暂无需要办理的绩效", { exact: true }).waitFor();
+  await owner.goto("/#students");
+  await btn(owner, "回收站").click();
+  await btn(form, "恢复" + name).click();
+  await btn(form, "确认恢复").click();
+  await btn(owner, name).waitFor();
+  await owner.goto("/#rewards");
+  await owner.getByText("2025-06 工资", { exact: true }).waitFor();
+  assert.deepEqual(errs, []);
+  console.log("Desktop passed: member restrictions, supervisor confirmation and deletion, administrator correction and restoration, and original payroll month.");
+} finally {
+  await browser?.close(); await new Promise(done => server.close(done));
+  await runtime?.close(); await tmp.remove();
+}

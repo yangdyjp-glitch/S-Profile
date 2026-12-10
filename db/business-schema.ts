@@ -27,6 +27,11 @@ export const students = sqliteTable("students", {
   ...fields(),
   identity: text("identity").notNull().unique(),
 });
+export const deletedStudents = sqliteTable("deleted_students", {
+  studentId: text("student_id").primaryKey().references(() => students.id),
+  deletedAt: text("deleted_at").notNull(),
+  deletedBy: text("deleted_by").notNull(),
+});
 export const services = sqliteTable(
   "services",
   {

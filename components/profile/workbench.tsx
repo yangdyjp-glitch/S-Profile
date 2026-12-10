@@ -1,6 +1,7 @@
 "use client";
 import { memo, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import exportWorkerUrl from "../../lib/profile/export.worker.ts?worker&url";
+import { StudentRecycleButton } from "./student-recycle";
 import {
   CheckCheck,
   ChevronDown,
@@ -727,15 +728,14 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
       <PageHead
         title="学生档案"
         subtitle="点击签约机构可修改。多份服务分别登记，同一学生在每家机构只计一次。"
-        actions={
+        actions={<><StudentRecycleButton />
           <button
             className="btn primary"
             onClick={() => open("新建学生档案", <StudentEditor />)}
           >
             <Plus size={16} />
             新建档案
-          </button>
-        }
+          </button></>}
       />
       <section className="panel">
         <div className="toolbar">

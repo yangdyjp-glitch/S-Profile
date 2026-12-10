@@ -7,7 +7,7 @@ import { entryFormatMigration, entryFormatUpdates } from "./entry-migration.mjs"
 const tables = [
   "user", "account", "session", "verification", "rate_limit", "students", "catalogs",
   "services", "applications", "entries", "imports", "sources", "guards", "mutations",
-  "revisions", "setup_tickets",
+  "revisions", "setup_tickets", "deleted_students",
 ];
 const identifier = (name) => '"' + name.replaceAll('"', '""') + '"';
 
@@ -45,6 +45,8 @@ async function transferSqlite(client, directory) {
       if ((await client.query(`SELECT 1 FROM ${name} LIMIT 1`)).rowCount) {
         throw new Error("Supabase already contains data without a completed transfer marker: " + table);
       }
+      // Snapshots made before the recycle bin existed have no archived students.
+      if (table === "deleted_students" && !sourceTables.some(row => row.name === table)) continue;
       const stmt = source.prepare(`SELECT * FROM ${name}`);
       const columns = stmt.columns().map((column) => column.name);
       stmt.setReturnArrays(true);
@@ -86,6 +88,8 @@ export async function initializePostgres(client, directory) {
       await mark(file);
     };
     await migrate("001-initial.sql");
+    const recycleBin = "007-deleted-students.sql";
+    await migrate(recycleBin);
     let counts;
     if (!applied.has("railway-sqlite-transfer-v1")) {
       counts = await transferSqlite(client, directory);
@@ -102,7 +106,7 @@ export async function initializePostgres(client, directory) {
       }
       await mark(entryFormatMigration);
     }
-    for (const file of readdirSync(folder).filter(f => f.endsWith(".sql") && f !== "001-initial.sql").sort())
+    for (const file of readdirSync(folder).filter(f => f.endsWith(".sql") && f !== "001-initial.sql" && f !== recycleBin).sort())
       await migrate(file);
     await client.query("COMMIT");
     if (counts) console.info("Verified SQLite transfer to PostgreSQL", JSON.stringify(counts));

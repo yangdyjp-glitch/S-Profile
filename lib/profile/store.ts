@@ -30,6 +30,15 @@ function unpack<T>(r: SqlRow, table: Table): T {
     updatedAt: r.updated_at,
   };
 }
+// Keep the original records and relationships so restoring also restores the original payroll.
+const hiddenStudents = "SELECT student_id FROM deleted_students";
+function activeWhere(table: Table, where = "") {
+  if (table === "catalogs") return where;
+  const condition = table === "applications"
+    ? "service_id NOT IN (SELECT s.id FROM deleted_students d JOIN services s ON s.student_id=d.student_id)"
+    : (table === "students" ? "id" : "student_id") + " NOT IN (" + hiddenStudents + ")";
+  return where ? where + " AND " + condition : "WHERE " + condition;
+}
 export async function all<T>(
   db: D1Database,
   table: Table,
@@ -37,7 +46,7 @@ export async function all<T>(
   args: unknown[] = [],
 ): Promise<T[]> {
   const result = await db
-    .prepare(`SELECT id,data,version,updated_at FROM ${table} ${where}`)
+    .prepare(`SELECT id,data,version,updated_at FROM ${table} ${activeWhere(table, where)}`)
     .bind(...args)
     .all<SqlRow>();
   return result.results.map((r) => unpack<T>(r, table));
@@ -48,7 +57,7 @@ export async function one<T extends Row>(
   id: string,
 ): Promise<T> {
   const r = await db
-    .prepare(`SELECT * FROM ${table} WHERE id=?`)
+    .prepare(`SELECT * FROM ${table} ${activeWhere(table, "WHERE id=?")}`)
     .bind(id)
     .first<SqlRow>();
   if (!r) throw new Problem(404, "这条记录不存在");
@@ -61,7 +70,7 @@ export async function catalogItem(db: D1Database, kind: string, id: string) {
   return item;
 }
 const selectEntities = (table: Table, where = "") =>
-  `SELECT '${table}' AS entity,id,data,version,updated_at FROM ${table} ${where}`;
+  `SELECT '${table}' AS entity,id,data,version,updated_at FROM ${table} ${activeWhere(table, where)}`;
 export async function serviceEditContext(db: D1Database, id: string, includeSchools: boolean) {
   const sql = [
     selectEntities("services", "WHERE id=?"),
@@ -82,8 +91,8 @@ export async function serviceEditContext(db: D1Database, id: string, includeScho
 // A new follow-up needs both the archive and the candidate service. Fetch them
 // in one database snapshot, including the no-service and ambiguous cases.
 export async function entryService(db: D1Database, studentId: string, serviceId: string) {
-  const { results } = await db.prepare(`SELECT 'student' AS kind,id,NULL AS data FROM students WHERE id=?
-    UNION ALL SELECT 'service' AS kind,id,data FROM services WHERE ${serviceId ? "id" : "student_id"}=?`)
+  const { results } = await db.prepare(`SELECT 'student' AS kind,id,NULL AS data FROM students ${activeWhere("students", "WHERE id=?")}
+    UNION ALL SELECT 'service' AS kind,id,data FROM services ${activeWhere("services", "WHERE " + (serviceId ? "id" : "student_id") + "=?")}`)
     .bind(studentId, serviceId || studentId).all<{ kind: string; id: string; data: string }>();
   if (!results.some(row => row.kind === "student")) throw new Problem(404, "这条记录不存在");
   const options = results.filter(row => row.kind === "service");
@@ -104,7 +113,7 @@ export const tables: Table[] = [
   "catalogs",
 ];
 export const workspaceQueries = (db: D1Database) =>
-  tables.map((t) => db.prepare(`SELECT id,data,version,updated_at FROM ${t}`));
+  tables.map((t) => db.prepare(`SELECT id,data,version,updated_at FROM ${t} ${activeWhere(t)}`));
 export function unpackWorkspace(results: D1Result[]): Workspace {
   return Object.fromEntries(
     tables.map((t, i) => [
@@ -136,11 +145,12 @@ async function fullWorkspace(db: D1Database): Promise<WorkspaceUpdate> {
   return { full: true, cursor, data };
 }
 const deltaLimit = 250;
-type ChangeRow = { cursor: number; seq: number | null; entity: Table; entity_id: string; after: string };
+export const restoredStudentAction = "恢复学生档案";
+type ChangeRow = { cursor: number; seq: number | null; entity: Table; entity_id: string; after: string; action: string };
 function changesAfter(db: D1Database, since: number) {
-  return db.prepare(`SELECT head.cursor, change.seq, change.entity, change.entity_id, change.after
+  return db.prepare(`SELECT head.cursor, change.seq, change.entity, change.entity_id, change.after, change.action
     FROM (${revisionHead}) AS head LEFT JOIN
-    (SELECT seq,entity,entity_id,after FROM revisions WHERE seq>? ORDER BY seq LIMIT ${deltaLimit + 1}) AS change
+    (SELECT seq,entity,entity_id,after,action FROM revisions WHERE seq>? ORDER BY seq LIMIT ${deltaLimit + 1}) AS change
     ON 1=1 ORDER BY change.seq`).bind(since);
 }
 export async function workspaceUpdate(
@@ -151,7 +161,7 @@ export async function workspaceUpdate(
     const cursor = rows[0].cursor;
     // A removed entity has an empty after-image in the audit log. A full snapshot
     // also clears its old rows from clients that only know how to merge updates.
-    if (since <= cursor && rows.length <= deltaLimit && !rows.some(row => row.after === "{}")) {
+    if (since <= cursor && rows.length <= deltaLimit && !rows.some(row => row.after === "{}" || row.action === restoredStudentAction)) {
       const latest = new Map<string, ChangeRow>();
       for (const row of rows) {
         if (row.seq !== null) latest.set(row.entity + "/" + row.entity_id, row);
@@ -177,6 +187,8 @@ export function guard(db: D1Database, test: string, ...params: unknown[]) {
     .prepare(`INSERT INTO guards(ok) SELECT 0 WHERE NOT (${test})`)
     .bind(...params);
 }
+export const activeStudentGuard = (db: D1Database, studentId: string) =>
+  guard(db, "NOT EXISTS(SELECT 1 FROM deleted_students WHERE student_id=?)", studentId);
 // Live name keys are lowercase. A separate key frees the name while keeping its historical ID.
 const deletedCatalogKey = (id: string) => "DELETED:" + id;
 function catalogReferences(row: Entity | null): Record<string, string[]> {
@@ -223,6 +235,8 @@ export function record(
     vals = Object.values(extras),
     data = JSON.stringify(body);
   const sqls: D1PreparedStatement[] = [];
+  // Existing rows are checked for both visibility and version in the same query below.
+  if (studentId && !prior && table !== "students") sqls.push(activeStudentGuard(db, studentId));
   // A deletion can commit between form validation and this write. Keep prior links valid.
   const previousRefs = catalogReferences(prior);
   const newRefs = new Set(
@@ -242,7 +256,7 @@ export function record(
     sqls.push(
       guard(
         db,
-        `EXISTS(SELECT 1 FROM ${table} WHERE id=? AND version=?)`,
+        `EXISTS(SELECT 1 FROM ${table} ${activeWhere(table, "WHERE id=? AND version=?")})`,
         id,
         prior.version,
       ),
@@ -345,6 +359,8 @@ export async function commit(
     const msg = String(e);
     if (/version_guard|CHECK constraint failed/.test(msg))
       throw new Problem(409, "资料已更新，请核对最新版本后保存");
+    if (isUniqueViolation(e) && /students\.identity|students_identity/.test(msg))
+      throw new Problem(409, "已有同名学生档案。如果列表中找不到，请教务主管或管理员检查学生回收站。");
     if (isUniqueViolation(e))
       throw new Problem(409, "已有同名记录，请选择已有档案或名册项");
     throw e;
@@ -366,7 +382,7 @@ export async function history(
         : "entity_id";
   const res = await db
     .prepare(
-      `${revisionSelect} WHERE ${where}=? AND seq<? ORDER BY seq DESC LIMIT 50`,
+      `${revisionSelect} WHERE ${where}=? AND seq<? AND student_id NOT IN (${hiddenStudents}) ORDER BY seq DESC LIMIT 50`,
     )
     .bind(id, before)
     .all<Revision>();
