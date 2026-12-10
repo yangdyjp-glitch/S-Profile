@@ -477,7 +477,7 @@ async function run() {
   assert.equal(pendingPay.performance.status, "pending");
   assert.equal(pendingPay.performance.endedAt, pendingPay.closures.at(-1).at);
   const include = { decision: "include", recipients, expectedVersion: pendingPay.version };
-  for (const decision of ["include", "exclude", "adjust"]) {
+  for (const decision of ["include", "exclude", "adjust", "settleUndated"]) {
     const denied = await call(perfPath, "PUT", { ...include, decision }, { cookie: memberCookie, status: 403 });
     assert.equal(denied.field, "academicSupervisor");
   }

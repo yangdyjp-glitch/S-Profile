@@ -160,7 +160,7 @@ export interface Reward {
   confirmed: boolean;
 }
 export interface PerformanceReview {
-  status: "pending" | "included" | "excluded" | "legacy";
+  status: "pending" | "included" | "excluded" | "legacy" | "settled";
   endedAt: string;
   handledAt?: string;
   handledBy?: string;

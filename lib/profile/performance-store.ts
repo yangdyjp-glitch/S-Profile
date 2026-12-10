@@ -1,5 +1,5 @@
 import { currentClosure, roles, type Account, type Catalog, type Service } from "./model";
-import { booked, handlingMonth, performanceStatus, rewardRoles } from "./performance";
+import { booked, handlingMonth, performanceStatus, rewardRoles, settledWithoutMonth, unknownHistoricalRecipient } from "./performance";
 import { fail, month, Problem, reference, stamp, string } from "./validation";
 import type { Input } from "./store";
 
@@ -24,10 +24,12 @@ export function handlePerformance(s: Service, list: Catalog[], input: Input, act
     for (const role of rewardRoles) {
       if (!Object.hasOwn(changes, role)) continue;
       const old = rewards[role], next = object(changes[role]);
-      if (!booked(old)) fail(role, "只能更正已有工资月的记录。未登记的绩效请在服务结束后办理");
+      if (!old || (!booked(old) && !settledWithoutMonth(s, role))) fail(role, "只能更正已登记的绩效");
       const recipient = string(next.recipient), payroll = string(next.month);
-      if (!recipient || !month(payroll)) fail(role, "请填写" + roles[role] + "的归属人和有效工资年月");
-      reference(list, role, recipient, role, old.recipient);
+      if (settledWithoutMonth(s, role) && !payroll) {
+        if (!recipient && old.recipient) fail(role, "请保留或更正已有的奖励归属人");
+      } else if (!recipient || !month(payroll)) fail(role, "请填写" + roles[role] + "的归属人和有效工资年月");
+      if (recipient) reference(list, role, recipient, role, old.recipient);
       if (old.recipient === recipient && old.month === payroll) continue;
       rewards[role] = { recipient, month: payroll, confirmed: true };
       changed = true;
@@ -38,8 +40,36 @@ export function handlePerformance(s: Service, list: Catalog[], input: Input, act
     s.performance = { ...(s.performance ?? { status: "legacy", endedAt }), adjustment: { at, by: actor.name, reason } };
     return "更正绩效 · " + reason;
   }
+  if (decision === "settleUndated") {
+    if (s.serviceType === "teaching" || s.phase !== "completed" || status !== "legacy")
+      fail("decision", "只有已结束且待核对的历史申请服务可以这样登记");
+    if (input.month !== undefined) fail("month", "无工资月的历史结算不能指定工资年月");
+    const recipients = object(input.recipients);
+    let newlySettled = false;
+    for (const role of rewardRoles) {
+      const old = rewards[role];
+      if (booked(old)) continue;
+      const value = recipients[role];
+      if (value === null) {
+        if (old?.confirmed) fail(role, "原记录已有奖励归属，请核对后保留");
+        delete rewards[role];
+        continue;
+      }
+      if (typeof value !== "string" || !value.trim()) fail(role, "请选择" + roles[role] + "的原奖励归属");
+      const recipient = value === unknownHistoricalRecipient ? "" : string(value);
+      if (recipient) reference(list, role, recipient, role, old?.recipient);
+      else if (old?.recipient) fail(role, "已有奖励归属人，不能改为姓名未登记");
+      rewards[role] = { recipient, month: "", confirmed: true };
+      newlySettled = true;
+    }
+    if (!newlySettled) fail("decision", "请至少登记一项已结但不填写工资月的奖励");
+    s.rewards = rewards;
+    s.performance = { status: "settled", endedAt, handledAt: at, handledBy: actor.name, reason };
+    return "登记绩效已结（不登记工资月）" + (reason ? " · " + reason : "");
+  }
   if (decision !== "include" && decision !== "exclude") fail("decision", "请选择绩效办理方式");
   if (s.phase !== "completed") fail("phase", "这份服务尚未结束，办理结案后才能确认绩效");
+  if (status === "settled") fail("decision", "这份服务的历史绩效已结，如需补充归属或工资月请使用更正绩效");
   if (status === "included") fail("decision", "这份服务的绩效已经登记，如需调月请使用更正");
   if (status === "excluded" || status === "partial") {
     if (decision === "exclude") fail("decision", "这份服务已经处理");

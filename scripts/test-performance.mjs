@@ -3,7 +3,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { emptyService, emptyWorkspace } from "../lib/profile/model.ts";
-import { handlingMonth, performanceStatus, startPerformanceReview } from "../lib/profile/performance.ts";
+import { booked, handlingMonth, performanceStatus, performanceText, startPerformanceReview, unknownHistoricalRecipient } from "../lib/profile/performance.ts";
 import { payrollList, payrollRows } from "../lib/profile/payroll-list.ts";
 import { profileAccess, profileRoleLabel } from "../lib/profile/account-access.mjs";
 
@@ -62,6 +62,42 @@ try {
   const hist = service("historical"); assert.equal(performanceStatus(hist), "legacy");
   const oldEmpty = service("oldEmpty"); oldEmpty.rewards.teacher = { confirmed: true, month: "", recipient: "t" };
   assert.equal(performanceStatus(oldEmpty), "legacy");
+  const settle = { decision: "settleUndated", recipients: { teacher: "t", manager: "m" }, reason: "历史绩效已结" };
+  const undated=service("undated");
+  handle(undated,settle);
+  assert.equal(performanceText(undated),"绩效已结");
+  assert.equal(undated.performance.handledBy,actor.name);
+  assert.equal(undated.performance.defaultMonth,undefined);
+  for(const [role,id] of [["teacher","t"],["manager","m"]]) {
+    assert.deepEqual(undated.rewards[role],{recipient:id,month:"",confirmed:true});
+    assert.equal(booked(undated.rewards[role]),false);
+  }
+  const savedUndated=structuredClone(undated);
+  for(const repeated of [settle,include,{decision:"exclude"}]) assert.throws(()=>handle(undated,repeated));
+  startPerformanceReview(undated,jan); assert.deepEqual(undated,savedUndated);
+  for(const inputs of [{...settle,month:"2026-12"},{...settle,recipients:{manager:"m"}},{...settle,recipients:{teacher:"m",manager:"m"}}]) {
+    const unchanged=service(); assert.throws(()=>handle(unchanged,inputs)); assert.deepEqual(unchanged.rewards,{});
+  }
+  for(const disallowed of [active,deferred,{...service(),serviceType:"teaching"}]) assert.throws(()=>handle(disallowed,settle));
+  const unnamed=service("unnamed"); handle(unnamed,{...settle,recipients:{teacher:unknownHistoricalRecipient,manager:"m"}});
+  assert.deepEqual(unnamed.rewards.teacher,{recipient:"",month:"",confirmed:true});
+  const mixed=service("mixed"); mixed.rewards.teacher=structuredClone(oldTeacher);
+  handle(mixed,{...settle,recipients:{manager:"m"}});
+  assert.deepEqual(mixed.rewards.teacher,oldTeacher);
+  const due=service("due"); startPerformanceReview(due,jan);
+  const undatedRows=payrollRows({...emptyWorkspace,catalogs,services:[undated,unnamed,mixed,due]});
+  assert.equal(undatedRows.find(r=>r.service.id==="unnamed").rewards[0].recipient,"");
+  assert.deepEqual(payrollList(undatedRows,"","settled","all").rows.map(r=>r.service.id).sort(),["mixed","undated","unnamed"]);
+  assert.deepEqual(payrollList(undatedRows,"","","").rows.map(r=>r.service.id),["due"]);
+  assert.equal(payrollList(undatedRows,"","","2027-01").rows.length,0);
+  const mixView=payrollList(undatedRows,"","","2026-09");
+  assert.deepEqual(mixView.rows.map(r=>r.service.id),["mixed"]);assert.equal(mixView.rows[0].rewards[1].matches,false);
+  assert.deepEqual(mixView.summary.map(g=>g.people.length),[1,0]);
+  assert.throws(()=>handle(unnamed,{decision:"adjust",reason:"修正",changes:{teacher:{recipient:"",month:"2026-05"}}}));
+  handle(unnamed,{decision:"adjust",reason:"补登已核实教务",changes:{teacher:{recipient:"t",month:""}}});
+  assert.deepEqual(unnamed.rewards.teacher,{recipient:"t",month:"",confirmed:true});
+  handle(unnamed,{decision:"adjust",reason:"补登原工资月",changes:{teacher:{recipient:"t",month:"2025-03"}}});
+  assert.equal(booked(unnamed.rewards.teacher),true);assert.equal(unnamed.rewards.manager.month,"");
   const correction = { decision: "adjust", reason: "更正学管月份", changes: { manager: { month: "2027-02", recipient: "m" } } };
   handle(deferred, correction);
   assert.deepEqual(deferred.rewards.teacher, result.rewards.teacher);
@@ -92,7 +128,7 @@ try {
         const previous = structuredClone(s);
         assert.equal(render(PerformanceActions, s, viewer), "");
         assert(!render(PerformanceEditor, s, viewer).includes('type="submit"'));
-        for (const data of [include, { decision: "exclude" }, correction]) {
+        for (const data of [include, settle, { decision: "exclude" }, correction]) {
           assert.throws(() => handlePerformance(s, catalogs, data, viewer, jan), e => e.status === 403);
           assert.deepEqual(s, previous);
         }
@@ -102,6 +138,10 @@ try {
     assert.match(render(PerformanceActions, pending, viewer), /办理绩效/);
     assert.match(render(PerformanceActions, ex, viewer), /重新核对/);
     assert.match(render(PerformanceActions, deferred, viewer), /更正绩效/);
+    assert.match(render(PerformanceEditor, hist, viewer), /绩效已结（不登记工资月）/);
+    assert(!render(PerformanceEditor, pending, viewer).includes("不登记工资月"));
+    assert.match(render(PerformanceActions, undated, viewer), /更正绩效/);
+    assert(!render(PerformanceActions, undated, viewer).includes("办理绩效"));
     const test = structuredClone(pending);
     handlePerformance(test, catalogs, include, viewer, jan);
     handlePerformance(test, catalogs, correction, viewer, jan);

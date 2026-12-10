@@ -47,8 +47,8 @@ export default function RewardsPage() {
           {row.rewards.map(r => <td key={r.role}>
             <span className="reward-role-label" aria-hidden="true">{roles[r.role]}奖励</span>
             {!r.matches ? <span className="subtle" aria-label="不符合当前筛选">—</span> : r.month === null ? "不计绩效" : <>
-              <strong>{r.name || "待分配"}</strong>
-              <small>{r.registered ? r.month + " 工资" : row.status === "legacy" ? "工资月待核对" : "待确认归属"}</small>
+              <strong>{r.name || (r.undated ? "—" : "待分配")}</strong>
+              <small>{r.undated ? "绩效已结" : r.registered ? r.month + " 工资" : row.status === "legacy" ? "工资月待核对" : "待确认归属"}</small>
               {r.otherAssignee && <small>当前{roles[r.role]} · {r.otherAssignee}</small>}
             </>}
           </td>)}

@@ -344,7 +344,7 @@ export function displayField(key: string, value: unknown, w: Workspace): ReactNo
   if (key === "performance") {
     const p = value as import("../../lib/profile/model").PerformanceReview | undefined;
     if (!p) return "未登记";
-    return [{ pending: "绩效待确认", included: "已计入工资", excluded: "未登记部分不计绩效", legacy: "历史记录" }[p.status],
+    return [{ pending: "绩效待确认", included: "已计入工资", excluded: "未登记部分不计绩效", legacy: "历史记录", settled: "绩效已结" }[p.status],
       p.handledBy, p.handledAt && timeLabel(p.handledAt), p.defaultMonth && ("办理当月 " + p.defaultMonth), p.reason,
       p.adjustment && ("更正 · " + p.adjustment.by + " · " + timeLabel(p.adjustment.at) + " · " + p.adjustment.reason)].filter(Boolean).join(" · ");
   }
