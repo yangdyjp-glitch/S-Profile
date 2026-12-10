@@ -102,7 +102,7 @@ export default function StatisticsPage({ route }: { route: string }) {
   const changeRole = (next: StaffRole) => go(overviewPath(scope, next));
   return (
     <div className="stats-page">
-      <PageHead title="数据统计" subtitle="按学生档案去重。点击人数可查看名单和对应服务。"
+      <PageHead title="数据统计" subtitle="仅统计申请服务，同一名学生在每个分组内计一次。点击人数可查看名单和对应服务。"
         actions={<div className="segmented stats-switch" role="group" aria-label="统计范围">
           {(Object.keys(statisticsScopes) as StatisticsScope[]).map((value) =>
             <button type="button" key={value} aria-pressed={scope === value} className={scope === value ? "selected" : ""}
@@ -113,8 +113,8 @@ export default function StatisticsPage({ route }: { route: string }) {
           {card(report.total, "total")}
           {[...report.statuses].map(([label, m]) => card(m, label === "暂停中" ? "paused" : undefined))}
         </div>
-        <p className="stats-note">{scope === "active" ? "当前在服包含进行中、出愿中和暂停中。"
-          : "已完成服务按结案前的学生状况统计。"}同一学生有多份服务时，可以出现在多个分组。</p>
+        <p className="stats-note">{scope === "active" ? "收到合格通知后仍继续申请的学生，也计入当前在服。"
+          : "已完成包含所有已结束的申请服务，按结案前的学生状况统计。"}同一学生有多份服务时，可以出现在多个分组。</p>
       </Section>
       <div className="stats-grid">
         <Section title="各目标时间的出愿情况">

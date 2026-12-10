@@ -49,7 +49,7 @@ export async function api(
   request: Request,
   env: Cloudflare.Env,
   isSetupOwner?: boolean,
-  portal?: { member: Account; crmLocalId?: string },
+  portal?: { member: Account; crmLocalId?: string; platformAdmin?: boolean },
 ) {
   try {
     const url = new URL(request.url),
@@ -122,14 +122,18 @@ export async function api(
       );
     const actor = portal?.member || await member(auth, request.headers);
     if (section === "access" && method === "GET") {
-      const canImportCrmOrders = !!actor && await hasActiveCrmAccount(db, portal?.crmLocalId).catch(() => false);
+      const since = actor ? cursorValue(url.searchParams.get("since")) : null;
+      const [canImportCrmOrders, workspace] = actor ? await Promise.all([
+        hasActiveCrmAccount(db, portal?.crmLocalId).catch(() => false),
+        since !== null || url.searchParams.get("workspace") === "1" ? workspaceUpdate(db, since) : undefined,
+      ]) : [false, undefined];
       return json({
         user: actor,
         canViewCrmOrders: actor?.role === "admin" && canImportCrmOrders,
+        canManageAccounts: portal ? portal.platformAdmin === true : actor?.role === "admin",
         canImportCrmOrders,
         canSetup: !actor && (await setupAvailable(request, env, isSetupOwner)),
-        ...(actor && url.searchParams.get("workspace") === "1"
-          ? { workspace: await workspaceUpdate(db, null) } : {}),
+        ...(workspace && { workspace }),
       });
     }
     if (!actor) throw new Problem(401, "请先使用内部账号登录");
@@ -164,7 +168,7 @@ export async function api(
         const s = await one(db, "services", String(input.serviceId));
         const stmt = await attachCrmOrder(db, key, s.id, actor.name, "link");
         return { sql: [stmt], result: { id: s.id } };
-      }));
+      }, cursorValue(request.headers.get("x-workspace-since"))));
     }
     if (section === "workspace" && method === "GET") {
       const since = cursorValue(url.searchParams.get("since"));

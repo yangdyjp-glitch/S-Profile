@@ -28,6 +28,13 @@ export type StudentListRow = Pick<Student, "id" | "name" | "orderMonth" | "locat
 
 export const compareStudentNames = new Intl.Collator("zh-CN").compare;
 const compareText = new Intl.Collator("zh-CN", { numeric: true }).compare;
+const servicePriority = { progress: 0, applying: 0, paused: 1, completed: 2 };
+export function archiveServiceOrder(a: Service, b: Service) {
+  return servicePriority[a.phase] - servicePriority[b.phase] || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
+}
+export function firstArchiveService(services: Service[]) {
+  return services.reduce<Service | undefined>((best, s) => !best || archiveServiceOrder(s, best) < 0 ? s : best, undefined);
+}
 
 function lastArchiveUpdate(student: Student, services: Service[]) {
   let last = Date.parse(student.updatedAt);
@@ -75,25 +82,36 @@ export function studentArchiveData(archives: Student[], services: Service[], cat
 }
 
 const searchName = (name: string) => identity(name.normalize("NFKC")).toLowerCase();
-export function findStudentServices(students: Student[], services: Service[], query: string) {
+export function studentSearchIndex(students: Student[], services: Service[]) {
+  const names = students.map(student => ({ student, name: searchName(student.name) }));
+  const byStudent = new Map<string, Service[]>();
+  for (const service of services) {
+    const list = byStudent.get(service.studentId);
+    if (list) list.push(service);
+    else byStudent.set(service.studentId, [service]);
+  }
+  for (const list of byStudent.values()) if (list.length > 1)
+    list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+  return { names, byStudent };
+}
+export function searchStudentIndex({ names, byStudent }: ReturnType<typeof studentSearchIndex>, query: string) {
   const term = searchName(query);
   const results: { student: Student; service?: Service }[] = [];
   if (!term) return results;
 
-  const matches = students.map(student => ({ student, name: searchName(student.name) }))
-    .filter(({ name }) => name.includes(term));
+  const matches = names.filter(({ name }) => name.includes(term));
   const rank = (name: string) => name === term ? 0 : name.startsWith(term) ? 1 : 2;
   matches.sort((a, b) => rank(a.name) - rank(b.name) || compareStudentNames(a.name, b.name)
     || a.student.id.localeCompare(b.student.id));
-  const byStudent = new Map(matches.map(({ student }) => [student.id, [] as Service[]]));
-  for (const service of services) byStudent.get(service.studentId)?.push(service);
   for (const { student } of matches) {
-    const linked = byStudent.get(student.id)!;
-    linked.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+    const linked = byStudent.get(student.id) || [];
     if (!linked.length) results.push({ student });
     for (const service of linked) results.push({ student, service });
   }
   return results;
+}
+export function findStudentServices(students: Student[], services: Service[], query: string) {
+  return searchStudentIndex(studentSearchIndex(students, services), query);
 }
 
 export const missingOrderMonth = "none";

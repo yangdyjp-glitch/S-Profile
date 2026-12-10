@@ -40,6 +40,11 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
         return res.json();
       };
       const access = await call("access", 200);
+      assert.equal(access.canManageAccounts, false);
+      portal.platformAdmin = true;
+      assert.equal((await call("access", 200)).canManageAccounts, true);
+      await call("admin/users", 403);
+      portal.platformAdmin = false;
       assert.equal(access.canViewCrmOrders, page);
       assert.equal(access.canImportCrmOrders, active);
       assert.deepEqual(await call("tail-payments", 200), { states: { [service.id]: "pending" } });

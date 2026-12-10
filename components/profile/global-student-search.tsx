@@ -3,18 +3,22 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { Search, X } from "lucide-react";
 import { admissionsByService, workbenchGroup, workbenchGroups } from "../../lib/profile/list";
 import { durationLabel, servicePhaseLabel } from "../../lib/profile/model";
-import { findStudentServices } from "../../lib/profile/student-list";
+import { searchStudentIndex, studentSearchIndex } from "../../lib/profile/student-list";
 import { studentPath, useSite } from "./ui";
 
+const batch = 24;
 export function GlobalStudentSearch() {
   const { w, go } = useSite();
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [active, setActive] = useState(-1);
+  const [limit, setLimit] = useState(batch);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const listId = useId();
-  const matches = useMemo(() => findStudentServices(w.students, w.services, query), [w.students, w.services, query]);
+  const hasQuery = !!query.trim();
+  const index = useMemo(() => hasQuery ? studentSearchIndex(w.students, w.services) : null, [hasQuery, w.students, w.services]);
+  const matches = useMemo(() => index ? searchStudentIndex(index, query) : [], [index, query]);
   const admissions = useMemo(() => admissionsByService(w.applications), [w.applications]);
   const names = useMemo(() => new Map(w.catalogs.map(c => [c.id, c.name])), [w.catalogs]);
   const open = expanded && !!query.trim();
@@ -27,6 +31,8 @@ export function GlobalStudentSearch() {
   function change(value: string) {
     setQuery(value);
     setActive(-1);
+    setLimit(batch);
+    if (list.current) list.current.scrollTop = 0;
     setExpanded(!!value.trim());
   }
   function choose(index: number) {
@@ -65,8 +71,12 @@ export function GlobalStudentSearch() {
           onClick={() => { change(""); input.current?.focus(); }}><X size={14} aria-hidden="true" /></button>}
       </div>
       <div className="global-student-results" hidden={!open}>
-        <ul id={listId} ref={list} role="listbox" aria-label="全局学生搜索结果">
-          {open && matches.map(({ student, service }, index) => {
+        <ul id={listId} ref={list} role="listbox" aria-label="全局学生搜索结果" onScroll={e => {
+          const el = e.currentTarget;
+          if (limit < matches.length && el.scrollTop + el.clientHeight >= el.scrollHeight - 40)
+            setLimit(n => Math.min(n + batch, matches.length));
+        }}>
+          {open && matches.slice(0, Math.max(limit, selected + 1)).map(({ student, service }, index) => {
             const teaching = service?.serviceType === "teaching";
             const group = service && (teaching ? service.phase : workbenchGroup(service, admissions));
             const category = teaching ? servicePhaseLabel(service) : group ? workbenchGroups[group] : "学生档案";
@@ -74,7 +84,7 @@ export function GlobalStudentSearch() {
               ? ["授课服务", service.teaching && durationLabel(service.teaching.totalMinutes)]
               : [service.projects.map(id => names.get(id)).filter(Boolean).join("、") || "申请服务", service.targets.join(" / ")]);
             return (
-              <li key={service?.id ?? student.id} id={listId + "-" + index} role="option" aria-selected={selected === index}
+              <li key={service?.id ?? student.id} id={listId + "-" + index} role="option" aria-posinset={index+1} aria-setsize={matches.length} aria-selected={selected === index}
                 onMouseDown={e => e.preventDefault()} onClick={() => choose(index)}>
                 <strong>{student.name}</strong>
                 <span className={group ? "stage-pill " + group : "tag"}>{category}</span>
@@ -83,6 +93,9 @@ export function GlobalStudentSearch() {
             );
           })}
         </ul>
+        {open && Math.max(limit, selected + 1) < matches.length && <button className="link search-more" type="button"
+          onMouseDown={e => e.preventDefault()} onClick={() => { setLimit(n => Math.min(matches.length, Math.max(n, selected + 1) + batch)); input.current?.focus(); }}>
+          显示更多（共 {matches.length} 条）</button>}
         {open && !matches.length && <p role="status">没有找到匹配的学生</p>}
       </div>
     </div>

@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, LoaderCircle } from "lucide-react";
 import { admissionsByService, workbenchGroup, workbenchGroups } from "../../lib/profile/list";
 import { catalogOptionLabel, labelOf, serviceLabel, type Catalog, type Service, type Student } from "../../lib/profile/model";
 import { compareStudentNames, type StudentListRow } from "../../lib/profile/student-list";
@@ -39,7 +39,8 @@ function InstitutionSelect({ student, service, channels, description }: {
   }
   return <>
     <div className="institution-choice" title={service ? "点击修改这份服务的签约机构" : "点击登记签约机构，建立首份服务时自动带入"}>
-      <span aria-hidden="true">{shown}</span><ChevronDown size={14} aria-hidden="true" />
+      <span aria-hidden="true">{shown}</span>{saving !== null
+        ? <LoaderCircle className="spin" size={14} role="img" aria-label="正在保存" /> : <ChevronDown size={14} aria-hidden="true" />}
       <select className="cell-select" aria-label={name} aria-busy={saving !== null} disabled={saving !== null}
         value={value} onFocus={() => { beganAt.current = owner.version; }} onPointerDown={() => { beganAt.current = owner.version; }}
         onBlur={() => { beganAt.current = null; }} onChange={e => void change(e.currentTarget.value)}>

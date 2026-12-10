@@ -197,6 +197,7 @@ async function run() {
   await call("workspace", "GET", undefined, { status: 401 });
   await call("tail-payments", "GET", undefined, { status: 401 });
   assert.equal((await call("access?workspace=1")).workspace, undefined);
+  assert.equal((await call("access?since=0")).workspace, undefined);
   await call("workspace?since=0", "GET", undefined, { status: 401 });
   await call("exports", "POST", { scope: "full" }, { status: 401 });
   await call("imports/example/original", "GET", undefined, { status: 401 });
@@ -245,6 +246,8 @@ async function run() {
   const sessionWorkspace = await call("access?workspace=1");
   assert.equal(sessionWorkspace.user.id, staff.id);
   assert.equal(sessionWorkspace.user.canConfirmPerformance, false);
+  assert.equal(sessionWorkspace.canManageAccounts, false);
+  assert.equal((await call("access","GET",undefined,{cookie:adminCookie})).canManageAccounts, true);
   const ownerAccess = (await call("access", "GET", undefined, { cookie: adminCookie })).user;
   assert.equal(ownerAccess.canConfirmPerformance, false);
   const supervise = (uid, enabled) => call("admin/users/" + uid, "PATCH", { action: "academicSupervisor", enabled }, { cookie: adminCookie });
@@ -264,6 +267,11 @@ async function run() {
   }
   const initial = sessionWorkspace.workspace;
   assert.equal(initial.full, true);
+  const resumed = await call("access?since=" + initial.cursor);
+  assert.deepEqual(resumed.workspace, await call("workspace?since=" + initial.cursor));
+  assert.equal(resumed.user.canConfirmPerformance, false);
+  assert.equal((await call("access")).workspace, undefined);
+  await call("access?since=-1", "GET", undefined, { status: 422 });
   assert.equal(initial.data.catalogs.length, 34);
   const syncHeaders = (cursor) => ({ "X-Workspace-Since": String(cursor) });
   await call("workspace?since=-1", "GET", undefined, { status: 422 });
@@ -1051,6 +1059,10 @@ async function run() {
   await call(existingNotes,"POST",{kind:"progress",serviceId:teaching.id,body:"应拒绝"},{status:422});
   const scoped = await call(existingNotes,"POST",{kind:"progress",serviceId:second.id,body:"只属于第二份服务"});
   assert.equal((await call("entries/"+scoped.id)).serviceId,second.id);
+  await call(existingNotes,"POST",{kind:"progress",serviceId:"missing-service",body:"不应保存"},{status:404});
+  await call("students/missing-student/entries","POST",{kind:"progress",serviceId:second.id,body:"不应保存"},{status:404});
+  const afterEntries = (await call("access?since=" + initial.cursor)).workspace;
+  assert.deepEqual(afterEntries, await call("workspace?since=" + initial.cursor));
   const activeCatalog = (await call("workspace")).catalogs.filter(c => c.active && !c.deleted);
   const activeId = kind => activeCatalog.find(c => c.kind === kind).id;
   const newService = { ...service, status: "当期申请", projects: [activeId("project")], teacher: activeId("teacher"), channel: activeId("channel") };

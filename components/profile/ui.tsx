@@ -62,7 +62,8 @@ export async function request<T = any>(
   if (ownerSetupKey && (url.split("?")[0] === "access" || url.startsWith("setup/"))) {
     headers.set("X-S-Profile-Setup", ownerSetupKey);
   }
-  const r = await fetch(profilePath("/api/" + url), {
+  const target = ownerSetupKey && url === "access?workspace=1" ? url + "&setup=1" : url;
+  const r = await fetch(profilePath("/api/" + target), {
     method,
     credentials: "same-origin",
     cache: "no-store",
@@ -78,7 +79,7 @@ export async function request<T = any>(
     if (r.status === 401 && usesTyai()) openTyaiLogin();
     if (r.status === 401 && !url.startsWith("auth/"))
       window.dispatchEvent(new Event("profile-session-expired"));
-    throw new ApiError(v.message || "请求未完成", r.status, v.latest);
+    throw new ApiError(v.message || v.error || "请求未完成", r.status, v.latest);
   }
   if (url === "setup/complete") ownerSetupKey = "";
   return v as T;

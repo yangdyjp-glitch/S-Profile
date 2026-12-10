@@ -664,6 +664,7 @@ summary:hover {
   padding: 8px 10px;
   color: var(--muted);
 }
+.global-student-results .search-more { padding: 5px 10px; }
 .avatar,
 .record-icon,
 .history-icon {

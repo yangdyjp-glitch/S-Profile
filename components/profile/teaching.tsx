@@ -1,6 +1,6 @@
 "use client";
 import { TailField } from "./tail-payments";
-import { useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { durationLabel, serviceLabel, servicePhaseLabel, taughtMinutes, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
 import { CrmImportFields, CrmImportSource, useCrmOrderImport } from "./crm-import";
@@ -127,9 +127,15 @@ export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
 export function TeachingWorkbench() {
   const { w, go, open } = useSite();
   const [phase,setPhase] = useState("progress"), [q,setQ] = useState("");
-  const rows = w.services.filter(s => s.serviceType === "teaching" && s.phase === phase)
-    .map(s => ({ s, name: w.students.find(st => st.id === s.studentId)?.name || "" }))
-    .filter(r => r.name.includes(q.trim())).sort((a,b) => b.s.updatedAt.localeCompare(a.s.updatedAt));
+  const names = useMemo(() => new Map(w.students.map(st => [st.id, st.name])), [w.students]);
+  const all = useMemo(() => w.services.filter(s => s.serviceType === "teaching" && s.phase === phase)
+    .map(s => {
+      const t = s.teaching!;
+      const latest = t.lessons.reduce<Lesson | undefined>((best, l) => !l.voided && (!best || l.date >= best.date) ? l : best, undefined);
+      return { s, t, name: names.get(s.studentId) || "", used: taughtMinutes(t), latest };
+    }).sort((a,b) => b.s.updatedAt.localeCompare(a.s.updatedAt)), [w.services, names, phase]);
+  const term = useDeferredValue(q).trim();
+  const rows = useMemo(() => term ? all.filter(r => r.name.includes(term)) : all, [all, term]);
   return <><PageHead title="授课服务" actions={<button className="btn primary" onClick={() => open("新建授课服务",<TeachingEditor />)}>新建授课服务</button>} />
     <section className="panel"><div className="section-pad actions"><div className="segmented">
       {[["progress","正在授课"],["completed","结束授课"]].map(([v,label]) => <button key={v} className={phase===v?"selected":""}
@@ -137,7 +143,7 @@ export function TeachingWorkbench() {
       <input className="compact" aria-label="筛选本分类学生姓名" placeholder="筛选本分类学生姓名" value={q} onChange={e=>setQ(e.target.value)} /></div>
     {rows.length ? <div className="table-scroll"><table className="data-table"><thead><tr>
       {["学生姓名","授课总时长","已授课时长","剩余时长","最近授课总结"].map(h=><th key={h}>{h}</th>)}</tr></thead>
-    <tbody>{rows.map(({s,name}) => { const t=s.teaching!, used=taughtMinutes(t), latest=lessonsOf(s)[0]; return <tr key={s.id}>
+    <tbody>{rows.map(({s,name,t,used,latest}) => { return <tr key={s.id}>
       <td><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{name}</button></td>
       <td>{durationLabel(t.totalMinutes)}</td><td>{durationLabel(used)}</td><td>{durationLabel(t.totalMinutes-used)}</td>
       <td><LatestLessonSummary key={latest?.id} body={latest?.body} /></td></tr>; })}</tbody></table></div> : <Empty title={q ? "没有匹配的学生" : "暂无" + (phase==="progress"?"正在授课":"结束授课") + "的服务"} />}</section></>;

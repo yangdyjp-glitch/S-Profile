@@ -1,6 +1,7 @@
 "use client";
 import { TailField } from "./tail-payments";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { archiveServiceOrder } from "../../lib/profile/student-list";
 import {
   ChevronDown,
   FileClock,
@@ -475,15 +476,12 @@ function ServiceHistoryPanels({ s }: { s: Service }) {
     </div>
   );
 }
-const servicePriority = { progress: 0, applying: 0, paused: 1, completed: 2 };
-
 export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId?: string; legacy: boolean }) {
   const { w, open, go } = useSite();
   const st = w.students.find((student) => student.id === id);
   const choices = useMemo(() => {
     const services = w.services.filter((service) => service.studentId === id);
-    services.sort((a, b) => servicePriority[a.phase] - servicePriority[b.phase] ||
-      b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+    services.sort(archiveServiceOrder);
     return services.map((service) => {
       const projects = service.projects.map((p) => labelOf(w.catalogs, p));
       const label = service.serviceType === "teaching" ? serviceLabel(service, w.catalogs) : [

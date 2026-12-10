@@ -10,7 +10,7 @@ function useTails() {
   if (!value) throw new Error("TailPaymentsProvider is required");
   return value;
 }
-export function TailPaymentsProvider({ children }: { children: ReactNode }) {
+export function TailPaymentsProvider({ active = true, children }: { active?: boolean; children: ReactNode }) {
   const [snapshot, setSnapshot] = useState<TailSnapshot>(null);
   const pending = useRef<Promise<void> | null>(null);
   const refresh = useCallback(() => {
@@ -24,18 +24,22 @@ export function TailPaymentsProvider({ children }: { children: ReactNode }) {
     return task;
   }, []);
   useEffect(() => {
+    if (!active) {
+      pending.current = null;
+      setSnapshot(null);
+      return;
+    }
     const visible = () => { if (document.visibilityState === "visible") void refresh(); };
     visible();
     window.addEventListener("focus", visible);
     document.addEventListener("visibilitychange", visible);
     const timer = window.setInterval(visible, 60000);
     return () => {
-      pending.current = null;
       window.clearInterval(timer);
       window.removeEventListener("focus", visible);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [refresh]);
+  }, [active, refresh]);
   const value = useMemo(() => ({ snapshot, refresh }), [snapshot, refresh]);
   return <TailContext.Provider value={value}>{children}</TailContext.Provider>;
 }

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { flushSync } from "react-dom";
+import { LoaderCircle } from "lucide-react";
 import { showsWorkbenchProgress, type WorkbenchGroup } from "../../lib/profile/list";
 import { catalogOptionLabel, choices, requiresActiveStatus, type Catalog, type Service, type Student } from "../../lib/profile/model";
 import { ApiError, type useSite } from "./ui";
@@ -80,6 +81,7 @@ export function WorkbenchChoices({ group, service, student, staff, actions, draf
         <div className={"cell-edit cell-choice" + (field === "progress" ? " progress-choice" : "")}
           data-progress={field === "progress" ? value : undefined}>
           <span aria-hidden="true">{display}</span>
+          {saving?.field === field && <LoaderCircle className="spin" size={13} role="img" aria-label="正在保存" />}
           <select
             className="cell-select"
             name={field}

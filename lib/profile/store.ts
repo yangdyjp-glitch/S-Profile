@@ -79,6 +79,23 @@ export async function serviceEditContext(db: D1Database, id: string, includeScho
   if (!service) throw new Problem(404, "这条记录不存在");
   return { service, apps, catalogs };
 }
+// A new follow-up needs both the archive and the candidate service. Fetch them
+// in one database snapshot, including the no-service and ambiguous cases.
+export async function entryService(db: D1Database, studentId: string, serviceId: string) {
+  const { results } = await db.prepare(`SELECT 'student' AS kind,id,NULL AS data FROM students WHERE id=?
+    UNION ALL SELECT 'service' AS kind,id,data FROM services WHERE ${serviceId ? "id" : "student_id"}=?`)
+    .bind(studentId, serviceId || studentId).all<{ kind: string; id: string; data: string }>();
+  if (!results.some(row => row.kind === "student")) throw new Problem(404, "这条记录不存在");
+  const options = results.filter(row => row.kind === "service");
+  if (serviceId && !options.length) throw new Problem(404, "这条记录不存在");
+  const candidates = options.filter(row => {
+    const s = JSON.parse(row.data) as Service;
+    return s.studentId === studentId && s.serviceType !== "teaching";
+  });
+  if (serviceId && !candidates.length) throw new Problem(422, "请选择该生的申请服务", "serviceId");
+  if (candidates.length > 1) throw new Problem(422, "请选择这条跟进所属的申请服务", "serviceId");
+  return candidates[0]?.id || "";
+}
 export const tables: Table[] = [
   "students",
   "services",

@@ -36,6 +36,7 @@ import { PasswordEditor } from "./editors";
 import { Login } from "./login";
 import {
   Brand,
+  ApiError,
   Dialog,
   Empty,
   ErrorBox,
@@ -52,7 +53,7 @@ const StatisticsPage = lazy(() => import("./statistics-page"));
 const servicePages = ["services", "teaching", "crm-orders"];
 const detailSources = [...servicePages, "students", "statistics", "rewards"];
 type CrmAccess = "none" | "import" | "orders";
-type SiteAccess = { user: Account | null; canSetup: boolean; canViewCrmOrders: boolean; canImportCrmOrders: boolean; workspace?: WorkspaceUpdate };
+type SiteAccess = { user: Account | null; canSetup: boolean; canManageAccounts: boolean; canViewCrmOrders: boolean; canImportCrmOrders: boolean; workspace?: WorkspaceUpdate };
 function crmAccessFor(a: SiteAccess): CrmAccess {
   if (!a.user || a.canImportCrmOrders !== true) return "none";
   return a.user.role === "admin" && a.canViewCrmOrders === true ? "orders" : "import";
@@ -68,6 +69,7 @@ const nav = [
 export default function Site() {
   const [user, setUser] = useState<Account | null>(null),
     [canSetup, setCan] = useState(false),
+    [canManageAccounts, setCanManageAccounts] = useState(false),
     [crmAccess, setCrmAccess] = useState<CrmAccess>("none"),
     [w, setW] = useState<Workspace>(emptyWorkspace),
     [loaded, setLoaded] = useState(false),
@@ -196,6 +198,7 @@ export default function Site() {
     setMenu(false);
     setProfile(false);
     setCan(false);
+    setCanManageAccounts(false);
     setCrmAccess("none");
     setFilters(defaultFilters);
     setRestoreServiceScroll(false);
@@ -217,6 +220,7 @@ export default function Site() {
         return;
       }
       setCan(a.canSetup);
+      setCanManageAccounts(a.canManageAccounts === true);
       setCrmAccess(crmAccessFor(a));
       setUser(a.user);
       if (a.workspace) apply(a.workspace, null, generation);
@@ -227,43 +231,36 @@ export default function Site() {
       if (session.current === generation) setChecking(false);
     }
   }, [refresh, apply]);
+  const lastList = useRef("students");
+  const selectLocation = useCallback(() => {
+    if (location.hash === "#imports") window.history.replaceState(window.history.state, "", "#" + adminImportsRoute);
+    const path = location.hash.slice(1) || "services", section = path.split("/")[0];
+    if (section === "services") setRestoreServiceScroll(serviceListScrollRef.current.top > 0);
+    if (detailSources.includes(section)) lastList.current = section;
+    if (section === "student" || section === "service") {
+      const saved = window.history.state?.profileList;
+      if (detailSources.includes(saved)) lastList.current = saved;
+      else if (section === "service") lastList.current = "services";
+      if (saved !== lastList.current) {
+        window.history.replaceState({ ...window.history.state, profileList: lastList.current }, "");
+      }
+      setDetailList(lastList.current);
+    }
+    setRoute(path);
+    setMenu(false);
+    setProfile(false);
+    setView(null);
+  }, []);
   useEffect(() => {
     void access();
-    let lastList = "students";
-    const hash = () => {
-      if (location.hash === "#imports") {
-        window.history.replaceState(window.history.state, "", "#" + adminImportsRoute);
-      }
-      const path = location.hash.slice(1) || "services";
-      if (path === "accounts" && usesTyai()) {
-        window.location.replace("/admin");
-        return;
-      }
-      const section = path.split("/")[0];
-      if (section === "services") setRestoreServiceScroll(serviceListScrollRef.current.top > 0);
-      if (detailSources.includes(section)) lastList = section;
-      if (section === "student" || section === "service") {
-        const saved = window.history.state?.profileList;
-        if (detailSources.includes(saved)) lastList = saved;
-        else if (section === "service") lastList = "services";
-        if (saved !== lastList) {
-          window.history.replaceState({ ...window.history.state, profileList: lastList }, "");
-        }
-        setDetailList(lastList);
-      }
-      setRoute(path);
-      setMenu(false);
-      setProfile(false);
-      setView(null);
-    };
-    hash();
-    window.addEventListener("hashchange", hash);
+    selectLocation();
+    window.addEventListener("hashchange", selectLocation);
     window.addEventListener("profile-session-expired", clear);
     return () => {
-      window.removeEventListener("hashchange", hash);
+      window.removeEventListener("hashchange", selectLocation);
       window.removeEventListener("profile-session-expired", clear);
     };
-  }, [access, clear]);
+  }, [access, clear, selectLocation]);
   const accountId = user?.id;
   useEffect(() => {
     if (!accountId) return;
@@ -277,15 +274,36 @@ export default function Site() {
         return old.role === role && (old.canConfirmPerformance === true) === allowed ? old : { ...old, role, canConfirmPerformance: allowed };
       });
     };
-    const checkAccess = async () => {
+    let focusTask: Promise<void> | null = null;
+    const checkAccess = async (withChanges = false) => {
       if (document.visibilityState !== "visible") return;
-      const current = ++sequence;
-      const a = await request<SiteAccess>("access").catch(() => null);
+      const current = ++sequence, generation = session.current;
+      const base = withChanges ? cursor.current : null;
+      const a = await request<SiteAccess>(base !== null ? "access?since=" + base : "access").catch((e) => {
+        if (current === sequence && generation === session.current) {
+          if (e instanceof ApiError && e.status === 403) { clear(); setError(e.message); }
+          else if (withChanges) setError(e.message);
+        }
+        return null;
+      });
+      if (generation !== session.current) return;
+      // A newer permission poll may finish first. Its result must take
+      // precedence, but a workspace delta for the same session is still useful.
+      if (a?.user?.id === accountId && a.workspace) apply(a.workspace, base, generation);
       if (current !== sequence) return;
       if (a?.user?.id === accountId) {
         setCrmAccess(crmAccessFor(a));
+        setCanManageAccounts(a.canManageAccounts === true);
         updateAccount(a.user);
+        if (withChanges) {
+          setError("");
+          if (!a.workspace) await refresh().catch(e => setError(e.message));
+        }
+      } else if (a) {
+        clear();
+        void access();
       } else {
+        setCanManageAccounts(false);
         setCrmAccess("none");
         updateAccount(null);
       }
@@ -297,26 +315,28 @@ export default function Site() {
     };
     const performanceDenied = () => { sequence++; updateAccount(null); };
     const focus = () => {
-      if (document.visibilityState === "visible") {
-        refresh().catch((e) => setError(e.message));
-        void checkAccess();
-      }
+      if (document.visibilityState !== "visible" || focusTask) return;
+      focusTask = checkAccess(true).finally(() => { focusTask = null; });
     };
-    const timer = window.setInterval(checkAccess, 30000);
+    const permissionChanged = () => { void checkAccess(); };
+    const timer = window.setInterval(() => { if (!focusTask) permissionChanged(); }, 30000);
     window.addEventListener("focus", focus);
-    window.addEventListener("profile-account-access-changed", checkAccess);
+    window.addEventListener("profile-account-access-changed", permissionChanged);
     window.addEventListener("profile-performance-access-denied", performanceDenied);
     window.addEventListener("profile-crm-access-denied", denied);
     return () => {
       sequence++;
       window.clearInterval(timer);
       window.removeEventListener("focus", focus);
-      window.removeEventListener("profile-account-access-changed", checkAccess);
+      window.removeEventListener("profile-account-access-changed", permissionChanged);
       window.removeEventListener("profile-performance-access-denied", performanceDenied);
       window.removeEventListener("profile-crm-access-denied", denied);
     };
-  }, [accountId, refresh]);
+  }, [accountId, refresh, apply, clear, access]);
   const blockedOrderRoute = !!user && !canViewCrmOrders && route.split("/")[0] === "crm-orders";
+  useEffect(() => {
+    if (user && route === "accounts" && canManageAccounts && usesTyai()) window.location.replace("/admin");
+  }, [user, route, canManageAccounts]);
   useEffect(() => {
     if (blockedOrderRoute) window.location.replace("#services");
   }, [blockedOrderRoute]);
@@ -326,10 +346,13 @@ export default function Site() {
     return () => clearTimeout(timer);
   }, [toast]);
   const go = useCallback((path: string) => {
-    location.hash = path;
+    if (location.hash !== "#" + path) {
+      window.history.pushState(null, "", "#" + path);
+      selectLocation();
+    }
     if (menu) dismissMenu();
     setProfile(false);
-  }, [menu, dismissMenu]);
+  }, [menu, dismissMenu, selectLocation]);
   const open = useCallback((title: string, node: React.ReactNode, wide = false, anchor?: HTMLButtonElement, onCancel?: () => void) => {
     setView({ title, node, wide, anchor, onCancel });
     setProfile(false);
@@ -365,7 +388,8 @@ export default function Site() {
     active = servicePages.includes(section) ? "services" : section;
   return (
     <SiteContext.Provider value={site}>
-      <TailPaymentsProvider key={user.id}>
+      <TailPaymentsProvider key={user.id} active={studentDetail || !!tailNotice ||
+        (page === "services" && (filters.phase === "admitted" || filters.phase === "completed"))}>
       <div className="shell">
         {menu && (
           <button
@@ -392,7 +416,7 @@ export default function Site() {
           </div>
           <nav aria-label="主导航">
             {nav
-              .filter((n) => n.key !== "accounts" || user.role === "admin")
+              .filter((n) => n.key !== "accounts" || canManageAccounts)
               .map((n) => (
                 <button
                   key={n.key}
@@ -521,7 +545,8 @@ export default function Site() {
             ) : page === "catalogs" ? (
               <CatalogPage />
             ) : page === "accounts" ? (
-              <Accounts />
+              usesTyai() ? <Empty title={canManageAccounts ? "正在打开 TYAI 账号管理" : "账号管理仅向 TYAI 平台管理员开放"}
+                action={<button className="btn" onClick={() => go("services")}>返回服务工作台</button>} /> : <Accounts />
             ) : (
               <Empty
                 title="页面不存在"

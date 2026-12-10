@@ -85,7 +85,7 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
     if(!claim)return api(request, bindings, isOwner);
     try {
       const member=await profileIdentity(storage.DB,claim);
-      return api(request,bindings,false,{member,crmLocalId:claim.crmLocalId});
+      return api(request,bindings,false,{member,crmLocalId:claim.crmLocalId,platformAdmin:claim.platformAdmin===true});
     }
     catch(error){if(error.status)return c.json({error:error.message},error.status);throw error;}
   });
@@ -93,6 +93,15 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
     await next();
     if (!c.res.ok) return;
     const asset = c.req.path.startsWith("/assets/");
+    // A relative URL also resolves under the TYAI /s-profile/ mount. This is a
+    // same-document preload. The authenticated API response remains private/no-store.
+    if (c.req.method === "GET" && ["/", "/index.html"].includes(c.req.path) &&
+      (c.get("tyai") || /(?:^|;\s*)(?:__Secure-)?better-auth\.session_token=/.test(c.req.header("cookie") || ""))) {
+      c.header("Link", '<./api/access?workspace=1>; rel=preload; as=fetch; crossorigin=anonymous');
+      c.header("Cache-Control", "private, no-store");
+      c.header("Vary", "Cookie");
+      return;
+    }
     const cache = asset ? "public, max-age=31536000, immutable"
       : c.req.path === "/campus.webp" ? "public, max-age=86400" : "no-cache";
     c.header("Cache-Control", cache);

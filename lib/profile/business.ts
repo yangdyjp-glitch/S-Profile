@@ -38,7 +38,7 @@ import {
   validateService,
   validateStudent,
 } from "./validation";
-import { all, bump, catalogItem, expect, meta, one, record, serviceEditContext, type Input } from "./store";
+import { all, bump, catalogItem, entryService, expect, meta, one, record, serviceEditContext, type Input } from "./store";
 import { editTeaching, teachingHours } from "./teaching";
 import { consumePendingInstitution, editInstitution } from "./institution-store";
 import type { TailEvent } from "./tail-payment";
@@ -417,14 +417,9 @@ export async function business(
       if (old.voided) fail("voided", "记录已作废");
     }
     const sid = old?.studentId || key;
-    if (!old) await one<Student>(db, "students", sid);
     let linked = old?.serviceId || string(input.serviceId);
-    if (!linked && !old) {
-      const candidates = (await all<Service>(db, "services", "WHERE student_id=?", [sid])).filter(s => s.serviceType !== "teaching");
-      if (candidates.length > 1) fail("serviceId", "请选择这条跟进所属的申请服务");
-      linked = candidates[0]?.id || "";
-    }
-    if (linked) {
+    if (!old) linked = await entryService(db, sid, linked);
+    else if (linked) {
       const svc = await one<Service>(db, "services", linked);
       if (svc.studentId !== sid || svc.serviceType === "teaching") fail("serviceId", "请选择该生的申请服务");
     }

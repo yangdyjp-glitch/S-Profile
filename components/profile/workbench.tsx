@@ -47,7 +47,7 @@ import {
   type ServiceSortField,
   type WorkbenchGroup,
 } from "../../lib/profile/list";
-import { institutionFilterLabel, orderPeriodLabel, studentArchiveData, studentColumns, studentList, studentNameOrder, type StudentSort } from "../../lib/profile/student-list";
+import { firstArchiveService, institutionFilterLabel, orderPeriodLabel, studentArchiveData, studentColumns, studentList, studentNameOrder, type StudentSort } from "../../lib/profile/student-list";
 import { Empty, ErrorBox, Field, request, studentPath, useSite } from "./ui";
 import { TailBadge } from "./tail-payments";
 import { PerformanceBadge } from "./performance";
@@ -789,7 +789,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
                       <button
                         className="row-name one-line"
                         title={s.name}
-                        onClick={() => go(studentPath(s.id))}
+                        onClick={() => go(studentPath(s.id, firstArchiveService(s.services)?.id))}
                       >
                         {s.name}
                       </button>
