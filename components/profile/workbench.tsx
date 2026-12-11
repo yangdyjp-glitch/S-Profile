@@ -727,7 +727,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
     <>
       <PageHead
         title="学生档案"
-        subtitle="点击签约机构可修改。多份服务分别登记，同一学生在每家机构只计一次。"
+        subtitle="Student archives　｜　学生服务管理"
         actions={<><StudentRecycleButton />
           <button
             className="btn primary"
@@ -737,8 +737,9 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
             新建档案
           </button></>}
       />
-      <section className="panel">
+      <section className="panel ty-archive">
         <div className="toolbar">
+          <h2>全部档案</h2>
           <SearchBox
             value={q}
             change={(v) => {
@@ -752,6 +753,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
           {orderPeriod && <button type="button" className="link" onClick={() => changeOrderPeriod("")}>清除签单筛选</button>}
           {institution && <button type="button" className="link" onClick={() => changeInstitution("")}>清除机构筛选</button>}
         </div>
+        <p className="ty-archive-hint">点击签约机构可修改。多份服务分别登记，同一学生在每家机构只计一次。</p>
         {(rows.length > 0 || !!q || !!orderPeriod || !!institution) && (
           <div className="table-scroll">
             <table className="data-table sticky students-table">

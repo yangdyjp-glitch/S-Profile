@@ -1,0 +1,282 @@
+@import "./account-footer.css";
+@import "./rail-theme.css";
+
+.shell.ty-profile {
+  --ink: #192931;
+  --muted: #59686c;
+  --line: #dce3e4;
+  --control-border: #c1cacc;
+  --primary: #77551e;
+  --deep: #694919;
+  --focus: #886326;
+  --paper: #f5f7f7;
+  --tint: #faf7f0;
+  --selected: #f5efdf;
+  --card-shadow: none;
+  --sidebar-width: 218px;
+  background: var(--paper);
+  font-family: var(--app-font);
+}
+
+.ty-profile .sidebar {
+  --tint: var(--rail-hover);
+  --selected: var(--rail-active);
+  --focus: var(--rail-focus);
+  background: var(--rail-bg);
+  color: var(--rail-text);
+  border-right-color: var(--rail-line);
+  box-shadow: none;
+}
+
+.ty-profile .sidebar .side-brand .icon { color: var(--rail-icon); }
+
+.ty-profile .side-brand {
+  height: 86px;
+  padding: 0 25px;
+}
+
+.ty-logo {
+  width: 131px;
+  display: block;
+}
+
+.ty-module {
+  margin: 0 15px;
+  display: flex;
+  position: relative;
+  align-items: center;
+  overflow: hidden;
+  min-height: 90px;
+  border-radius: 8px;
+  background: var(--rail-badge);
+  border: 1px solid var(--rail-badge-line);
+  color: var(--rail-title);
+  padding: 12px 14px;
+}
+
+.ty-module>div {
+  position: relative;
+  z-index: 1;
+}
+
+.ty-module strong,.ty-module span {
+  display: block;
+}
+
+.ty-module strong {
+  font-size: 23px;
+  line-height: 1.2;
+  letter-spacing: -.8px;
+}
+
+.ty-module span {
+  font-size: 13px;
+  margin-top: 5px;
+}
+
+.ty-module img {
+  width: 73px;
+  height: 73px;
+  object-fit: contain;
+  position: absolute;
+  right: 2px;
+}
+
+.ty-nav-label {
+  font-size: 12px;
+  letter-spacing: .08em;
+  margin: 17px 26px 5px;
+  color: var(--rail-muted);
+}
+
+.ty-profile .sidebar nav {
+  padding: 0 15px;
+  gap: 2px;
+}
+
+.ty-profile .sidebar nav button {
+  min-height: 36px;
+  border-radius: 6px;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--rail-text);
+}
+
+.ty-profile .sidebar nav button svg { color: var(--rail-icon); }
+.ty-profile .sidebar nav button:hover { color: var(--rail-title); }
+.ty-profile .sidebar nav button.active svg { color: var(--rail-accent); }
+
+.ty-profile .sidebar nav button.active {
+  box-shadow: none;
+  color: var(--rail-title);
+}
+
+.ty-profile .sidebar nav small {
+  display: none;
+}
+
+.ty-profile .sidebar nav button.active:after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--rail-accent);
+  margin-left: auto;
+}
+
+.ty-profile .ty-nav-group {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rail-line);
+}
+
+.ty-profile .ty-nav-group .ty-nav-label {
+  margin: 0 11px 3px;
+}
+
+.ty-profile .sidebar > .ty-account {
+  margin-inline: 15px;
+  padding: 12px 0;
+}
+
+.ty-profile-bar {
+  min-height: 62px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 32px;
+  background: #fbfcfc;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ty-profile-bar>span {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.ty-profile-bar b {
+  color: var(--ink);
+}
+
+.ty-profile .workspace-main {
+  padding: 24px 32px 28px;
+}
+
+.ty-profile .workspace-main:has(>.phase-grid) {
+  height: calc(100dvh - 62px);
+}
+
+.ty-profile .page-head {
+  min-height: 72px;
+  margin: 0 0 22px;
+  border: 0;
+  padding: 0;
+}
+
+.ty-profile .page-head h1 {
+  font-size: 36px;
+  line-height: 1.25;
+  letter-spacing: .02em;
+}
+
+.ty-profile .page-head p {
+  font-size: 13px;
+}
+
+.ty-profile .btn.primary {
+  color: white;
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.ty-profile .panel {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+.ty-profile .ty-archive .toolbar {
+  gap: 12px;
+  padding: 12px 20px;
+  min-height: 62px;
+  flex-wrap: wrap;
+}
+
+.ty-archive .toolbar h2 {
+  font-size: 19px;
+}
+
+.ty-archive .toolbar .search {
+  order: 5;
+  margin-left: auto;
+  max-width: 300px;
+}
+
+.ty-archive .toolbar small {
+  color: var(--deep);
+  background: var(--selected);
+  padding: 1px 7px;
+  border-radius: 4px;
+}
+
+.ty-archive-hint {
+  padding: 7px 20px;
+  margin: 0;
+  background: #faf8f2;
+  border-block: 1px solid #e9e4d7;
+  color: #665a45;
+  font-size: 13px;
+}
+
+.ty-profile .ty-archive .students-table th {
+  font-size: 13px;
+  background: #f3f6f6;
+  color: #4d5f66;
+}
+
+.ty-profile .ty-archive .students-table td {
+  font-size: 14px;
+  height: 49px;
+  border-bottom-color: #e8eded;
+}
+
+.ty-profile .ty-archive .row-name {
+  color: var(--deep);
+  font-weight: 650;
+}
+
+.ty-profile .ty-archive .page-nav {
+  background: white;
+  border-radius: 0 0 10px 10px;
+}
+
+.ty-profile .btn:focus-visible,.ty-profile nav button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media(max-width:900px) {
+  .ty-profile .workspace-main {
+    padding: 16px;
+  }
+  .ty-profile-bar {
+    display: none;
+  }
+  .ty-profile .workspace-main:has(>.phase-grid) {
+    height: auto;
+  }
+  .ty-profile .page-head {
+    height: auto;
+    min-height: 62px;
+  }
+  .ty-profile .page-head h1 {
+    font-size: 28px;
+  }
+}

@@ -1,4 +1,5 @@
 @import "./matrix-theme.css";
+@import "./group-desktop.css";
 
 :root {
   color-scheme: light;
@@ -920,6 +921,11 @@ summary:hover {
   max-height: clamp(4rem, 100dvh - 20rem, 36dvh);
   overflow-y: auto;
 }
+@container (min-width: 42rem) {
+  .list-panel > .filter-box {
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  }
+}
 .list-panel > .table-scroll {
   overflow: auto;
   overscroll-behavior: contain;
@@ -1022,6 +1028,9 @@ summary:hover {
 .panel > .table-scroll {
   margin: 0 16px;
 }
+.panel > :is(.tabs.inset, .ty-archive-hint) + .table-scroll {
+  margin-block-start: 12px;
+}
 .panel:has(> .table-scroll:last-child) {
   padding-bottom: 16px;
 }
@@ -1045,10 +1054,7 @@ summary:hover {
   --name-edit-gap: 2px;
   --name-column-width: calc(var(--student-name-width) + var(--name-edit-width) + var(--name-edit-gap) + 2 * var(--cell-inset));
   --choice-padding: 0.1875rem;
-  min-width: 64rem;
-}
-.services-table.with-closures {
-  min-width: 67rem;
+  min-width: 70rem;
 }
 .services-table .tail-col { width: 7.5rem; }
 .tag.tail-tag { display: inline-block; white-space: normal; }
@@ -1062,7 +1068,7 @@ summary:hover {
 .tail-reminder { display: grid; gap: .75rem; }
 .tail-reminder p { margin: .55rem 0 .25rem; }
 .services-table[data-phase="applying"] {
-  min-width: 54rem;
+  min-width: 55rem;
 }
 .services-table .name-col {
   width: var(--name-column-width);
@@ -1456,7 +1462,7 @@ select[name="progress"] option {
   background: white;
   overflow-wrap: anywhere;
 }
-.data-table tbody tr:last-child td {
+.data-table > :is(tbody, tfoot):last-child > tr:last-child > :is(th, td) {
   border-bottom: 0;
 }
 .data-table td small,
@@ -1602,6 +1608,7 @@ select[name="progress"] option {
   display: flex;
   align-items: center;
   gap: 1.3rem;
+  padding-inline: 16px;
   border-bottom: 1px solid var(--line);
   margin: 0 0 18px;
   overflow: auto;
