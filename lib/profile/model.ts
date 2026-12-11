@@ -237,15 +237,16 @@ export interface Teaching {
   lessons: Lesson[];
 }
 export const minutesPerCourseUnit = 60;
-// Whole legacy minutes and course units with four decimal places are both exact at this scale.
-export const minuteScale = 1000;
-export function courseUnits(minutes: number) {
-  return Number((minutes / minutesPerCourseUnit).toFixed(4));
+export function roundCourseUnits(units: number) {
+  return Math.round(units * 2) / 2;
 }
-export function taughtMinutes(t: Teaching) {
-  const used = t.lessons.reduce((sum, l) => sum + (l.voided ? 0 : Math.round(l.minutes * minuteScale)),
-    Math.round(t.openingMinutes * minuteScale));
-  return used / minuteScale;
+export function courseUnits(minutes: number) {
+  return roundCourseUnits(minutes / minutesPerCourseUnit);
+}
+export function teachingBalance(t: Teaching) {
+  const total = courseUnits(t.totalMinutes);
+  const used = t.lessons.reduce((sum, lesson) => lesson.voided ? sum : sum + courseUnits(lesson.minutes), courseUnits(t.openingMinutes));
+  return { total, used, remaining: total - used };
 }
 export function durationLabel(minutes: number) {
   return courseUnits(minutes) + " 课时";

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { ArchiveRestore, Trash2 } from "lucide-react";
-import { durationLabel, labelOf, phases, taughtMinutes, timeLabel, type Catalog, type RecycledItem, type Service, type Student } from "../../lib/profile/model";
+import { durationLabel, labelOf, phases, teachingBalance, timeLabel, type Catalog, type RecycledItem, type Service, type Student } from "../../lib/profile/model";
 import { ErrorBox, FormShell, request, studentPath, useSite } from "./ui";
 
 export function DeleteStudentButton({ student }: { student: Student }) {
@@ -57,7 +57,7 @@ function DeleteService({ student, service }: { student: Student; service: Servic
     after={() => go(studentPath(student.id))} successMessage={"这份" + name + "已移入回收站"}>
     <div className="form-stack">
       <p>将「{student.name}」的这份{name}移入回收站？</p>
-      {teaching ? <p>总计 {durationLabel(teaching.totalMinutes)}，已授 {durationLabel(taughtMinutes(teaching))}，{teaching.lessons.filter(l => !l.voided).length} 条授课总结。</p> : <>
+      {teaching ? <p>总计 {durationLabel(teaching.totalMinutes)}，已授 {teachingBalance(teaching).used} 课时，{teaching.lessons.filter(l => !l.voided).length} 条授课总结。</p> : <>
         <p>{applicationDescription(source, w.catalogs)}</p>
         <p>这份服务有 {w.applications.filter(a => a.serviceId === source.id && !a.voided).length} 条学校申请、{w.entries.filter(e => e.serviceId === source.id && !e.voided).length} 条跟进。相关奖励会从结算列表和工资月汇总中隐藏。</p>
       </>}

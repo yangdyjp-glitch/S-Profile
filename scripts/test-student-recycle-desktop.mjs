@@ -135,10 +135,11 @@ try {
   await btn(log, "编辑").click();
   assert.equal(await form.getByLabel("本次课时", { exact: false }).inputValue(), "1.5");
   await form.getByLabel("本次课时", { exact: false }).fill("0.33");
+  await form.getByText("按 0.5 课时计入。").waitFor();
   await btn(form, "保存授课总结").click();
-  await owner.getByText("79.67 课时", { exact: true }).waitFor();
+  await owner.getByText("79.5 课时", { exact: true }).waitFor();
   await btn(log, "作废").click();
-  await form.getByText(/已授课时将扣除 0\.33 课时/).waitFor();
+  await form.getByText(/已授课时将扣除 0\.5 课时/).waitFor();
   await btn(form, "确认作废").click();
   await owner.getByText("0 课时", { exact: true }).waitFor();
   assert.deepEqual(errs, []);

@@ -2,7 +2,7 @@
 import { TailField } from "./tail-payments";
 import { DeleteServiceButton, DeleteStudentButton } from "./student-recycle";
 import { useDeferredValue, useMemo, useState } from "react";
-import { courseUnits, durationLabel, serviceLabel, servicePhaseLabel, taughtMinutes, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
+import { courseUnits, durationLabel, roundCourseUnits, serviceLabel, servicePhaseLabel, teachingBalance, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
 import { CrmImportFields, CrmImportSource, useCrmOrderImport } from "./crm-import";
 import { ServiceEditor, StudentEditor } from "./editors";
@@ -11,6 +11,12 @@ import { PageHead } from "./workbench";
 
 function versionSource(s: Service) {
   return [{ path: "services/" + s.id, row: s, key: "expectedVersion" }];
+}
+function roundingHint(input: string | number, fallback?: string) {
+  const units = Number(input);
+  if (Number.isFinite(units) && units >= 0 && units !== roundCourseUnits(units))
+    return "按 " + roundCourseUnits(units) + " 课时计入。";
+  return fallback;
 }
 export function TeachingEditor({ old, studentId, order }: { old?: Service; studentId?: string; order?: CrmOrder }) {
   const { w, go } = useSite();
@@ -49,8 +55,8 @@ export function TeachingEditor({ old, studentId, order }: { old?: Service; stude
         </>}
         {sourceOrder?.teaching_units != null ? <Field label="总课时" hint="来自 CRM 签约数量">
           <input name="total" type="number" value={sourceOrder.teaching_units} readOnly />
-        </Field> : <Text b={b} k="total" title="总课时" type="number" required />}
-        <Text b={b} k="opening" title="建档前已授课时" type="number" hint="之后登记的每次课时会自动累计。" />
+        </Field> : <Text b={b} k="total" title="总课时" type="number" hint={roundingHint(b.v.total)} required />}
+        <Text b={b} k="opening" title="建档前已授课时" type="number" hint={roundingHint(b.v.opening, "之后登记的每次课时会自动累计。")} />
       </div>
     </>}
   </FormShell>;
@@ -64,7 +70,7 @@ function LessonEditor({ s, lesson, voiding }: { s: Service; lesson?: Lesson; voi
       lesson && !voiding ? "PATCH" : "POST", { date: b.v.date, units: Number(b.v.units), body: b.v.body, expectedVersion: vs.expectedVersion ?? s.version }, key)}>
     {voiding ? <p>作废 {lesson?.date} 的课次后，已授课时将扣除 {durationLabel(lesson!.minutes)}。</p> :
       <div className="form-grid"><Text b={b} k="date" title="授课日期" type="date" required />
-        <Text b={b} k="units" title="本次课时" type="number" placeholder="例如 1.5" required />
+        <Text b={b} k="units" title="本次课时" type="number" placeholder="例如 1.5" hint={roundingHint(b.v.units, "每节课按 0.5 课时四舍五入。")} required />
         <Text b={b} k="body" title="授课总结" type="area" wide required />
         <small>授课老师 · {lesson?.teacher || user.name}</small>
       </div>}
@@ -106,7 +112,7 @@ function LatestLessonSummary({ body = "" }: { body?: string }) {
 export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
   const { w, go, open } = useSite();
   const siblings = w.services.filter(other => other.studentId === st.id);
-  const t = s.teaching!, used = taughtMinutes(t), lessons = lessonsOf(s);
+  const balance = teachingBalance(s.teaching!), lessons = lessonsOf(s);
   return <><PageHead title={st.name} actions={<>
     <button className="btn" onClick={() => open("修改学生姓名", <StudentEditor old={st} field="name" />)}>修改姓名</button>
     <button className="btn" onClick={() => open("新建申请服务", <ServiceEditor studentId={st.id} />, true)}>新建申请服务</button>
@@ -116,8 +122,8 @@ export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
   <div className="stack"><Section title="授课服务" action={siblings.length > 1 && <select aria-label="切换服务" className="compact" value={s.id}
     onChange={e => go(studentPath(st.id, e.target.value))}>{siblings.map(item => <option key={item.id} value={item.id}>
       {serviceLabel(item, w.catalogs)}</option>)}</select>}>
-    <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "总课时", durationLabel(t.totalMinutes) ],
-      [ "已授课时", durationLabel(used) ],[ "剩余课时", durationLabel(t.totalMinutes-used) ],[ "尾款", <TailField service={s} /> ]]} />
+    <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "总课时", balance.total + " 课时" ],
+      [ "已授课时", balance.used + " 课时" ],[ "剩余课时", balance.remaining + " 课时" ],[ "尾款", <TailField service={s} /> ]]} />
     <div className="section-pad actions"><button className="btn" onClick={() => open("调整课时",<TeachingEditor old={s} />)}>调整课时</button>
       <button className="btn" onClick={() => open(s.phase === "progress" ? "结束授课" : "恢复授课",<TeachingState s={s} />)}>{s.phase === "progress" ? "结束授课" : "恢复授课"}</button>
       <DeleteServiceButton student={st} service={s} /></div>
@@ -138,7 +144,7 @@ export function TeachingWorkbench() {
     .map(s => {
       const t = s.teaching!;
       const latest = t.lessons.reduce<Lesson | undefined>((best, l) => !l.voided && (!best || l.date >= best.date) ? l : best, undefined);
-      return { s, t, name: names.get(s.studentId) || "", used: taughtMinutes(t), latest };
+      return { s, name: names.get(s.studentId) || "", balance: teachingBalance(t), latest };
     }).sort((a,b) => b.s.updatedAt.localeCompare(a.s.updatedAt)), [w.services, names, phase]);
   const term = useDeferredValue(q).trim();
   const rows = useMemo(() => term ? all.filter(r => r.name.includes(term)) : all, [all, term]);
@@ -149,8 +155,8 @@ export function TeachingWorkbench() {
       <input className="compact" aria-label="筛选本分类学生姓名" placeholder="筛选本分类学生姓名" value={q} onChange={e=>setQ(e.target.value)} /></div>
     {rows.length ? <div className="table-scroll"><table className="data-table"><thead><tr>
       {["学生姓名","总课时","已授课时","剩余课时","最近授课总结"].map(h=><th key={h}>{h}</th>)}</tr></thead>
-    <tbody>{rows.map(({s,name,t,used,latest}) => { return <tr key={s.id}>
+    <tbody>{rows.map(({s,name,balance,latest}) => { return <tr key={s.id}>
       <td><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{name}</button></td>
-      <td>{durationLabel(t.totalMinutes)}</td><td>{durationLabel(used)}</td><td>{durationLabel(t.totalMinutes-used)}</td>
+      <td>{balance.total} 课时</td><td>{balance.used} 课时</td><td>{balance.remaining} 课时</td>
       <td><LatestLessonSummary key={latest?.id} body={latest?.body} /></td></tr>; })}</tbody></table></div> : <Empty title={q ? "没有匹配的学生" : "暂无" + (phase==="progress"?"正在授课":"结束授课") + "的服务"} />}</section></>;
 }

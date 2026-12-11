@@ -13,7 +13,7 @@ import {
   newestEntries,
   phases,
   servicePhaseLabel,
-  taughtMinutes,
+  teachingBalance,
   timeLabel,
   type Service,
 } from "./model";
@@ -284,8 +284,8 @@ function workbook(data: ExportData) {
     if (teaching.length) {
       table("授课服务", ["服务编号","姓名","授课状态","总课时","已授课时","剩余课时"],
         teaching.map(s => {
-          const t = s.teaching!, used = taughtMinutes(t);
-          return [s.id,studentName(s.studentId),servicePhaseLabel(s),courseUnits(t.totalMinutes),courseUnits(used),courseUnits(t.totalMinutes-used)];
+          const { total, used, remaining } = teachingBalance(s.teaching!);
+          return [s.id,studentName(s.studentId),servicePhaseLabel(s),total,used,remaining];
         }), 1, true);
       table("授课总结", ["服务编号","姓名","日期","老师","本次课时","授课总结","状态"],
         teaching.flatMap(s => s.teaching!.lessons.map(l => [s.id,studentName(s.studentId),l.date,l.teacher,courseUnits(l.minutes),l.body,l.voided?"已作废":"有效"])), 1, true);
