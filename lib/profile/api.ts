@@ -6,7 +6,7 @@ import {
   setupAvailable,
 } from "./auth";
 import { business } from "./business";
-import { attachCrmOrder, crmOrderCategories, crmOrders, hasActiveCrmAccount, type CrmServiceType } from "./crm-orders";
+import { attachCrmOrder, crmOrderCategories, crmOrders, hasActiveCrmAccount, syncOrder, type CrmServiceType } from "./crm-orders";
 import {
   automatic,
   batches,
@@ -18,7 +18,7 @@ import {
   upload,
 } from "./imports";
 import { exportData } from "./exports";
-import type { Account, Catalog, Service } from "./model";
+import { minutesPerCourseUnit, type Account, type Catalog, type Service } from "./model";
 import { activeServiceGuard, all, catalogItem, commit, history, isUniqueViolation, one, snapshot, workspaceUpdate, type Input } from "./store";
 import { changeStudentVisibility, recycleBin, requireStudentDeletion } from "./student-recycle";
 import { deletedTeachingServices, removeTeachingService, restoreTeachingService } from "./teaching-recycle";
@@ -203,7 +203,7 @@ export async function api(
       const input = await body();
       return json(await commit(db, actor, request.headers.get("idempotency-key"), url.pathname, input, async () => {
         const s = await one<Service>(db, "services", String(input.serviceId));
-        const stmt = await attachCrmOrder(db, key, s.id, actor.name, "link");
+        const stmt = attachCrmOrder(db, await syncOrder(db, key), s.id, actor.name, "link");
         return { sql: [activeServiceGuard(db, s.studentId, s.id), stmt], result: { id: s.id } };
       }, cursorValue(request.headers.get("x-workspace-since"))));
     }
@@ -307,10 +307,18 @@ export async function api(
         async () => {
           if (section === "services" && p.length === 3 && child === "tail-payment" && method === "PATCH")
             return editManualTail(db, actor, key, input, env.CRM_TAIL_SYNC === true);
-          const plan = await business(db, actor, method, importType ? ["services"] : p, input);
-          if (importType || creatingFromOrder)
-            plan.sql.push(await attachCrmOrder(db, importType ? key : input.crmOrderNo,
-              plan.result.id, actor.name, importType ?? "create"));
+          const order = importType || creatingFromOrder ? await syncOrder(db, importType ? key : input.crmOrderNo) : undefined;
+          let payload = input;
+          const service = (input.service ?? input) as Input;
+          if (service.serviceType === "teaching" && order?.category === "授课" && order.teaching_units != null) {
+            const units = order.teaching_units;
+            if ((service.totalUnits !== undefined && service.totalUnits !== units) ||
+                (service.totalMinutes !== undefined && service.totalMinutes !== units * minutesPerCourseUnit))
+              throw new Problem(409, "CRM 签约课时已变化，请刷新订单后重新建档", "totalUnits");
+            payload = input.service ? { ...input, service: { ...service, totalUnits: units } } : { ...input, totalUnits: units };
+          }
+          const plan = await business(db, actor, method, importType ? ["services"] : p, payload);
+          if (order) plan.sql.push(attachCrmOrder(db, order, plan.result.id, actor.name, importType ?? "create"));
           return plan;
         },
         cursorValue(request.headers.get("x-workspace-since")),

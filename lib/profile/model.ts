@@ -236,12 +236,19 @@ export interface Teaching {
   openingMinutes: number;
   lessons: Lesson[];
 }
+export const minutesPerCourseUnit = 60;
+// Whole legacy minutes and course units with four decimal places are both exact at this scale.
+export const minuteScale = 1000;
+export function courseUnits(minutes: number) {
+  return Number((minutes / minutesPerCourseUnit).toFixed(4));
+}
 export function taughtMinutes(t: Teaching) {
-  return t.openingMinutes + t.lessons.reduce((sum, l) => sum + (l.voided ? 0 : l.minutes), 0);
+  const used = t.lessons.reduce((sum, l) => sum + (l.voided ? 0 : Math.round(l.minutes * minuteScale)),
+    Math.round(t.openingMinutes * minuteScale));
+  return used / minuteScale;
 }
 export function durationLabel(minutes: number) {
-  const hours = Math.floor(minutes / 60), rest = minutes % 60;
-  return rest ? (hours ? hours + "小时" : "") + rest + "分钟" : hours + "小时";
+  return courseUnits(minutes) + " 课时";
 }
 export const servicePhaseLabel = (s: Service) => s.serviceType === "teaching"
   ? s.phase === "completed" ? "结束授课" : "正在授课" : phases[s.phase];

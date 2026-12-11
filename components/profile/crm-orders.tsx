@@ -57,7 +57,7 @@ export function CrmOrders({ no }: { no?: string }) {
             !o.service_ids.includes(s.id) && (o.category!=="申请" || s.serviceType!=="teaching")
             && (o.category!=="授课" || s.serviceType==="teaching")).map(s=>[s,serviceLabel(s,w.catalogs)]);
           return <tr key={o.order_no}><td>{o.student_name}</td><td>{o.order_no}<br/><small>{o.signed_day}</small></td>
-            <td>{o.product}</td><td>{o.channel || "—"}</td><td>{linked.length ? linked.map(s=>
+            <td>{o.product}{o.teaching_units != null && <><br/><small>签约 {o.teaching_units} 课时</small></>}</td><td>{o.channel || "—"}</td><td>{linked.length ? linked.map(s=>
               <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceLabel(s,w.catalogs)}</button></div>)
               : o.service_ids.length ? "关联服务当前不可见" : "待关联"}</td>
             <td><div className="actions">{!!candidates.length && <button className="btn" onClick={()=>

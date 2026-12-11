@@ -839,6 +839,9 @@ async function run() {
     Buffer.from(await original.arrayBuffer()),
     Buffer.from(bytes),
   );
+  const exportCourse = await call("services", "POST", { student: { name: "课时导出验收" },
+    service: { serviceType: "teaching", totalUnits: 2.5, openingUnits: 0.25 } });
+  await call("services/" + exportCourse.id + "/lessons", "POST", { date: "2026-01-01", units: 0.75, body: "导出课次", expectedVersion: 1 });
   const exp = await call("exports", "POST", { scope: "full" });
   assert.equal(exp.entries.filter((e) => e.id === first.id).length, 1);
   assert.ok(!("users" in exp));
@@ -884,6 +887,10 @@ async function run() {
       return book;
     }
     const output = await renderReport(exp);
+    const courseSheet = output.getWorksheet("授课服务").getSheetValues(), lessonSheet = output.getWorksheet("授课总结").getSheetValues();
+    assert.deepEqual(courseSheet[1].slice(-3), ["总课时", "已授课时", "剩余课时"]);
+    assert.deepEqual(courseSheet.find(row => row?.[1] === exportCourse.id).slice(-3), [2.5, 1, 1.5]);
+    assert.equal(lessonSheet.find(row => row?.[1] === exportCourse.id)[lessonSheet[1].indexOf("本次课时")], 0.75);
     const archives = output.getWorksheet("学生档案").getSheetValues();
     const languageCol = archives[1].indexOf("语言声明");
     assert.equal(archives.find((row) => row?.[1] === "跨表同名")[languageCol], "无日语成绩，雅思 6.5");
@@ -1059,6 +1066,28 @@ async function run() {
   const finalCourse = await call(coursePath);
   assert.equal(finalCourse.teaching.lessons[0].voided,true);
   assert.equal(finalCourse.phase,"progress");
+  const unitCourse = await call("services", "POST", { student: { name: "小数课时验收" },
+    service: { serviceType: "teaching", totalUnits: 1, openingUnits: 0.01 } });
+  const unitPath = "services/" + unitCourse.id;
+  const recordUnits = (units, version, options) => call(unitPath + "/lessons", "POST",
+    { date: "2026-01-01", units, body: "小数课时", expectedVersion: version }, options);
+  await recordUnits(0.33, 1);
+  await recordUnits(0.66, 2);
+  const unitRecord = await call(unitPath);
+  assert.equal(unitRecord.teaching.openingMinutes, 0.6);
+  assert.deepEqual(unitRecord.teaching.lessons.map(l => l.minutes), [19.8, 39.6]);
+  await recordUnits(0.01, 3, { status: 422 });
+  await call(unitPath + "/lessons/" + unitRecord.teaching.lessons[1].id + "/void", "POST", { expectedVersion: 3 });
+  await recordUnits(0.66, 4);
+  const legacy = await call("services", "POST", { student: { name: "历史课时验收" },
+    service: { serviceType: "teaching", totalMinutes: 100, openingMinutes: 1 } });
+  const legacyPath = "services/" + legacy.id;
+  await call(legacyPath + "/lessons", "POST", { date: "2026-01-01", minutes: 50, body: "旧课次", expectedVersion: 1 });
+  const legacyLesson = (await call(legacyPath)).teaching.lessons[0];
+  await call(legacyPath + "/lessons/" + legacyLesson.id, "PATCH", { expectedVersion: 2, units: 0.8333, body: "只更正总结" });
+  await call(legacyPath + "/teaching", "PATCH", { expectedVersion: 3, totalUnits: 1.6667, openingUnits: 0.0167 });
+  const kept = (await call(legacyPath)).teaching;
+  assert.deepEqual([kept.totalMinutes, kept.openingMinutes, kept.lessons[0].minutes], [100, 1, 50]);
   const existingNotes = "students/"+sid+"/entries";
   await call(existingNotes,"POST",{kind:"progress",body:"须选择服务"},{status:422});
   await call(existingNotes,"POST",{kind:"progress",serviceId:teaching.id,body:"应拒绝"},{status:422});

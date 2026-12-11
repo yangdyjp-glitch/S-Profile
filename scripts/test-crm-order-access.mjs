@@ -14,9 +14,10 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
     await owner.query("INSERT INTO crm.profile_service_tail_payments VALUES($1,'pending')", [service.id]);
     await owner.query(`
       CREATE FUNCTION crm.profile_account_active(text) RETURNS boolean LANGUAGE sql AS $$ SELECT $1 = '1' $$;
-      CREATE VIEW crm.profile_sync_orders(order_no,category,service_ids,signed_day) AS VALUES
-        ('A','申请',ARRAY[]::text[],'2026-01-01'), ('T','授课',ARRAY[]::text[],'2026-01-01'),
-        ('L','申请',ARRAY['linked'],'2026-01-01');
+      CREATE VIEW crm.profile_sync_orders(order_no,category,service_ids,signed_day,teaching_units) AS VALUES
+        ('A','申请',ARRAY[]::text[],'2026-01-01',NULL::integer), ('T','授课',ARRAY[]::text[],'2026-01-01',1),
+        ('L','申请',ARRAY['linked'],'2026-01-01',NULL::integer);
+      CREATE FUNCTION crm.attach_profile_service(text,text,boolean,text) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;
       GRANT USAGE ON SCHEMA crm TO sprofile_test_app;
       GRANT SELECT ON crm.profile_sync_orders TO sprofile_test_app`);
   } finally {
@@ -56,10 +57,20 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
       }
       for (const [type, id] of [["application", "A"], ["teaching", "T"]]) {
         const result = await call("crm-orders?available=" + type, active ? 200 : 403);
-        if (active) assert.deepEqual(result.map(o => o.order_no), [id]);
+        if (active) {
+          assert.deepEqual(result.map(o => o.order_no), [id]);
+          assert.equal(result[0].teaching_units, type === "teaching" ? 1 : null);
+        }
         // Type-specific imports still reach ordinary form validation for authorized staff.
         const form = await call("crm-orders/" + id + "/" + type + "-service", active ? 422 : 403, { service: {} });
         if (active) assert.equal(form.field, "serviceType");
+      }
+      if (active && role === "user") {
+        const draft = { student: { name: "单课时订单验收" }, service: { serviceType: "teaching" } };
+        await call("crm-orders/T/teaching-service", 409, { ...draft, service: { ...draft.service, totalUnits: 2 } });
+        const created = await call("crm-orders/T/teaching-service", 200, draft);
+        const course = await call("services/" + created.id, 200);
+        assert.equal(course.teaching.totalMinutes, 60);
       }
       if (!page) {
         await call("crm-orders/L?available=application", 403);

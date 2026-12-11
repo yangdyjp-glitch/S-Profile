@@ -62,7 +62,7 @@ export function CrmImportFields({ type, draft, busy }: { type: CrmServiceType; d
       <select id={fieldId} name="crmOrderNo" required disabled={busy || !rows.length} value={draft.order?.order_no ?? ""}
         onChange={e => draft.choose(rows.find(o => o.order_no === e.target.value))}>
         <option value="">{loading ? "正在读取订单…" : error ? "订单读取失败" : rows.length ? "请选择" + label : "暂无可导入的" + label}</option>
-        {rows.map(o => <option key={o.order_no} value={o.order_no}>{o.student_name} · {o.product} · {o.order_no} · {o.signed_day}</option>)}
+        {rows.map(o => <option key={o.order_no} value={o.order_no}>{o.student_name} · {o.product}{o.teaching_units != null ? " · " + o.teaching_units + " 课时" : ""} · {o.order_no} · {o.signed_day}</option>)}
       </select>
       {orders && !rows.length && <small>可在 CRM 的对应{label}中开启「同步到 S Profile」，然后刷新订单。</small>}
       <ErrorBox message={error} />

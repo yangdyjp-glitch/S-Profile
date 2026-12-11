@@ -1,20 +1,34 @@
-import { taughtMinutes, tokyoDay, type Account, type Lesson, type Service, type Teaching } from "./model";
+import { courseUnits, minutesPerCourseUnit, minuteScale, taughtMinutes, tokyoDay, type Account, type Lesson, type Service, type Teaching } from "./model";
 import type { Input } from "./store";
 import { day, fail, id, string } from "./validation";
 
-function minutes(value: unknown, field: string, minimum: number) {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < minimum)
-    fail(field, minimum ? "时长需为正整数分钟" : "时长需为非负整数分钟");
-  return value as number;
+function readCourseAmount(input: Input, unitsField: string, minutesField: string, previous?: number, allowZero = false) {
+  const units = input[unitsField];
+  const legacy = input[minutesField];
+  if (units !== undefined) {
+    if (typeof units !== "number" || !Number.isFinite(units) || units < 0 || (!allowZero && units === 0))
+      fail(unitsField, allowZero ? "请填写零或正数课时" : "请填写大于零的课时");
+    const scaled = Math.round(units * minutesPerCourseUnit * minuteScale);
+    if (!Number.isSafeInteger(scaled) || Number(units.toFixed(4)) !== units)
+      fail(unitsField, "请核对课时数，最多可填写四位小数");
+    // A legacy duration such as 50 minutes has a recurring decimal in course units.
+    const value = previous !== undefined && units === courseUnits(previous) ? previous : scaled / minuteScale;
+    if (legacy !== undefined && legacy !== value) fail(unitsField, "提交的课时数不一致，请刷新后重试");
+    return value;
+  }
+  if (legacy === undefined && previous !== undefined) return previous;
+  if (typeof legacy !== "number" || !Number.isSafeInteger(legacy) || legacy < (allowZero ? 0 : 1))
+    fail(minutesField, allowZero ? "请填写有效的已授课时" : "请填写有效的课时数");
+  return legacy;
 }
 function checkBalance(teaching: Teaching) {
-  if (taughtMinutes(teaching) > teaching.totalMinutes) fail("minutes", "已授时长超过约定总时长，请核对课次或总时长");
+  if (taughtMinutes(teaching) > teaching.totalMinutes) fail("units", "已授课时超过总课时，请核对本次课时或总课时");
   return teaching;
 }
 export function teachingHours(input: Input, previous?: Teaching) {
   return checkBalance({
-    totalMinutes: minutes(input.totalMinutes ?? previous?.totalMinutes, "totalMinutes", 1),
-    openingMinutes: minutes(input.openingMinutes ?? previous?.openingMinutes ?? 0, "openingMinutes", 0),
+    totalMinutes: readCourseAmount(input, "totalUnits", "totalMinutes", previous?.totalMinutes),
+    openingMinutes: readCourseAmount(input, "openingUnits", "openingMinutes", previous?.openingMinutes ?? 0, true),
     lessons: previous?.lessons || [],
   });
 }
@@ -23,7 +37,7 @@ export function editTeaching(s: Service, path: string[], method: string, input: 
   const [, , part, key, op] = path;
   if (part === "teaching" && path.length === 3 && method === "PATCH") {
     s.teaching = teachingHours(input, teaching);
-    return "调整授课时长";
+    return "调整课时";
   }
   if (part === "actions" && method === "POST" && path.length === 4) {
     if (key === "finish-teaching" && s.phase === "progress") { s.phase = "completed"; return "结束授课"; }
@@ -41,7 +55,7 @@ export function editTeaching(s: Service, path: string[], method: string, input: 
   else {
     lesson.date = string(input.date ?? lesson.date);
     lesson.body = string(input.body ?? lesson.body);
-    lesson.minutes = minutes(input.minutes ?? lesson.minutes, "minutes", 1);
+    lesson.minutes = readCourseAmount(input, "units", "minutes", prior?.minutes);
     if (!day(lesson.date) || lesson.date > tokyoDay()) fail("date", "请填写今天或过去的授课日期");
     if (!lesson.body) fail("body", "请填写授课总结");
   }

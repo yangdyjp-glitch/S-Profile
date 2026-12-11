@@ -35,7 +35,7 @@ export async function removeTeachingService(db: D1Database, actor: Account, id: 
   expect(service, input.expectedVersion);
   const studentId = service.studentId;
   if (input.studentId !== studentId || input.totalMinutes !== service.teaching.totalMinutes)
-    throw new Problem(422, "请核对这份授课服务的学生和总时长");
+    throw new Problem(422, "请核对这份授课服务的学生和总课时");
   const sql = [
     activeStudentGuard(db, studentId),
     guard(db, "EXISTS(SELECT 1 FROM services WHERE id=? AND student_id=? AND version=?)", id, studentId, service.version),

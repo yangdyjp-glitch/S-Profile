@@ -4,6 +4,7 @@ import { filterColumns, isColumnFilter, missingFilterValue, serviceSortLabels, w
 import { performanceText } from "./performance";
 import {
   closureKinds,
+  courseUnits,
   currentClosure,
   entryKinds,
   labelOf,
@@ -46,7 +47,7 @@ function workbook(data: ExportData) {
   book.creator = "S-Profile";
   const contents: string[][] = [],
     cat = (v: string) => labelOf(data.catalogs, v, "");
-  function table(name: string, heads: string[], rows: unknown[][], ids = 1) {
+  function table(name: string, heads: string[], rows: unknown[][], ids = 1, numericCells = false) {
     const capacity = 16384 - ids;
     let slice = 0;
     do {
@@ -92,7 +93,7 @@ function workbook(data: ExportData) {
         const cells = [
           ...row.slice(0, ids),
           ...row.slice(ids + slice * capacity, ids + (slice + 1) * capacity),
-        ].map(splitCell);
+        ].map(value => numericCells && typeof value === "number" ? [value] : splitCell(value));
         const lines = cells.reduce(
           (long, col) => Math.max(long, col.length),
           1,
@@ -116,6 +117,11 @@ function workbook(data: ExportData) {
       return JSON.stringify(JSON.parse(raw, (key, record) => {
         if (key === "rawDate" || key === "version") return undefined;
         if (!record || typeof record !== "object") return record;
+        if (key === "teaching" && typeof record.totalMinutes === "number" && Array.isArray(record.lessons)) {
+          const { totalMinutes, openingMinutes, lessons, ...rest } = record;
+          return { ...rest, 总课时: courseUnits(totalMinutes), 建档前已授课时: courseUnits(openingMinutes ?? 0),
+            lessons: lessons.map(({ minutes, ...lesson }: { minutes: number }) => ({ ...lesson, 本次课时: courseUnits(minutes) })) };
+        }
         if (typeof record.studentId === "string") {
           record.studentName = studentName(record.studentId);
           delete record.studentId;
@@ -276,10 +282,13 @@ function workbook(data: ExportData) {
       );
     const teaching = data.services.filter(s => s.serviceType === "teaching" && s.teaching);
     if (teaching.length) {
-      table("授课服务", ["服务编号","姓名","授课状态","总时长（分钟）","已授（分钟）","剩余（分钟）"],
-        teaching.map(s => [s.id,studentName(s.studentId),servicePhaseLabel(s),s.teaching!.totalMinutes,taughtMinutes(s.teaching!),s.teaching!.totalMinutes-taughtMinutes(s.teaching!)]));
-      table("授课总结", ["服务编号","姓名","日期","老师","时长（分钟）","授课总结","状态"],
-        teaching.flatMap(s => s.teaching!.lessons.map(l => [s.id,studentName(s.studentId),l.date,l.teacher,l.minutes,l.body,l.voided?"已作废":"有效"])));
+      table("授课服务", ["服务编号","姓名","授课状态","总课时","已授课时","剩余课时"],
+        teaching.map(s => {
+          const t = s.teaching!, used = taughtMinutes(t);
+          return [s.id,studentName(s.studentId),servicePhaseLabel(s),courseUnits(t.totalMinutes),courseUnits(used),courseUnits(t.totalMinutes-used)];
+        }), 1, true);
+      table("授课总结", ["服务编号","姓名","日期","老师","本次课时","授课总结","状态"],
+        teaching.flatMap(s => s.teaching!.lessons.map(l => [s.id,studentName(s.studentId),l.date,l.teacher,courseUnits(l.minutes),l.body,l.voided?"已作废":"有效"])), 1, true);
     }
     table(
       "学生档案",

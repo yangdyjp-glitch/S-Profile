@@ -2,11 +2,11 @@
 import { TailField } from "./tail-payments";
 import { DeleteServiceButton, DeleteStudentButton } from "./student-recycle";
 import { useDeferredValue, useMemo, useState } from "react";
-import { durationLabel, serviceLabel, servicePhaseLabel, taughtMinutes, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
+import { courseUnits, durationLabel, serviceLabel, servicePhaseLabel, taughtMinutes, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
 import { CrmImportFields, CrmImportSource, useCrmOrderImport } from "./crm-import";
 import { ServiceEditor, StudentEditor } from "./editors";
-import { Empty, Facts, FormShell, Section, Select, studentPath, Text, useSite, useValues } from "./ui";
+import { Empty, Facts, Field, FormShell, Section, Select, studentPath, Text, useSite, useValues } from "./ui";
 import { PageHead } from "./workbench";
 
 function versionSource(s: Service) {
@@ -19,16 +19,17 @@ export function TeachingEditor({ old, studentId, order }: { old?: Service; stude
   const matches = order ? w.students.filter(s => studentNameKey(s.name) === studentNameKey(order.student_name)) : [];
   const archive = studentId || (matches.length === 1 ? matches[0].id : "");
   const b = useValues({ archive: archive ? "existing" : "new", studentId: archive, name: order?.student_name || "",
-    total: old?.teaching ? old.teaching.totalMinutes / 60 : "", opening: (old?.teaching?.openingMinutes || 0) / 60 });
+    total: old?.teaching ? courseUnits(old.teaching.totalMinutes) : "",
+    opening: courseUnits(old?.teaching?.openingMinutes ?? 0) }, sourceOrder?.order_no ?? (crm.active ? "crm" : ""));
   if (crm.denied) return null;
-  return <FormShell sources={old ? versionSource(old) : []} submit={old ? "保存时长" : "建立授课服务"}
+  return <FormShell sources={old ? versionSource(old) : []} submit={old ? "保存课时" : "建立授课服务"}
     unchanged={crm.active && !crm.ready}
     successMessage={crm.active ? "授课服务已建立并关联 CRM 订单" : "已保存"}
     after={r => { if (!old) go(studentPath(r.studentId, r.id)); }}
     save={(vs, key, write) => {
-      const hours = { totalMinutes: Math.round(Number(b.v.total) * 60), openingMinutes: Math.round(Number(b.v.opening) * 60) };
-      if (old) return write("services/" + old.id + "/teaching", "PATCH", { ...hours, expectedVersion: vs.expectedVersion ?? old.version }, key);
-      const service = { serviceType: "teaching", channel: sourceOrder ? orderChannel(sourceOrder, w.catalogs) : "", ...hours };
+      const amounts = { totalUnits: sourceOrder?.teaching_units ?? Number(b.v.total), openingUnits: Number(b.v.opening) };
+      if (old) return write("services/" + old.id + "/teaching", "PATCH", { ...amounts, expectedVersion: vs.expectedVersion ?? old.version }, key);
+      const service = { serviceType: "teaching", channel: sourceOrder ? orderChannel(sourceOrder, w.catalogs) : "", ...amounts };
       if (crm.active) {
         if (!crm.order || !crm.ready) throw new Error("请选择授课订单并核对学生档案");
         return write("crm-orders/" + encodeURIComponent(crm.order.order_no) + "/teaching-service", "POST",
@@ -46,8 +47,10 @@ export function TeachingEditor({ old, studentId, order }: { old?: Service; stude
             items={(order ? matches : w.students).map(s => [s.id, s.name] as const)} /> :
             <Text b={b} k="name" title="学生姓名" required />}
         </>}
-        <Text b={b} k="total" title="授课总时长（小时）" type="number" required />
-        <Text b={b} k="opening" title="建档前已授时长（小时）" type="number" hint="之后登记的每节课会自动累计。" />
+        {sourceOrder?.teaching_units != null ? <Field label="总课时" hint="来自 CRM 签约数量">
+          <input name="total" type="number" value={sourceOrder.teaching_units} readOnly />
+        </Field> : <Text b={b} k="total" title="总课时" type="number" required />}
+        <Text b={b} k="opening" title="建档前已授课时" type="number" hint="之后登记的每次课时会自动累计。" />
       </div>
     </>}
   </FormShell>;
@@ -55,13 +58,13 @@ export function TeachingEditor({ old, studentId, order }: { old?: Service; stude
 
 function LessonEditor({ s, lesson, voiding }: { s: Service; lesson?: Lesson; voiding?: boolean }) {
   const { user } = useSite();
-  const b = useValues({ date: lesson?.date || tokyoDay(), minutes: lesson?.minutes ?? "", body: lesson?.body || "" });
+  const b = useValues({ date: lesson?.date || tokyoDay(), units: lesson ? courseUnits(lesson.minutes) : "", body: lesson?.body || "" });
   return <FormShell sources={versionSource(s)} submit={voiding ? "确认作废" : "保存授课总结"}
     save={(vs, key, write) => write("services/" + s.id + "/lessons" + (lesson ? "/" + lesson.id : "") + (voiding ? "/void" : ""),
-      lesson && !voiding ? "PATCH" : "POST", { date: b.v.date, minutes: Number(b.v.minutes), body: b.v.body, expectedVersion: vs.expectedVersion ?? s.version }, key)}>
-    {voiding ? <p>作废 {lesson?.date} 的课次后，已授时长将扣除 {durationLabel(lesson!.minutes)}。</p> :
+      lesson && !voiding ? "PATCH" : "POST", { date: b.v.date, units: Number(b.v.units), body: b.v.body, expectedVersion: vs.expectedVersion ?? s.version }, key)}>
+    {voiding ? <p>作废 {lesson?.date} 的课次后，已授课时将扣除 {durationLabel(lesson!.minutes)}。</p> :
       <div className="form-grid"><Text b={b} k="date" title="授课日期" type="date" required />
-        <Text b={b} k="minutes" title="本节时长（分钟）" type="number" required />
+        <Text b={b} k="units" title="本次课时" type="number" placeholder="例如 1.5" required />
         <Text b={b} k="body" title="授课总结" type="area" wide required />
         <small>授课老师 · {lesson?.teacher || user.name}</small>
       </div>}
@@ -73,7 +76,7 @@ function TeachingState({ s }: { s: Service }) {
   return <FormShell sources={versionSource(s)} submit={finish ? "结束授课" : "恢复授课"}
     save={(vs, key, write) => write("services/" + s.id + "/actions/" + (finish ? "finish-teaching" : "resume-teaching"),
       "POST", { expectedVersion: vs.expectedVersion ?? s.version }, key)}>
-    <p>{finish ? "将这份服务移入「结束授课」，保存全部授课记录和剩余时长。" : "将这份服务移回「正在授课」，可以继续登记课次。"}</p>
+    <p>{finish ? "将这份服务移入「结束授课」，保存全部授课记录和剩余课时。" : "将这份服务移回「正在授课」，可以继续登记课次。"}</p>
   </FormShell>;
 }
 function lessonsOf(s: Service) {
@@ -113,9 +116,9 @@ export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
   <div className="stack"><Section title="授课服务" action={siblings.length > 1 && <select aria-label="切换服务" className="compact" value={s.id}
     onChange={e => go(studentPath(st.id, e.target.value))}>{siblings.map(item => <option key={item.id} value={item.id}>
       {serviceLabel(item, w.catalogs)}</option>)}</select>}>
-    <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "授课总时长", durationLabel(t.totalMinutes) ],
-      [ "已授课时长", durationLabel(used) ],[ "剩余时长", durationLabel(t.totalMinutes-used) ],[ "尾款", <TailField service={s} /> ]]} />
-    <div className="section-pad actions"><button className="btn" onClick={() => open("调整授课时长",<TeachingEditor old={s} />)}>调整时长</button>
+    <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "总课时", durationLabel(t.totalMinutes) ],
+      [ "已授课时", durationLabel(used) ],[ "剩余课时", durationLabel(t.totalMinutes-used) ],[ "尾款", <TailField service={s} /> ]]} />
+    <div className="section-pad actions"><button className="btn" onClick={() => open("调整课时",<TeachingEditor old={s} />)}>调整课时</button>
       <button className="btn" onClick={() => open(s.phase === "progress" ? "结束授课" : "恢复授课",<TeachingState s={s} />)}>{s.phase === "progress" ? "结束授课" : "恢复授课"}</button>
       <DeleteServiceButton student={st} service={s} /></div>
   </Section>
@@ -145,7 +148,7 @@ export function TeachingWorkbench() {
         onClick={() => setPhase(v)}>{label}</button>)}</div>
       <input className="compact" aria-label="筛选本分类学生姓名" placeholder="筛选本分类学生姓名" value={q} onChange={e=>setQ(e.target.value)} /></div>
     {rows.length ? <div className="table-scroll"><table className="data-table"><thead><tr>
-      {["学生姓名","授课总时长","已授课时长","剩余时长","最近授课总结"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+      {["学生姓名","总课时","已授课时","剩余课时","最近授课总结"].map(h=><th key={h}>{h}</th>)}</tr></thead>
     <tbody>{rows.map(({s,name,t,used,latest}) => { return <tr key={s.id}>
       <td><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{name}</button></td>
       <td>{durationLabel(t.totalMinutes)}</td><td>{durationLabel(used)}</td><td>{durationLabel(t.totalMinutes-used)}</td>

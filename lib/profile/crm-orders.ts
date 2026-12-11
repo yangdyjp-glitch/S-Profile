@@ -9,6 +9,7 @@ export interface CrmOrder {
   channel: string;
   signed_day: string;
   service_ids: string[];
+  teaching_units?: number | null;
 }
 export const crmOrderCategories = { application: "申请", teaching: "授课" } as const;
 export type CrmServiceType = keyof typeof crmOrderCategories;
@@ -48,11 +49,15 @@ export async function crmOrders(db: D1Database, no?: string, available?: CrmServ
     return (await (params.length ? stmt.bind(...params) : stmt).all<CrmOrder>()).results;
   } catch { throw new Problem(503, "CRM 签约单暂不可用，请稍后刷新"); }
 }
-export async function attachCrmOrder(db: D1Database, orderNo: unknown, serviceId: string, teacher: string, mode: "link" | "create" | CrmServiceType) {
+export async function syncOrder(db: D1Database, orderNo: unknown) {
   const no = string(orderNo);
   if (!no) fail("crmOrderNo", "请选择 CRM 订单");
   const [order] = await crmOrders(db, no);
   if (!order) fail("crmOrderNo", "订单已关闭同步或不存在");
+  return order;
+}
+export function attachCrmOrder(db: D1Database, order: CrmOrder, serviceId: string, teacher: string, mode: "link" | "create" | CrmServiceType) {
+  const no = order.order_no;
   const creating = mode !== "link";
   if (creating && order.service_ids.length) fail("crmOrderNo", "订单已有关联服务，请刷新查看");
   if (mode === "teaching" || mode === "application") {
