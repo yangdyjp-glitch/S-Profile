@@ -1,6 +1,6 @@
 "use client";
 import { TailField } from "./tail-payments";
-import { DeleteStudentButton } from "./student-recycle";
+import { DeleteStudentButton, DeleteTeachingServiceButton } from "./student-recycle";
 import { useDeferredValue, useMemo, useState } from "react";
 import { durationLabel, serviceLabel, servicePhaseLabel, taughtMinutes, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
@@ -108,7 +108,7 @@ export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
     <button className="btn" onClick={() => open("修改学生姓名", <StudentEditor old={st} field="name" />)}>修改姓名</button>
     <button className="btn" onClick={() => open("新建申请服务", <ServiceEditor studentId={st.id} />, true)}>新建申请服务</button>
     <button className="btn" onClick={() => open("新建授课服务", <TeachingEditor studentId={st.id} />)}>新建授课服务</button>
-    <DeleteStudentButton student={st} />
+    <DeleteStudentButton student={st} label="删除整份学生档案" />
   </>} />
   <div className="stack"><Section title="授课服务" action={siblings.length > 1 && <select aria-label="切换服务" className="compact" value={s.id}
     onChange={e => go(studentPath(st.id, e.target.value))}>{siblings.map(item => <option key={item.id} value={item.id}>
@@ -116,7 +116,8 @@ export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
     <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "授课总时长", durationLabel(t.totalMinutes) ],
       [ "已授课时长", durationLabel(used) ],[ "剩余时长", durationLabel(t.totalMinutes-used) ],[ "尾款", <TailField service={s} /> ]]} />
     <div className="section-pad actions"><button className="btn" onClick={() => open("调整授课时长",<TeachingEditor old={s} />)}>调整时长</button>
-      <button className="btn" onClick={() => open(s.phase === "progress" ? "结束授课" : "恢复授课",<TeachingState s={s} />)}>{s.phase === "progress" ? "结束授课" : "恢复授课"}</button></div>
+      <button className="btn" onClick={() => open(s.phase === "progress" ? "结束授课" : "恢复授课",<TeachingState s={s} />)}>{s.phase === "progress" ? "结束授课" : "恢复授课"}</button>
+      <DeleteTeachingServiceButton student={st} service={s} /></div>
   </Section>
   <Section title="授课总结" action={s.phase === "progress" && <button className="btn primary" onClick={() => open("登记课次",<LessonEditor s={s} />)}>登记课次</button>}>
     {lessons.length ? <div className="timeline">{lessons.map(l => <article key={l.id}>

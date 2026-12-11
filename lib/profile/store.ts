@@ -32,6 +32,10 @@ function unpack<T>(r: SqlRow, table: Table): T {
 }
 // Keep the original records and relationships so restoring also restores the original payroll.
 const hiddenStudents = "SELECT student_id FROM deleted_students";
+export const removedTeachingAction = "授课服务移入回收站";
+export const visibleServiceReference = `(service_id IS NULL OR service_id NOT IN (
+  SELECT removed.entity_id FROM revisions removed WHERE removed.entity='services' AND removed.action='${removedTeachingAction}'
+  AND NOT EXISTS(SELECT 1 FROM services live WHERE live.id=removed.entity_id)))`;
 function activeWhere(table: Table, where = "") {
   if (table === "catalogs") return where;
   const condition = table === "applications"
@@ -146,6 +150,7 @@ async function fullWorkspace(db: D1Database): Promise<WorkspaceUpdate> {
 }
 const deltaLimit = 250;
 export const restoredStudentAction = "恢复学生档案";
+export const restoredTeachingAction = "恢复授课服务";
 type ChangeRow = { cursor: number; seq: number | null; entity: Table; entity_id: string; after: string; action: string };
 function changesAfter(db: D1Database, since: number) {
   return db.prepare(`SELECT head.cursor, change.seq, change.entity, change.entity_id, change.after, change.action
@@ -161,7 +166,7 @@ export async function workspaceUpdate(
     const cursor = rows[0].cursor;
     // A removed entity has an empty after-image in the audit log. A full snapshot
     // also clears its old rows from clients that only know how to merge updates.
-    if (since <= cursor && rows.length <= deltaLimit && !rows.some(row => row.after === "{}" || row.action === restoredStudentAction)) {
+    if (since <= cursor && rows.length <= deltaLimit && !rows.some(row => row.after === "{}" || row.action === restoredStudentAction || row.action === restoredTeachingAction)) {
       const latest = new Map<string, ChangeRow>();
       for (const row of rows) {
         if (row.seq !== null) latest.set(row.entity + "/" + row.entity_id, row);
@@ -382,7 +387,7 @@ export async function history(
         : "entity_id";
   const res = await db
     .prepare(
-      `${revisionSelect} WHERE ${where}=? AND seq<? AND student_id NOT IN (${hiddenStudents}) ORDER BY seq DESC LIMIT 50`,
+      `${revisionSelect} WHERE ${where}=? AND seq<? AND student_id NOT IN (${hiddenStudents}) AND ${visibleServiceReference} ORDER BY seq DESC LIMIT 50`,
     )
     .bind(id, before)
     .all<Revision>();

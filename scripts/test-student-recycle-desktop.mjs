@@ -83,8 +83,32 @@ try {
   await btn(owner, name).waitFor();
   await owner.goto("/#rewards");
   await owner.getByText("2025-06 工资", { exact: true }).waitFor();
+
+  const course = totalMinutes => post(admin, "students/" + studentId + "/services", { service: { serviceType: "teaching", totalMinutes } });
+  const retained = await course(7500), duplicate = await course(4800);
+  await post(admin, "services/" + retained.id + "/lessons", { date: "2026-11-10", minutes: 60, body: "保留的授课总结", expectedVersion: 1 });
+  const coursePath = "/#" + detail + "/service/";
+  await member.goto(coursePath + duplicate.id);
+  await member.reload();
+  await member.getByText("80小时", { exact: true }).first().waitFor();
+  assert.equal(await btn(member, "删除此授课服务").count(), 0);
+  await owner.goto(coursePath + duplicate.id);
+  await owner.reload();
+  await btn(owner, "删除此授课服务").click();
+  await form.getByText("总时长 80小时，已授 0小时，共 0 条授课总结。").waitFor();
+  await btn(form, "确认移入回收站").click();
+  await owner.waitForURL("**/#" + detail);
+  await owner.goto(coursePath + retained.id);
+  await owner.getByText("保留的授课总结", { exact: true }).waitFor();
+  await owner.goto("/#students");
+  await btn(owner, "回收站").click();
+  await btn(form, "恢复" + name + "的80小时授课服务").click();
+  await btn(form, "确认恢复").click();
+  await form.waitFor({ state: "hidden" });
+  await owner.goto(coursePath + duplicate.id);
+  await owner.getByText("80小时", { exact: true }).first().waitFor();
   assert.deepEqual(errs, []);
-  console.log("Desktop passed: member restrictions, supervisor confirmation and deletion, administrator correction and restoration, and original payroll month.");
+  console.log("Desktop passed: permissions, payroll, whole-student recycling and individual teaching service removal and restoration.");
 } finally {
   await browser?.close(); await new Promise(done => server.close(done));
   await runtime?.close(); await tmp.remove();

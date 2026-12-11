@@ -65,4 +65,70 @@ export async function checkStudentRecycling(call, { id, staffCookie, adminCookie
   await grant(true);
   await call(restore, "POST", { expectedVersion: restoredStudent.version + 1 }, staff);
   await grant(false);
+  await checkTeachingRecycling(call, { id, admin, staff, grant, teachingId: teaching.id });
+}
+
+async function checkTeachingRecycling(call, { id, admin, staff, grant, teachingId }) {
+  const bin = "deleted-teaching-services";
+  const initial = await call("workspace?sync=1");
+  const student = initial.data.students.find(row => row.id === id);
+  const service = initial.data.services.find(row => row.id === teachingId);
+  const path = "services/" + teachingId, restore = bin + "/" + teachingId + "/restore";
+  const fields = { studentId: id, totalMinutes: service.teaching.totalMinutes, expectedVersion: service.version };
+  const siblings = initial.data.services.filter(row => row.studentId === id && row.id !== teachingId);
+  const sameStudent = w => {
+    assert.deepEqual(w.students.find(row => row.id === id), student);
+    assert.deepEqual(w.services.filter(row => row.studentId === id && row.id !== teachingId), siblings);
+    assert.deepEqual(w.applications, initial.data.applications);
+    assert.deepEqual(w.entries, initial.data.entries);
+  };
+  assert(siblings.length && service.teaching.lessons.length);
+  await call(bin, "GET", undefined, { ...staff, status: 403 });
+  await call(path + "/teaching", "DELETE", fields, { ...staff, status: 403 });
+  await call(restore, "POST", { expectedVersion: service.version + 1 }, { ...staff, status: 403 });
+  const application = siblings.find(row => row.serviceType !== "teaching");
+  await call("services/" + application.id + "/teaching", "DELETE", { ...fields, expectedVersion: application.version }, { ...admin, status: 422 });
+  await call(path + "/teaching", "DELETE", { ...fields, studentId: "another-id" }, { ...admin, status: 422 });
+  await call(path + "/teaching", "DELETE", { ...fields, totalMinutes: fields.totalMinutes + 60 }, { ...admin, status: 422 });
+  await call(path + "/teaching", "DELETE", { ...fields, expectedVersion: fields.expectedVersion - 1 }, { ...admin, status: 409 });
+
+  await grant(true);
+  const key = randomUUID();
+  const removed = await call(path + "/teaching", "DELETE", fields, { ...staff, key, headers: { "X-Workspace-Since": initial.cursor } });
+  assert(removed.workspace.full);
+  sameStudent(removed.workspace.data);
+  assert(!removed.workspace.data.services.some(row => row.id === teachingId));
+  await call(path + "/teaching", "DELETE", fields, { ...staff, key });
+  await call(path, "GET", undefined, { ...admin, status: 404 });
+  assert.deepEqual(await call("history/services/" + teachingId), []);
+  const exported = await call("exports", "POST", { scope: "full" });
+  assert(!exported.services.some(row => row.id === teachingId) && !exported.revisions.some(row => row.serviceId === teachingId));
+  assert(!(await call("deleted-students", "GET", undefined, admin)).some(row => row.id === id));
+  const matches = (await call(bin, "GET", undefined, staff)).filter(row => row.id === teachingId);
+  assert.equal(matches.length, 1);
+  const [entry] = matches;
+  assert.deepEqual([entry.name, entry.studentId, entry.totalMinutes, entry.lessonCount, entry.version],
+    [student.name, id, fields.totalMinutes, service.teaching.lessons.filter(l => !l.voided).length, service.version + 1]);
+  await grant(false);
+  await call(path + "/teaching", "DELETE", fields, { ...staff, key, status: 403 });
+  await call(restore, "POST", { expectedVersion: service.version }, { ...admin, status: 409 });
+  const restored = await call(restore, "POST", { expectedVersion: entry.version }, { ...admin, headers: { "X-Workspace-Since": removed.workspace.cursor } });
+  sameStudent(restored.workspace.data);
+  const next = restored.workspace.data.services.find(row => row.id === teachingId);
+  assert.equal(next.version, entry.version + 1);
+  assert.deepEqual({ ...next, version: service.version, updatedAt: service.updatedAt }, service);
+  const [restoreAudit] = await call("history/services/" + teachingId);
+  assert.deepEqual(JSON.parse(restoreAudit.before).teaching.lessons, JSON.parse(restoreAudit.after).teaching.lessons);
+  assert(!(await call(bin, "GET", undefined, admin)).some(row => row.id === teachingId));
+
+  await call(path + "/teaching", "DELETE", { ...fields, expectedVersion: next.version }, admin);
+  await call("students/" + id, "DELETE", { name: student.name, expectedVersion: student.version }, admin);
+  assert(!(await call(bin, "GET", undefined, admin)).some(row => row.id === teachingId));
+  await call(restore, "POST", { expectedVersion: next.version + 1 }, { ...admin, status: 404 });
+  await call("deleted-students/" + id + "/restore", "POST", { expectedVersion: student.version + 1 }, admin);
+  await call(path, "GET", undefined, { ...admin, status: 404 });
+  assert.deepEqual((await call(bin, "GET", undefined, admin)).filter(row => row.id === teachingId).map(row => row.version), [next.version + 1]);
+  await grant(true);
+  await call(restore, "POST", { expectedVersion: next.version + 1 }, staff);
+  await grant(false);
 }

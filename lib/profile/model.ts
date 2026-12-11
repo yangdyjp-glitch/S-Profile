@@ -283,6 +283,11 @@ export interface DeletedStudent {
   deletedAt: string;
   deletedBy: string;
 }
+export interface DeletedTeachingService extends DeletedStudent {
+  studentId: string;
+  totalMinutes: number;
+  lessonCount: number;
+}
 export interface Workspace {
   students: Student[];
   services: Service[];
