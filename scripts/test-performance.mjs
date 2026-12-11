@@ -122,7 +122,7 @@ try {
     const viewer = { ...actor, ...profileAccess(role) };
     assert.equal(viewer.canDeleteStudents, role !== "user");
     assert.equal(viewer.canConfirmPerformance, role !== "user");
-    assert.equal(profileRoleLabel(viewer), ({user:"普通成员", admin:"管理员", academic_supervisor:"教务主管", admin_academic_supervisor:"管理员 · 教务主管"})[role]);
+    assert.equal(profileRoleLabel(viewer), ({user:"成员", admin:"管理员", academic_supervisor:"教务主管", admin_academic_supervisor:"管理员"})[role]);
     if (role === "user") {
       for (const s of [pending, ex, deferred]) {
         const previous = structuredClone(s);
