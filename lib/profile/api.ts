@@ -19,9 +19,10 @@ import {
 } from "./imports";
 import { exportData } from "./exports";
 import type { Account, Catalog, Service } from "./model";
-import { activeStudentGuard, all, catalogItem, commit, history, isUniqueViolation, one, snapshot, workspaceUpdate, type Input } from "./store";
+import { activeServiceGuard, all, catalogItem, commit, history, isUniqueViolation, one, snapshot, workspaceUpdate, type Input } from "./store";
 import { changeStudentVisibility, recycleBin, requireStudentDeletion } from "./student-recycle";
 import { deletedTeachingServices, removeTeachingService, restoreTeachingService } from "./teaching-recycle";
+import { changeApplicationVisibility, deletedApplicationServices } from "./application-recycle";
 import { Problem } from "./validation";
 import { crmTailStates, editManualTail } from "./tail-payment-store";
 import { requirePerformanceSupervisor } from "./performance-store";
@@ -139,15 +140,28 @@ export async function api(
       });
     }
     if (!actor) throw new Problem(401, "请先使用内部账号登录");
-    const deleteTeaching = section === "services" && p.length === 3 && child === "teaching" && method === "DELETE";
-    if (deleteTeaching || section === "deleted-teaching-services") {
+    if (section === "recycle-bin" && p.length === 1 && method === "GET") {
       requireStudentDeletion(actor);
-      if (section === "deleted-teaching-services" && p.length === 1 && method === "GET") return json(await deletedTeachingServices(db, actor));
-      const restore = section === "deleted-teaching-services" && p.length === 3 && child === "restore" && method === "POST";
-      if (!deleteTeaching && !restore) throw new Problem(404, "回收站操作不存在");
+      const [students, applications, teaching] = await Promise.all([recycleBin(db, actor), deletedApplicationServices(db, actor), deletedTeachingServices(db, actor)]);
+      return json([
+        ...students.map(row => ({ ...row, kind: "student" })), ...applications.map(row => ({ ...row, kind: "application" })),
+        ...teaching.map(row => ({ ...row, kind: "teaching" })),
+      ].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt) || a.id.localeCompare(b.id)));
+    }
+    const deleteService = section === "services" && p.length === 3 && (child === "teaching" || child === "application") && method === "DELETE";
+    const serviceBin = section === "deleted-teaching-services" || section === "deleted-application-services";
+    if (deleteService || serviceBin) {
+      requireStudentDeletion(actor);
+      const teaching = child === "teaching" || section === "deleted-teaching-services";
+      if (serviceBin && p.length === 1 && method === "GET") return json(teaching ? await deletedTeachingServices(db, actor) : await deletedApplicationServices(db, actor));
+      const restore = serviceBin && p.length === 3 && child === "restore" && method === "POST";
+      if (!deleteService && !restore) throw new Problem(404, "回收站操作不存在");
       const input = await body();
       return json(await commit(db, actor, request.headers.get("idempotency-key"), method + " " + url.pathname, input,
-        () => restore ? restoreTeachingService(db, actor, key, input) : removeTeachingService(db, actor, key, input),
+        () => {
+          if (!teaching) return changeApplicationVisibility(db, actor, key, input, restore);
+          return restore ? restoreTeachingService(db, actor, key, input) : removeTeachingService(db, actor, key, input);
+        },
         cursorValue(request.headers.get("x-workspace-since"))));
     }
     const deleteStudent = section === "students" && p.length === 2 && method === "DELETE";
@@ -190,7 +204,7 @@ export async function api(
       return json(await commit(db, actor, request.headers.get("idempotency-key"), url.pathname, input, async () => {
         const s = await one<Service>(db, "services", String(input.serviceId));
         const stmt = await attachCrmOrder(db, key, s.id, actor.name, "link");
-        return { sql: [activeStudentGuard(db, s.studentId), stmt], result: { id: s.id } };
+        return { sql: [activeServiceGuard(db, s.studentId, s.id), stmt], result: { id: s.id } };
       }, cursorValue(request.headers.get("x-workspace-since"))));
     }
     if (section === "workspace" && method === "GET") {

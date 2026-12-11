@@ -32,15 +32,21 @@ function unpack<T>(r: SqlRow, table: Table): T {
 }
 // Keep the original records and relationships so restoring also restores the original payroll.
 const hiddenStudents = "SELECT student_id FROM deleted_students";
+const hiddenServices = "SELECT service_id FROM deleted_services";
 export const removedTeachingAction = "授课服务移入回收站";
-export const visibleServiceReference = `(service_id IS NULL OR service_id NOT IN (
+export const visibleServiceReference = `(service_id IS NULL OR (service_id NOT IN (${hiddenServices}) AND service_id NOT IN (
   SELECT removed.entity_id FROM revisions removed WHERE removed.entity='services' AND removed.action='${removedTeachingAction}'
-  AND NOT EXISTS(SELECT 1 FROM services live WHERE live.id=removed.entity_id)))`;
-function activeWhere(table: Table, where = "") {
+  AND NOT EXISTS(SELECT 1 FROM services live WHERE live.id=removed.entity_id))))`;
+export const visibleRevision = `${visibleServiceReference} AND (entity<>'entries' OR entity_id NOT IN (SELECT id FROM deleted_service_entries))`;
+const activeConditions = {
+  students: `id NOT IN (${hiddenStudents})`,
+  services: `student_id NOT IN (${hiddenStudents}) AND id NOT IN (${hiddenServices})`,
+  applications: `service_id NOT IN (${hiddenServices}) AND service_id NOT IN (SELECT s.id FROM deleted_students d JOIN services s ON s.student_id=d.student_id)`,
+  entries: `student_id NOT IN (${hiddenStudents}) AND id NOT IN (SELECT id FROM deleted_service_entries)`,
+};
+export function activeWhere(table: Table, where = "") {
   if (table === "catalogs") return where;
-  const condition = table === "applications"
-    ? "service_id NOT IN (SELECT s.id FROM deleted_students d JOIN services s ON s.student_id=d.student_id)"
-    : (table === "students" ? "id" : "student_id") + " NOT IN (" + hiddenStudents + ")";
+  const condition = activeConditions[table];
   return where ? where + " AND " + condition : "WHERE " + condition;
 }
 export async function all<T>(
@@ -151,6 +157,8 @@ async function fullWorkspace(db: D1Database): Promise<WorkspaceUpdate> {
 const deltaLimit = 250;
 export const restoredStudentAction = "恢复学生档案";
 export const restoredTeachingAction = "恢复授课服务";
+export const restoredApplicationAction = "恢复申请服务";
+const restoreActions = new Set([restoredStudentAction, restoredTeachingAction, restoredApplicationAction]);
 type ChangeRow = { cursor: number; seq: number | null; entity: Table; entity_id: string; after: string; action: string };
 function changesAfter(db: D1Database, since: number) {
   return db.prepare(`SELECT head.cursor, change.seq, change.entity, change.entity_id, change.after, change.action
@@ -166,7 +174,8 @@ export async function workspaceUpdate(
     const cursor = rows[0].cursor;
     // A removed entity has an empty after-image in the audit log. A full snapshot
     // also clears its old rows from clients that only know how to merge updates.
-    if (since <= cursor && rows.length <= deltaLimit && !rows.some(row => row.after === "{}" || row.action === restoredStudentAction || row.action === restoredTeachingAction)) {
+    if (since <= cursor && rows.length <= deltaLimit && !rows.some(row => row.after === "{}" ||
+      restoreActions.has(row.action))) {
       const latest = new Map<string, ChangeRow>();
       for (const row of rows) {
         if (row.seq !== null) latest.set(row.entity + "/" + row.entity_id, row);
@@ -194,6 +203,8 @@ export function guard(db: D1Database, test: string, ...params: unknown[]) {
 }
 export const activeStudentGuard = (db: D1Database, studentId: string) =>
   guard(db, "NOT EXISTS(SELECT 1 FROM deleted_students WHERE student_id=?)", studentId);
+export const activeServiceGuard = (db: D1Database, studentId: string, serviceId: string) =>
+  guard(db, `EXISTS(SELECT 1 FROM services ${activeWhere("services", "WHERE student_id=? AND id=?")})`, studentId, serviceId);
 // Live name keys are lowercase. A separate key frees the name while keeping its historical ID.
 const deletedCatalogKey = (id: string) => "DELETED:" + id;
 function catalogReferences(row: Entity | null): Record<string, string[]> {
@@ -241,7 +252,9 @@ export function record(
     data = JSON.stringify(body);
   const sqls: D1PreparedStatement[] = [];
   // Existing rows are checked for both visibility and version in the same query below.
-  if (studentId && !prior && table !== "students") sqls.push(activeStudentGuard(db, studentId));
+  if (serviceId && (table === "entries" || table === "applications") && (!prior || (prior as Entry | Application).serviceId !== serviceId))
+    sqls.push(activeServiceGuard(db, studentId, serviceId));
+  else if (studentId && !prior && table !== "students") sqls.push(activeStudentGuard(db, studentId));
   // A deletion can commit between form validation and this write. Keep prior links valid.
   const previousRefs = catalogReferences(prior);
   const newRefs = new Set(
@@ -387,7 +400,7 @@ export async function history(
         : "entity_id";
   const res = await db
     .prepare(
-      `${revisionSelect} WHERE ${where}=? AND seq<? AND student_id NOT IN (${hiddenStudents}) AND ${visibleServiceReference} ORDER BY seq DESC LIMIT 50`,
+      `${revisionSelect} WHERE ${where}=? AND seq<? AND student_id NOT IN (${hiddenStudents}) AND ${visibleRevision} ORDER BY seq DESC LIMIT 50`,
     )
     .bind(id, before)
     .all<Revision>();

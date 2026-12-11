@@ -35,8 +35,9 @@ try {
   const name = "回收验收学生";
   const { catalogs } = await (await admin.request.get("/api/workspace")).json();
   const cat = kind => catalogs.find(c => c.kind === kind).id;
-  const { studentId } = await post(admin, "services", {
-    student: { name, orderMonth: "2026-11", location: "日本", manager: cat("manager") },
+  const { id: studentId } = await post(admin, "students", { name, orderMonth: "2026-11", location: "日本", manager: cat("manager") });
+  await post(admin, "students/" + studentId + "/entries", { kind: "progress", body: "尚未归入服务的历史跟进" });
+  const { id: applicationId } = await post(admin, "students/" + studentId + "/services", {
     service: { teacher: cat("teacher"), channel: cat("channel"), projects: [cat("project")], major: "法学",
       original: ["2027-04"], status: "当期申请", collection: "收集中", production: "制作中", progress: "研究计划", risk: "暂无风险", publication: "未发布" },
     phase: "completed", closure: { kind: "closed_other" },
@@ -52,7 +53,8 @@ try {
   const btn = (p, name) => p.getByRole("button", { name, exact: true });
   const detail = "student/" + studentId, member = await pageAt(ordinary, detail);
   await member.getByRole("heading", { name, exact: true }).waitFor();
-  assert.equal(await btn(member, "删除学生").count(), 0);
+  assert.equal(await btn(member, "删除整份学生档案").count(), 0);
+  assert.equal(await btn(member, "删除此申请服务").count(), 0);
   assert.equal(await btn(member, "办理绩效").count(), 0);
   await member.goto("/#students");
   await btn(member, name).waitFor(); assert.equal(await btn(member, "回收站").count(), 0);
@@ -68,7 +70,7 @@ try {
   await btn(form, "保存更正").click();
   await owner.getByText("2025-06 工资", { exact: true }).waitFor();
   await btn(chief, name).click();
-  await btn(chief, "删除学生").click();
+  await btn(chief, "删除整份学生档案").click();
   const deletion = chief.getByRole("dialog");
   assert(!(await btn(deletion, "确认移入回收站").isEnabled()));
   await deletion.getByLabel("输入学生全名以确认").fill(name);
@@ -81,6 +83,23 @@ try {
   await btn(form, "恢复" + name).click();
   await btn(form, "确认恢复").click();
   await btn(owner, name).waitFor();
+  await owner.goto("/#rewards");
+  await owner.getByText("2025-06 工资", { exact: true }).waitFor();
+
+  await owner.goto("/#" + detail + "/service/" + applicationId);
+  await btn(owner, "删除此申请服务").click();
+  await form.getByText("这份服务有 0 条学校申请、0 条跟进。", { exact: false }).waitFor();
+  await btn(form, "确认移入回收站").click();
+  await owner.getByText("暂无服务", { exact: true }).waitFor();
+  await owner.getByRole("heading", { name, exact: true }).waitFor();
+  await owner.getByText("尚未归入服务的历史跟进", { exact: true }).waitFor();
+  await btn(owner, "删除整份学生档案").waitFor();
+  await owner.goto("/#students");
+  await btn(owner, "回收站").click();
+  const applicationRow = form.getByRole("row").filter({ hasText: "申请服务" }).filter({ hasText: name });
+  await applicationRow.getByRole("button").click();
+  await btn(form, "确认恢复").click();
+  await form.waitFor({ state: "hidden" });
   await owner.goto("/#rewards");
   await owner.getByText("2025-06 工资", { exact: true }).waitFor();
 
@@ -108,7 +127,7 @@ try {
   await owner.goto(coursePath + duplicate.id);
   await owner.getByText("80小时", { exact: true }).first().waitFor();
   assert.deepEqual(errs, []);
-  console.log("Desktop passed: permissions, payroll, whole-student recycling and individual teaching service removal and restoration.");
+  console.log("Desktop passed: permissions, whole-student and single-service recycling, unassigned follow-ups and payroll restoration.");
 } finally {
   await browser?.close(); await new Promise(done => server.close(done));
   await runtime?.close(); await tmp.remove();

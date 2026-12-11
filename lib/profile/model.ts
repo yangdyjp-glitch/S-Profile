@@ -288,6 +288,8 @@ export interface DeletedTeachingService extends DeletedStudent {
   totalMinutes: number;
   lessonCount: number;
 }
+export type DeletedApplicationService = DeletedStudent & Pick<Service, "studentId" | "projects" | "targets" | "phase" | "major">;
+export type RecycledItem = (DeletedStudent & { kind: "student" }) | (DeletedApplicationService & { kind: "application" }) | (DeletedTeachingService & { kind: "teaching" });
 export interface Workspace {
   students: Student[];
   services: Service[];

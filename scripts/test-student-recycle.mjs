@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { payrollList, payrollRows } from "../lib/profile/payroll-list.ts";
 
-export async function checkStudentRecycling(call, { id, staffCookie, adminCookie, grant }) {
+export async function checkStudentRecycling(call, { id, applicationId, staffCookie, adminCookie, grant }) {
   const path = "students/" + id, bin = "deleted-students", restore = bin + "/" + id + "/restore";
   const admin = { cookie: adminCookie }, staff = { cookie: staffCookie };
   const teaching = await call(path + "/services", "POST", { service: { serviceType: "teaching", totalMinutes: 120 } }, admin);
@@ -66,6 +66,63 @@ export async function checkStudentRecycling(call, { id, staffCookie, adminCookie
   await call(restore, "POST", { expectedVersion: restoredStudent.version + 1 }, staff);
   await grant(false);
   await checkTeachingRecycling(call, { id, admin, staff, grant, teachingId: teaching.id });
+  await checkApplicationRecycling(call, { id, applicationId, admin, staff, grant, teachingId: teaching.id });
+}
+
+async function checkApplicationRecycling(call, { id, applicationId, admin, staff, grant, teachingId }) {
+  const initial = await call("workspace?sync=1"), before = initial.data;
+  const path = "services/" + applicationId, restore = "deleted-application-services/" + applicationId + "/restore";
+  const service = before.services.find(row => row.id === applicationId);
+  const student = before.students.find(row => row.id === id);
+  const apps = before.applications.filter(a => a.serviceId === applicationId), notes = before.entries.filter(e => e.serviceId === applicationId);
+  assert(apps.length && notes.length && service.rewards.teacher?.confirmed && before.entries.some(e => e.studentId === id && e.serviceId !== applicationId));
+  const fields = { studentId: id, expectedVersion: service.version }, key = randomUUID();
+  await call("recycle-bin", "GET", undefined, { ...staff, status: 403 });
+  await call(path + "/application", "DELETE", fields, { ...staff, status: 403 });
+  await call(restore, "POST", { expectedVersion: service.version + 1 }, { ...staff, status: 403 });
+  await call("services/" + teachingId + "/application", "DELETE", fields, { ...admin, status: 422 });
+  await call(path + "/application", "DELETE", { ...fields, studentId: "wrong-student" }, { ...admin, status: 422 });
+  await call(path + "/application", "DELETE", { ...fields, expectedVersion: service.version - 1 }, { ...admin, status: 409 });
+  await grant(true);
+  const removed = await call(path + "/application", "DELETE", fields, { ...staff, key, headers: { "X-Workspace-Since": initial.cursor } });
+  await call(path + "/application", "DELETE", fields, { ...staff, key });
+  assert(removed.workspace.full);
+  const expected = { ...before, services: before.services.filter(row => row.id !== applicationId),
+    applications: before.applications.filter(a => a.serviceId !== applicationId), entries: before.entries.filter(e => e.serviceId !== applicationId) };
+  const sorted = rows => [...rows].sort((a, b) => a.id.localeCompare(b.id));
+  for (const table of Object.keys(expected)) assert.deepEqual(sorted(removed.workspace.data[table]), sorted(expected[table]));
+  assert(!payrollRows(removed.workspace.data).some(r => r.service.id === applicationId));
+  for (const route of [path, "applications/" + apps[0].id, "entries/" + notes[0].id]) await call(route, "GET", undefined, { ...admin, status: 404 });
+  await call("students/" + id + "/entries", "POST", { serviceId: applicationId, body: "回收期间的跟进", kind: "progress" }, { ...staff, status: 404 });
+  await call(path + "/applications", "POST", { expectedVersion: service.version }, { ...admin, status: 404 });
+  await call(path + "/performance", "PUT", { decision: "exclude", expectedVersion: service.version }, { ...admin, status: 404 });
+  assert.deepEqual(await call(path + "/applications"), []);
+  assert.deepEqual(await call("history/services/" + applicationId), []);
+  const exp = await call("exports", "POST", { scope: "full" }, admin);
+  assert(!exp.revisions.some(r => r.serviceId === applicationId) && !exp.sources.some(r => r.service_id === applicationId));
+  const binEntry = (await call("recycle-bin", "GET", undefined, staff)).find(r => r.id === applicationId);
+  assert.equal(binEntry.kind, "application");
+  assert.deepEqual([binEntry.name, binEntry.studentId, binEntry.projects, binEntry.targets], [student.name, id, service.projects, service.targets]);
+  await grant(false);
+  await call(path + "/application", "DELETE", fields, { ...staff, key, status: 403 });
+  await call(restore, "POST", { expectedVersion: service.version }, { ...admin, status: 409 });
+
+  await call("students/" + id, "DELETE", { name: student.name, expectedVersion: student.version }, admin);
+  assert(!(await call("recycle-bin", "GET", undefined, admin)).some(row => row.id === applicationId));
+  await call(restore, "POST", { expectedVersion: binEntry.version }, { ...admin, status: 404 });
+  await call("deleted-students/" + id + "/restore", "POST", { expectedVersion: student.version + 1 }, admin);
+  await call(path, "GET", undefined, { ...admin, status: 404 });
+  const now = await call("workspace?sync=1"), restoreKey = randomUUID();
+  const restored = await call(restore, "POST", { expectedVersion: binEntry.version }, { ...admin, key: restoreKey, headers: { "X-Workspace-Since": now.cursor } });
+  await call(restore, "POST", { expectedVersion: binEntry.version }, { ...admin, key: restoreKey });
+  assert(restored.workspace.full);
+  const w = restored.workspace.data, revived = w.services.find(s => s.id === applicationId);
+  assert.deepEqual({ ...revived, version: service.version, updatedAt: service.updatedAt }, service);
+  assert.deepEqual(sorted(w.applications), sorted(before.applications));
+  assert.deepEqual(sorted(w.entries), sorted(before.entries));
+  const payroll = data => payrollRows(data).find(r => r.service.id === applicationId).rewards;
+  assert.deepEqual(payroll(w), payroll(before));
+  assert(!(await call("recycle-bin", "GET", undefined, admin)).some(r => r.id === applicationId));
 }
 
 async function checkTeachingRecycling(call, { id, admin, staff, grant, teachingId }) {

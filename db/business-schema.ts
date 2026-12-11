@@ -42,6 +42,11 @@ export const services = sqliteTable(
   },
   (t) => [index("services_student").on(t.studentId)],
 );
+export const deletedServices = sqliteTable("deleted_services", {
+  serviceId: text("service_id").primaryKey().references(() => services.id),
+  deletedAt: text("deleted_at").notNull(),
+  deletedBy: text("deleted_by").notNull(),
+});
 export const applications = sqliteTable(
   "applications",
   {

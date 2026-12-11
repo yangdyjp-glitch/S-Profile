@@ -1,12 +1,13 @@
 import type { Account, Service } from "./model";
-import { bump, expect, one, record, type Input } from "./store";
+import { activeWhere, bump, expect, one, record, type Input } from "./store";
 import { isCrmTail, isManualTail, manualTailLabels, type CrmTailState } from "./tail-payment";
 import { Problem } from "./validation";
 
 export async function crmTailStates(db: D1Database, enabled: boolean, serviceId?: string) {
   if (!enabled) return {};
   try {
-    const stmt = db.prepare("SELECT service_id,state FROM crm.profile_service_tail_payments" + (serviceId ? " WHERE service_id=?" : ""));
+    const stmt = db.prepare(`SELECT service_id,state FROM crm.profile_service_tail_payments
+      WHERE service_id IN (SELECT id FROM services ${activeWhere("services")})` + (serviceId ? " AND service_id=?" : ""));
     const rows = await (serviceId ? stmt.bind(serviceId) : stmt).all<{service_id: string; state: string}>();
     return Object.fromEntries(rows.results.map(row => [row.service_id, isCrmTail(row.state) ? row.state : "review"])) as Record<string, CrmTailState>;
   } catch {

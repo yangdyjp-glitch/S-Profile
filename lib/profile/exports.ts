@@ -4,6 +4,7 @@ import { type Filters, activeWorkbenchFilters, defaultFilters, serviceRows } fro
 import {
   type Input,
   revisionSelect,
+  visibleRevision,
   visibleServiceReference,
   unpackWorkspace,
   workspaceQueries,
@@ -27,7 +28,7 @@ export async function exportData(
   const queries = workspaceQueries(db);
   if (full)
     queries.push(
-      db.prepare(`${revisionSelect} WHERE student_id NOT IN (SELECT student_id FROM deleted_students) AND ${visibleServiceReference} ORDER BY seq`),
+      db.prepare(`${revisionSelect} WHERE student_id NOT IN (SELECT student_id FROM deleted_students) AND ${visibleRevision} ORDER BY seq`),
       db.prepare("SELECT * FROM imports ORDER BY at"),
       db.prepare(`SELECT * FROM sources WHERE (student_id IS NULL OR student_id NOT IN (SELECT student_id FROM deleted_students)) AND ${visibleServiceReference} ORDER BY batch_id,sheet,row`),
     );

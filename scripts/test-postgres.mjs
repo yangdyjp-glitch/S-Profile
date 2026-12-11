@@ -93,6 +93,17 @@ async function checkRecentFeedback(connectionString) {
       [['lesson-2',editedAt],['lesson-1',importedAt]]);
     await client.query("UPDATE services SET data=(data::jsonb #- '{teaching,lessons}')::text WHERE id='other-service'");
     assert.equal((await read('other-service')).teachingTime, undefined);
+    const visible = async () => (await client.query("SELECT service_id FROM crm_service_feedback WHERE service_id IN ('notes-service','other-service') ORDER BY service_id")).rows.map(r => r.service_id);
+    await client.query("INSERT INTO deleted_services VALUES('notes-service','2026-11-04','测试')");
+    assert.deepEqual(await visible(), ['other-service']);
+    const hiddenNotes = (await client.query("SELECT id FROM deleted_service_entries")).rows.map(r => r.id);
+    assert(hiddenNotes.includes("test-1") && !hiddenNotes.includes("test-unassigned") && !hiddenNotes.includes("test-other"));
+    await client.query("INSERT INTO deleted_students VALUES('notes-student','2026-11-05','测试')");
+    assert.deepEqual(await visible(), []);
+    await client.query("DELETE FROM deleted_students WHERE student_id='notes-student'");
+    assert.deepEqual(await visible(), ['other-service']);
+    await client.query("DELETE FROM deleted_services WHERE service_id='notes-service'");
+    assert.deepEqual(await visible(), ['notes-service','other-service']);
   } finally {
     await client.query("ROLLBACK");
     await client.end();

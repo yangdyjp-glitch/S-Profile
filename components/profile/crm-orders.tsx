@@ -58,7 +58,8 @@ export function CrmOrders({ no }: { no?: string }) {
             && (o.category!=="授课" || s.serviceType==="teaching")).map(s=>[s,serviceLabel(s,w.catalogs)]);
           return <tr key={o.order_no}><td>{o.student_name}</td><td>{o.order_no}<br/><small>{o.signed_day}</small></td>
             <td>{o.product}</td><td>{o.channel || "—"}</td><td>{linked.length ? linked.map(s=>
-              <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceLabel(s,w.catalogs)}</button></div>) : "待关联"}</td>
+              <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceLabel(s,w.catalogs)}</button></div>)
+              : o.service_ids.length ? "关联服务当前不可见" : "待关联"}</td>
             <td><div className="actions">{!!candidates.length && <button className="btn" onClick={()=>
               open("关联已有服务",<LinkOrder order={o} choices={candidates} after={refresh} />)}>关联已有服务</button>}
             {!o.service_ids.length && o.category!=="授课" && <button className="btn" onClick={()=>open("由订单建立申请服务",<ServiceEditor order={o} />,true)}>新建申请服务</button>}

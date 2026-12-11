@@ -1127,7 +1127,7 @@ async function run() {
   const importedTeacher = (await call("services/" + importedPay.serviceId)).rewards.teacher;
   assert.equal(importedTeacher.confirmed, true);
   assert.equal(importedTeacher.month, "2025-09");
-  await checkStudentRecycling(call, { id: sid, staffCookie: renewed, adminCookie, grant: enabled => supervise(staff.id, enabled) });
+  await checkStudentRecycling(call, { id: sid, applicationId: vid, staffCookie: renewed, adminCookie, grant: enabled => supervise(staff.id, enabled) });
   await call("admin/users/" + staff.id, "PATCH", { action: "disable" });
   await call("workspace", "GET", undefined, { cookie: renewed, status: 401 });
   await call(

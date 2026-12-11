@@ -4,7 +4,7 @@ import { Problem } from "./validation";
 
 export function requireStudentDeletion(actor: Account) {
   if (actor.role !== "admin" && actor.canDeleteStudents !== true)
-    throw new Problem(403, "只有教务主管或管理员可以删除或恢复学生", "academicSupervisor");
+    throw new Problem(403, "只有教务主管或管理员可以删除或恢复学生档案及服务", "academicSupervisor");
 }
 
 const deletedRows = `SELECT s.id,s.data,s.version,s.updated_at,d.deleted_at,d.deleted_by

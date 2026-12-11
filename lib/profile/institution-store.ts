@@ -1,5 +1,5 @@
 import type { Account, Catalog, Service, Student } from "./model";
-import { all, bump, expect, guard, one, record, type Input } from "./store";
+import { activeWhere, all, bump, expect, guard, one, record, type Input } from "./store";
 import { fail, Problem, updateExceptions } from "./validation";
 
 export async function editInstitution(db: D1Database, actor: Account, table: "students" | "services", id: string, input: Input) {
@@ -15,9 +15,10 @@ export async function editInstitution(db: D1Database, actor: Account, table: "st
   if (table === "students") {
     const student = await one<Student>(db, "students", id);
     expect(student, input.expectedVersion);
-    if (await db.prepare("SELECT id FROM services WHERE student_id=? LIMIT 1").bind(id).first())
+    const services = "SELECT 1 FROM services " + activeWhere("services", "WHERE student_id=?");
+    if (await db.prepare(services + " LIMIT 1").bind(id).first())
       throw new Problem(409, "该生已有服务，请按对应服务修改签约机构", "channel");
-    sql.push(guard(db, "NOT EXISTS(SELECT 1 FROM services WHERE student_id=?)", id));
+    sql.push(guard(db, `NOT EXISTS(${services})`, id));
     const next = bump(student);
     if (channel) next.pendingInstitution = channel;
     else delete next.pendingInstitution;
