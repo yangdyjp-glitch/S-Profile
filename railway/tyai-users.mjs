@@ -8,6 +8,15 @@ export async function profileIdentity(db,claim) {
     return {accounts:rows.map(({banned,...row})=>({...row,active:!Number(banned)}))};
   }
   if(!profileRoles.includes(claim.role))throw issue(403,'站内角色无效');
+  if(claim.kind==='provision'&&claim.phase==='disable'){
+    const id=claim.local;
+    if(typeof id!=='string'||!id.trim())throw issue(403,'缺少有效的绑定账号');
+    await db.batch([
+      db.prepare('UPDATE "user" SET banned=1,ban_expires=NULL,updated_at=? WHERE id=?').bind(Date.now(),id),
+      db.prepare('DELETE FROM "session" WHERE user_id=? OR impersonated_by=?').bind(id,id),
+    ]);
+    return {id,disabled:true};
+  }
   // Supervision on a TYAI request comes from its current grant, never a cached local role.
   const access=profileAccess(claim.role);
   const id=claim.local||('tyai-'+claim.sub);

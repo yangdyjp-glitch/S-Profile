@@ -1179,6 +1179,21 @@ async function run() {
     { scope: "full" },
     { headers: { origin: "https://unrelated.invalid" }, status: 403 },
   );
+  const {profileIdentity}=await import("../railway/tyai-users.mjs");
+  const checkDisable=async db=>{
+    const claim={kind:"provision",phase:"disable",role:"admin",local:ownerAccess.id};
+    const sessions=()=>db.prepare('SELECT count(*) AS n FROM "session" WHERE user_id=?').bind(claim.local).first();
+    await assert.rejects(profileIdentity(db,{...claim,local:""}),{status:403});
+    assert.ok(Number((await sessions()).n)>0);
+    for(let i=0;i<2;i++)assert.deepEqual(await profileIdentity(db,claim),{id:claim.local,disabled:true});
+    assert.equal(Number((await sessions()).n),0);
+    await assert.rejects(profileIdentity(db,{...claim,kind:"user"}),{status:403});
+    await assert.rejects(profileIdentity(db,{...claim,phase:"prepare"}),{status:409});
+    assert.ok(await db.prepare("SELECT id FROM students WHERE id=?").bind(sid).first());
+  };
+  if(railway)await runtime.withTestDatabase(checkDisable);
+  else await checkDisable(await runtime.getD1Database("DB"));
+  await call("workspace", "GET", undefined, { cookie, status: 401 });
   console.log(
     "S-Profile passed " +
       checks +
