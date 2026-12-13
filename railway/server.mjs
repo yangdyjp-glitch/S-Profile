@@ -10,6 +10,7 @@ import { api } from "../dist/railway/server/api.mjs";
 import { openStorage } from "./storage.mjs";
 import { readTyai, oldEntry, TyaiAssertionError } from "./tyai-assertion.mjs";
 import { profileIdentity } from "./tyai-users.mjs";
+import { managementEvents } from "./overview.mjs";
 
 export async function createRailwayApp({ directory, origin, secret, ownerDigest, databaseUrl }) {
   if (!directory || !secret || secret.length < 32) {
@@ -57,6 +58,14 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
   });
   const compressData = compress({ threshold: 1500, contentTypeFilter: /^application\/json\b/ });
   app.use("/api/*", (c, next) => /^\/api\/(?:auth|setup)\//.test(c.req.path) ? next() : compressData(c, next));
+  app.get("/api/tyai/overview",async c=>{
+    const claim=c.get("tyai");
+    if(!claim?.overview||!claim.local||!claim.sid||!["admin","admin_academic_supervisor","academic_supervisor"].includes(claim.role))return c.json({error:"需要管理总览权限"},403);
+    try{await profileIdentity(storage.DB,claim)}
+    catch(error){if(error.status)return c.json({error:error.message},error.status);throw error;}
+    c.header("Cache-Control","private, no-store");
+    return c.json(await managementEvents(storage.DB,claim.overview));
+  });
   app.all("/api/*", async (c) => {
     const req = c.req.raw;
     const claim=c.get("tyai");

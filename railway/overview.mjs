@@ -1,0 +1,102 @@
+// Rewind admissions in reverse revision order. An effective admission takes
+// precedence over the phase, including a closed service, just as on the board.
+const phases = {progress:'进行中',paused:'暂停中',applying:'出愿中',completed:'已结单'};
+const admitted = a => Number(!!a?.admitted && !a.voided);
+const group = (service,count) => count>0?'已合格':phases[service?.phase];
+const parse = raw => raw ? JSON.parse(raw) : null;
+const clip = (v,n=200) => typeof v==='string'?v.slice(0,n):'';
+export function profileEvents(rows,applications,catalog,end) {
+  const names = new Map(catalog.map(c=>[c.id,parse(c.data)?.name]));
+  const name = key => names.get(key)||'';
+  const counts = new Map(), current = new Map(), paused = new Set();
+  for(const a of applications) counts.set(a.service_id,(counts.get(a.service_id)||0)+admitted(parse(a.data)));
+  const events=[];
+  let child=null;
+  for(const r of rows){
+    const before=parse(r.before),after=parse(r.after),serviceId=r.service_id;
+    const latest=parse(r.service),service=current.has(serviceId)?current.get(serviceId):latest;
+    const student=parse(r.student);
+    if(!student||!after)continue;
+    let action=r.action,k='edit',info='',fields=[],extra={},note='';
+    const count=counts.get(serviceId)||0;
+    let from,to;
+    if(r.entity==='services'){
+      current.set(serviceId,before);
+      const duplicate=child&&child.service_id===serviceId&&child.actor===r.actor&&child.action===r.action&&Number(child.seq)===Number(r.seq)+1;
+      child=null;
+      if(duplicate)continue;
+      if(before&&after.serviceType!=='teaching'){
+        from=group(before,count);to=group(after,count);
+      }
+    }else if(r.entity==='applications'){
+      const previous=count-admitted(after)+admitted(before);
+      counts.set(serviceId,previous);
+      from=group(service,previous);to=group(service,count);
+      child=r;
+      info=[name(after.school),after.project,after.intake].filter(Boolean).join(' · ');
+      if(info)fields.push(['学校申请',info]);
+    }
+    // Include later revisions for state reconstruction, not in yesterday's feed.
+    if(r.at>=end)continue;
+    const svc=r.entity==='services'?after:service;
+    if(serviceId&&svc){
+      const projects=(svc.projects||[]).map(name).filter(Boolean).join('、');
+      const label=projects||(svc.serviceType==='teaching'?'授课服务':'申请服务');
+      info=info||label;
+      fields.push(['服务项目',label],['负责教务',name(svc.teacher)||'未指定']);
+      if(from&&to&&from!==to){
+        k='status';action='申请状态变更';info=from+' → '+to;
+        extra={unique:r.student_id,from,to};
+        if(to==='暂停中'){
+          note=clip(svc.pauses?.at(-1)?.reason);
+          if(latest?.phase==='paused'&&!paused.has(serviceId)){
+            paused.add(serviceId);
+            extra.alert=['申请服务暂停',student.name+' · '+label];
+          }
+        }
+      }else if(r.entity==='services'&&svc.serviceType==='teaching'){
+        const oldIds=new Set((before?.teaching?.lessons||[]).map(l=>l.id));
+        const lessons=(svc.teaching?.lessons||[]).filter(l=>!l.voided&&!oldIds.has(l.id));
+        if(lessons.length){
+          k='lesson';action='登记授课';
+          const hours=lessons.reduce((n,l)=>n+Math.round(l.minutes/30)/2,0);
+          info=hours+' 小时 · '+label;
+          note=clip(lessons[0].body);
+        }
+      }else if(r.entity==='services'&&before){
+        const changes=[];
+        for(const [key,title] of [['status','学生状况'],['progress','申请进度'],['risk','潜在风险'],['collection','材料收集'],['production','材料制作']]){
+          if(before[key]!==after[key])changes.push([title,(before[key]||'未填写')+' → '+(after[key]||'未填写')]);
+        }
+        if(changes.length){fields.push(...changes);info=changes[0].join(' · ')}
+      }
+    }
+    if(r.entity==='entries'){
+      const entry=parse(r.entry);
+      if(!entry||entry.voided)continue;
+      if(!before&&!after.voided){k='follow';action='新增跟进'}
+      info=clip(after.body,64);note=clip(after.body,400);
+      if(after.date)fields.push(['跟进日期',after.date]);
+    }
+    events.push({id:String(r.seq),at:r.at,k,action,subject:student.name,who:r.actor||'未记录',info:info||'学生档案',fields,note,...extra});
+  }
+  return {events,partial:rows.length>4000};
+}
+export async function managementEvents(db,{start,end}){
+  const [rows,apps,catalog]=await Promise.all([
+    db.prepare(`SELECT r.seq,r.entity,r.action,r.student_id,r.service_id,r.actor,r.at,r.before,r.after,
+      s.data AS student,v.data AS service,e.data AS entry
+      FROM revisions r JOIN students s ON s.id=r.student_id
+      LEFT JOIN services v ON v.id=r.service_id
+      LEFT JOIN entries e ON r.entity='entries' AND e.id=r.entity_id
+      WHERE r.at>=? AND (r.at<? OR r.entity IN ('services','applications'))
+      AND (r.service_id='' OR v.id IS NOT NULL)
+      AND NOT EXISTS(SELECT 1 FROM deleted_students d WHERE d.student_id=r.student_id)
+      AND NOT EXISTS(SELECT 1 FROM deleted_services d WHERE d.service_id=r.service_id)
+      ORDER BY r.seq DESC LIMIT 4001`).bind(start,end).all(),
+    db.prepare(`SELECT service_id,data FROM applications WHERE service_id IN
+      (SELECT service_id FROM revisions WHERE at>=? AND entity IN ('services','applications'))`).bind(start).all(),
+    db.prepare("SELECT id,data FROM catalogs WHERE kind IN ('teacher','project','school')").all(),
+  ]);
+  return profileEvents(rows.results,apps.results,catalog.results,end);
+}
