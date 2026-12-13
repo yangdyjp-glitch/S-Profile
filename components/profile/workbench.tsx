@@ -1,5 +1,6 @@
 "use client";
 import { memo, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Facts, Note, PeekButton, usePreview } from "./Preview";
 import exportWorkerUrl from "../../lib/profile/export.worker.ts?worker&url";
 import { StudentRecycleButton } from "./student-recycle";
 import {
@@ -336,7 +337,7 @@ function SortButton({ label, title = label, direction, initial = "ascending", on
     </button>
   );
 }
-const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, log, admissions, staff, nameOf, actions }: {
+const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, log, admissions, staff, nameOf, actions, highlight }: {
   group: WorkbenchGroup;
   service: Service;
   student: Student;
@@ -345,6 +346,7 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
   staff: Catalog[];
   nameOf: (id: string, blank?: string) => string;
   actions: ListActions;
+  highlight: string;
 }) {
   const { open, go } = actions;
   const row = useRef<HTMLTableRowElement>(null);
@@ -397,9 +399,10 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
   }
   return (
     <>
-      <tr ref={row}>
+      <tr ref={row} data-peek-key={s.id} className={highlight}>
         <td>
           <div className="name-actions">
+            <PeekButton label={st.name + " · " + targets} />
             <button className="row-name" title={st.name} onClick={() => go(studentPath(st.id, s.id))}>
               {st.name}
             </button>
@@ -544,6 +547,33 @@ export function Workbench({
   if (showsWorkbenchProgress(f.phase)) filters.push("risk", "progress");
   filters.push("location", "intake");
   if (completed) filters.push("closure");
+  const preview = usePreview({
+    rows, id: s => s.id, heading: "学生详情",
+    describe: s => {
+      const st = students.get(s.studentId)!;
+      const project = s.projects.map(id => cat(id)).join("、");
+      const log = latest.get(s.id + (s.phase === "applying" ? "|application" : "|progress"));
+      const history = w.entries.filter(entry => !entry.voided && entry.serviceId === s.id &&
+        (entry.kind === "progress" || entry.kind === "application")).sort(compareNewestEntry);
+      return {
+        title: st.name, subtitle: [project, workbenchGroups[f.phase]].filter(Boolean).join(" · "),
+        badge: s.progress || workbenchGroups[f.phase],
+        tabs: [
+          { label: "服务概况", body: <>
+            <Facts values={[
+              ["状态 / 目标期", [s.status, ...s.targets].filter(Boolean).join(" · ")], ["专业", s.major],
+              ["合同项目", project], ["教务", cat(s.teacher)], ["学管", cat(st.manager)], ["潜在风险", s.risk || "暂无风险"],
+            ]} />
+            <Note label="最新跟进">{log?.body || "暂无记录"}</Note>
+          </> },
+          { label: "跟进记录", body: history.length ? <div className="peek-log">{history.map(entry =>
+            <section key={entry.id}><small>{entry.date || entry.rawDate || "日期待补"} · {entry.kind === "application" ? "出愿" : "申请"}</small>
+              <p>{entry.body}</p></section>)}</div> : "本服务暂无跟进记录" },
+        ],
+        action: <button type="button" onClick={() => go(studentPath(st.id, s.id))}>查看完整档案</button>,
+      };
+    },
+  });
   return (
     <>
       <div className="phase-grid" role="group" aria-label="工作台服务分类">
@@ -585,6 +615,7 @@ export function Workbench({
             <ListFilter size={16} />
             筛选{nFilters || ""}
           </button>
+          {preview.toggle}
           <button
             className="btn primary create-service"
             aria-haspopup="dialog"
@@ -618,6 +649,7 @@ export function Workbench({
           </div>
         )}
         {(hasRows || !!f.q || nFilters > 0) && (
+          <div {...preview.frame}>
           <div
             ref={viewport}
             className="table-scroll"
@@ -660,12 +692,13 @@ export function Workbench({
               </thead>
               <ServiceTableBody key={f.phase} rows={rows} restoringScroll={restoringScroll}
                 renderRow={(s) => (
-                  <ServiceRow key={s.id} group={f.phase} service={s} student={students.get(s.studentId)!}
+                  <ServiceRow key={s.id} highlight={preview.selected(s.id)} group={f.phase} service={s} student={students.get(s.studentId)!}
                     log={latest.get(s.id + (s.phase === "applying" ? "|application" : "|progress"))}
                     admissions={admissions.get(s.id)} staff={staff} nameOf={cat} actions={actions} />
                 )} />
             </table>
           </div>
+          {preview.panel}</div>
         )}
         {!hasRows && (
           <Empty
@@ -746,6 +779,25 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
   }
   const current = Math.min(page, Math.max(1, Math.ceil(rows.length / 24)));
   const activeSort = sort ?? (term ? null : studentNameOrder);
+  const pageRows = rows.slice((current - 1) * 24, current * 24);
+  const preview = usePreview({
+    rows: pageRows, id: st => st.id, heading: "学生档案",
+    describe: st => ({
+      title: st.name, subtitle: st.institutionName, badge: st.serviceCount + " 份服务",
+      tabs: [
+        { label: "学生概况", body: <Facts values={[
+          ["签单时间", st.orderMonth], ["签约机构", st.institutionName], ["所在地", st.location],
+          ["语言成绩", st.language], ["学管", st.managerName], ["服务数", st.serviceCount],
+        ]} /> },
+        { label: "服务清单", body: st.services.length ? <div className="peek-log">{st.services.map(s =>
+          <section key={s.id}><small>{s.serviceType === "teaching" ? "授课服务" : "申请服务"}</small>
+            <p><button className="link" type="button" onClick={() => go(studentPath(st.id, s.id))}>
+              {[s.major, ...s.targets, s.projects.map(key => w.catalogs.find(c => c.id === key)?.name).filter(Boolean).join("、")].filter(Boolean).join(" · ") || "查看服务"}
+            </button></p></section>)}</div> : "暂无服务" },
+      ],
+      action: <button type="button" onClick={() => go(studentPath(st.id, firstArchiveService(st.services)?.id))}>查看完整档案</button>,
+    }),
+  });
   return (
     <>
       <PageHead
@@ -753,6 +805,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
         count={rows.length + " 人"}
         scope={q || orderPeriod || institution ? "筛选结果" : "全部档案"}
         actions={<><StudentRecycleButton />
+          {preview.toggle}
           <button
             className="btn primary"
             onClick={() => open("新建学生档案", <StudentEditor />)}
@@ -778,6 +831,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
           <p className="ty-archive-hint">点击签约机构可修改。多份服务分别登记，同一学生在每家机构只计一次。</p>
         </div>
         {(rows.length > 0 || !!q || !!orderPeriod || !!institution) && (
+          <div {...preview.frame}>
           <div className="table-scroll">
             <table className="data-table sticky students-table">
               <thead>
@@ -808,8 +862,8 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
                 </tr>
               </thead>
               <tbody>
-                {rows.slice((current - 1) * 24, current * 24).map((s) => (
-                  <tr key={s.id}>
+                {pageRows.map((s) => (
+                  <tr key={s.id} tabIndex={0} data-peek-key={s.id} className={preview.selected(s.id)}>
                     <td>
                       <button
                         className="row-name one-line"
@@ -831,6 +885,7 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
               </tbody>
             </table>
           </div>
+          {preview.panel}</div>
         )}
         {!rows.length && <Empty title={q || orderPeriod || institution ? "没有匹配的学生" : "还没有学生档案"} />}
         <PageNav

@@ -1,4 +1,6 @@
 "use client";
+
+import { Facts as PreviewFacts, Note, usePreview } from "./Preview";
 import { TailField } from "./tail-payments";
 import { DeleteServiceButton, DeleteStudentButton } from "./student-recycle";
 import { useDeferredValue, useMemo, useState } from "react";
@@ -150,6 +152,23 @@ export function TeachingWorkbench() {
     }).sort((a,b) => b.s.updatedAt.localeCompare(a.s.updatedAt)), [teaching, names, phase]);
   const term = useDeferredValue(q).trim();
   const rows = useMemo(() => term ? all.filter(r => r.name.includes(term)) : all, [all, term]);
+  const preview = usePreview({
+    rows, id: row => row.s.id, heading: "授课详情",
+    describe: ({s, name, balance, latest}) => {
+      const lessons = (s.teaching?.lessons || []).filter(l => !l.voided).sort((a,b) => b.date.localeCompare(a.date));
+      return {
+        title: name, subtitle: serviceLabel(s, w.catalogs), badge: servicePhaseLabel(s),
+        tabs: [
+          { label: "课时概况", body: <><PreviewFacts values={[
+            ["总课时", balance.total], ["已授课时", balance.used], ["剩余课时", balance.remaining], ["最近授课", latest?.date],
+          ]} /><Note label="最近授课总结">{latest?.body || "暂无总结"}</Note></> },
+          { label: "授课记录", body: lessons.length ? <div className="peek-log">{lessons.map(l =>
+            <section key={l.id}><small>{l.date} · {l.teacher} · {durationLabel(l.minutes)}</small><p>{l.body}</p></section>)}</div> : "暂无授课记录" },
+        ],
+        action: <button type="button" onClick={() => go(studentPath(s.studentId,s.id))}>查看完整档案</button>,
+      };
+    },
+  });
   return <>
     <div className="workbench-categories" role="group" aria-label="授课服务分类">
       {[["progress","正在授课"],["completed","结束授课"]].map(([v,label]) =>
@@ -160,14 +179,15 @@ export function TeachingWorkbench() {
     <section className="panel list-panel" aria-labelledby="service-list-heading">
       <WorkbenchToolbar title="授课服务" count={rows.length + " 份"}>
         <SearchBox placeholder="筛选本分类学生姓名" value={q} change={setQ} />
+        {preview.toggle}
         <button className="btn primary create-service" aria-haspopup="dialog" onClick={() => open("新建授课服务",<TeachingEditor />)}>
           <Plus size={17} />新建授课服务
         </button>
       </WorkbenchToolbar>
-    {rows.length ? <div className="table-scroll"><table className="data-table teaching-list"><thead><tr>
+    {rows.length ? <div {...preview.frame}><div className="table-scroll"><table className="data-table teaching-list"><thead><tr>
       {["学生姓名","总课时","已授课时","剩余课时","最近授课总结"].map(h=><th key={h}>{h}</th>)}</tr></thead>
-    <tbody>{rows.map(({s,name,balance,latest}) => { return <tr key={s.id}>
+    <tbody>{rows.map(({s,name,balance,latest}) => { return <tr key={s.id} data-peek-key={s.id} tabIndex={0} className={preview.selected(s.id)}>
       <td><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{name}</button></td>
       <td>{balance.total} 课时</td><td>{balance.used} 课时</td><td>{balance.remaining} 课时</td>
-      <td><LatestLessonSummary key={latest?.id} body={latest?.body} /></td></tr>; })}</tbody></table></div> : <Empty title={q ? "没有匹配的学生" : "暂无" + (phase==="progress"?"正在授课":"结束授课") + "的服务"} />}</section></>;
+      <td><LatestLessonSummary key={latest?.id} body={latest?.body} /></td></tr>; })}</tbody></table></div>{preview.panel}</div> : <Empty title={q ? "没有匹配的学生" : "暂无" + (phase==="progress"?"正在授课":"结束授课") + "的服务"} />}</section></>;
 }

@@ -1,5 +1,6 @@
 "use client";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Density } from "./Density";
 import {
   ChartColumn,
   CalendarDays,
@@ -484,7 +485,7 @@ export default function Site() {
           </section>
         </aside>
         <div className="shell-body" inert={menu}>
-          <header className="ty-profile-bar"><span><LayoutDashboard size={16} />集团工作台<ChevronRight size={13} />S-Profile<ChevronRight size={13} /><b>{adminImports ? "管理后台" : page === "student" ? "学生详情" : nav.find(n => n.key === active)?.name || "工作台"}</b></span><span><CalendarDays size={15} />{new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" })}</span></header>
+          <header className="ty-profile-bar"><span><LayoutDashboard size={16} />集团工作台<ChevronRight size={13} />S-Profile<ChevronRight size={13} /><b>{adminImports ? "管理后台" : page === "student" ? "学生详情" : nav.find(n => n.key === active)?.name || "工作台"}</b></span><Density key={user.id} account={user.id} /><span><CalendarDays size={15} />{new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" })}</span></header>
           <main className="workspace-main">
             <button
               ref={navToggle}

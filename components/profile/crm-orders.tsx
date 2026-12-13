@@ -1,4 +1,6 @@
 "use client";
+
+import { Facts, Note, usePreview } from "./Preview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { closedOrder, orderIdentity, studentNameKey, type OrderPage, type OrderTab, type CrmOrder } from "../../lib/profile/crm-orders";
 import { serviceIdentity, type Service } from "../../lib/profile/model";
@@ -105,6 +107,23 @@ export function CrmOrders({ no }: { no?: string }) {
     }
     return { byId, byName };
   }, [w.services, w.students]);
+  const preview = usePreview({
+    rows: list, id: o => o.order_no, heading: "签约订单",
+    describe: o => {
+      const linked = [...new Set(o.service_ids)].map(id => index.byId.get(id)).filter((s): s is Service => !!s);
+      return {
+        title:o.student_name, subtitle:o.order_no, badge:o.category,
+        tabs:[{label:"订单概况", body:<>
+          <Facts values={[["签约日期",o.signed_day],["签约产品",o.product],["签约渠道",o.channel],["签约课时",o.teaching_units]]} />
+          <Note label="关联服务">{linked.length ? linked.map(s => <div key={s.id}><button className="link" type="button"
+            onClick={() => go(studentPath(s.studentId,s.id))}>{serviceIdentity(s,w.catalogs,w.services)}</button></div>) :
+            o.service_ids.length ? "关联服务当前不可见" : closedOrder(o) ? "不可关联" : "待关联"}</Note>
+          {o.reason && <Note label="核对提示">{o.reason}</Note>}
+        </>}],
+        action:usesTyai() && o.order_id ? <a href={"/crm/orders/"+o.order_id} target="_blank" rel="noreferrer">查看 CRM 订单</a> : null,
+      };
+    },
+  });
   return <>
     <div className="workbench-categories" role="group" aria-label="订单关联状态">
       {!no && (Object.entries({all:"全部",pending:"待关联",linked:"已关联",review:"需核对"}) as [OrderTab,string][]).map(([value,label]) =>
@@ -116,11 +135,12 @@ export function CrmOrders({ no }: { no?: string }) {
     <section className="panel list-panel" aria-labelledby="service-list-heading">
       <WorkbenchToolbar title="CRM 签约订单" count={result ? result.counts[tab] + " 单" : "—"}>
         <SearchBox label="搜索订单" placeholder="姓名、订单号或产品" value={q} change={v=>{setQ(v);setPage(1);}} />
+        {preview.toggle}
         <button className="btn primary create-service" disabled={loading} aria-busy={loading} onClick={refresh}>
           {loading ? "正在读取订单…" : "刷新订单"}
         </button>
       </WorkbenchToolbar>
-      {list.length ? <div className="table-scroll"><table className="data-table workbench-orders"><thead><tr>
+      {list.length ? <div {...preview.frame}><div className="table-scroll"><table className="data-table workbench-orders"><thead><tr>
         {["学生姓名","CRM 订单","签约产品","签约渠道","S Profile 服务","操作"].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{list.map(o=>{
           const linked = [...new Set(o.service_ids)].map(id => index.byId.get(id)).filter((s): s is Service => !!s);
@@ -129,14 +149,14 @@ export function CrmOrders({ no }: { no?: string }) {
             && (o.category!=="授课" || s.serviceType==="teaching")).map(s=>[s,serviceIdentity(s,w.catalogs,w.services)
               + " · 关联同步订单 " + (result?.links[s.id] ?? 0) + " 份"]);
           const canLink = !closedOrder(o) && !loading && o.reason!=="关联服务不可见";
-          return <tr key={o.order_no}><td>{o.student_name}</td><td>{usesTyai() && o.order_id
+          return <tr key={o.order_no} tabIndex={0} data-peek-key={o.order_no} className={preview.selected(o.order_no)}><td>{o.student_name}</td><td>{usesTyai() && o.order_id
               ? <a className="link" href={"/crm/orders/"+o.order_id} target="_blank" rel="noreferrer">{o.order_no}</a> : o.order_no}
               <br/><small>{o.signed_day}</small>{o.reason && <div>{o.reason}</div>}</td>
             <td>{o.product}{o.teaching_units != null && <><br/><small>签约 {o.teaching_units} 课时</small></>}</td><td>{o.channel || "—"}</td><td>{linked.length ? linked.map(s=>
               <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceIdentity(s,w.catalogs,w.services)}</button></div>)
               : o.service_ids.length ? "关联服务当前不可见" : closedOrder(o) ? "不可关联" : "待关联"}</td>
             <td>{canLink && <OrderActions order={o} choices={candidates} refresh={refresh} />}</td></tr>;
-        })}</tbody></table></div> : !error && (loading ? <div role="status" className="desk-loading">正在读取签约订单</div> : <Empty title={
+        })}</tbody></table></div>{preview.panel}</div> : !error && (loading ? <div role="status" className="desk-loading">正在读取签约订单</div> : <Empty title={
         term ? "没有匹配的订单"
           : no ? "未找到已开启同步的订单" : emptyOrderList[tab]
       } />)}
