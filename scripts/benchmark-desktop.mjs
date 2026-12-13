@@ -22,7 +22,14 @@ const server = serve({ port: 0, hostname: "127.0.0.1", fetch: async request => {
   if (api) calls.push(url.pathname + url.search);
   if (api || url.pathname.endsWith(".js")) await delay(api ? latency.api : latency.js);
   // SQLite does not host the CRM. Inject only the list of synthetic orders and its menu flag.
-  if (url.pathname === "/api/crm-orders") return Response.json(orders);
+  if (url.pathname === "/api/crm-orders") {
+    if (!url.searchParams.has("page")) return Response.json(orders);
+    const q=url.searchParams.get("q"), tab=url.searchParams.get("tab"), offset=(Number(url.searchParams.get("page"))-1)*24;
+    const all=orders.filter(o=>(o.order_no+o.student_name+o.product).includes(q)), linked=all.filter(o=>o.service_ids.length);
+    const rows=tab==="all"?all:tab==="linked"?linked:tab==="review"?[]:all.filter(o=>!o.service_ids.length);
+    const counts={all:all.length,pending:all.length-linked.length,linked:linked.length,review:0};
+    return Response.json(url.searchParams.get("known")==="v1"?{unchanged:true}:{version:"v1",counts,items:rows.slice(offset,offset+24),links:{}});
+  }
   if (url.pathname === "/api/access") {
     const headers = new Headers(request.headers);
     headers.delete("accept-encoding");

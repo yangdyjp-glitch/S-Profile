@@ -6,7 +6,7 @@ import {
   setupAvailable,
 } from "./auth";
 import { business } from "./business";
-import { attachCrmOrder, crmOrderCategories, crmOrders, hasActiveCrmAccount, syncOrder, type CrmServiceType } from "./crm-orders";
+import { attachCrmOrder, crmOrderCategories, crmOrders, crmOrderPage, orderIdentity, hasActiveCrmAccount, syncOrder, type CrmServiceType } from "./crm-orders";
 import {
   automatic,
   batches,
@@ -196,6 +196,7 @@ export async function api(
       if (method === "GET" && p.length <= 2) {
         if (available !== null && available !== "teaching" && available !== "application")
           throw new Problem(422, "订单服务类型无效");
+        if (!available && url.searchParams.has("page")) return json(await crmOrderPage(db,url.searchParams,key));
         return json(await crmOrders(db, key, available ?? undefined));
       }
     }
@@ -203,7 +204,12 @@ export async function api(
       const input = await body();
       return json(await commit(db, actor, request.headers.get("idempotency-key"), url.pathname, input, async () => {
         const s = await one<Service>(db, "services", String(input.serviceId));
-        const stmt = attachCrmOrder(db, await syncOrder(db, key), s.id, actor.name, "link");
+        const order = await syncOrder(db,key);
+        if (input.serviceVersion !== undefined && input.serviceVersion !== s.version)
+          throw new Problem(409,"服务已变更，请刷新后重新核对");
+        if (input.expectedOrder && input.expectedOrder !== orderIdentity(order))
+          throw new Problem(409,"订单已变更，请刷新后重新核对");
+        const stmt = attachCrmOrder(db, order, s.id, actor.name, "link");
         return { sql: [activeServiceGuard(db, s.studentId, s.id), stmt], result: { id: s.id } };
       }, cursorValue(request.headers.get("x-workspace-since"))));
     }

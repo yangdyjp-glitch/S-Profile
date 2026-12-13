@@ -10,6 +10,68 @@ export interface CrmOrder {
   signed_day: string;
   service_ids: string[];
   teaching_units?: number | null;
+  order_id?: number;
+  order_status?: string;
+  reason?: string;
+}
+export function orderIdentity(o: CrmOrder) {
+  return JSON.stringify([o.student_name,o.product,o.channel,o.signed_day,o.teaching_units,o.service_ids,o.order_status]);
+}
+export function closedOrder(order: CrmOrder) {
+  return order.order_status === "REFUNDED" || order.order_status === "CANCELLED";
+}
+export type OrderTab = "all" | "pending" | "linked" | "review";
+export type OrderPage = {
+  items: CrmOrder[]; counts: Record<OrderTab, number>; links: Record<string,number>; version: string;
+};
+// Keep the scope, page, link counts and revision in one PostgreSQL snapshot.
+export async function crmOrderPage(db: D1Database, query: URLSearchParams, no?: string) {
+  const tab = query.get("tab") || "all", page = Number(query.get("page"));
+  if (!["all","pending","linked","review"].includes(tab) || !Number.isSafeInteger(page) || page < 1 || page > 1000000)
+    throw new Problem(422, "订单分页或筛选条件无效");
+  try {
+    const result = await db.prepare(`WITH orders AS MATERIALIZED (
+      SELECT o.*,to_jsonb(o)->>'order_status' AS state FROM crm.profile_sync_orders o
+    ), links AS (
+      SELECT sid,count(*) AS n FROM orders CROSS JOIN LATERAL unnest(service_ids) sid GROUP BY sid
+    ), filtered AS (
+      SELECT o.*, CASE
+        WHEN state='REFUNDED' THEN '已退款' WHEN state='CANCELLED' THEN '已取消'
+        WHEN EXISTS (SELECT 1 FROM unnest(service_ids) sid WHERE NOT EXISTS
+          (SELECT 1 FROM crm_service_directory d WHERE d.service_id=sid)) THEN '关联服务不可见'
+        WHEN cardinality(service_ids)>1 THEN '一单多服务'
+        WHEN EXISTS (SELECT 1 FROM links WHERE sid=ANY(service_ids) AND n>1) THEN '组合订单'
+        ELSE '' END AS reason
+      FROM orders o WHERE (?::text='' OR order_no=?) AND
+        strpos(lower(concat_ws(' ',order_no,student_name,product)), lower(?::text))>0
+    ), classified AS (
+      SELECT *, CASE WHEN reason<>'' THEN 'review' WHEN cardinality(service_ids)=0 THEN 'pending' ELSE 'linked' END AS bucket
+      FROM filtered
+    ), visible AS (
+      SELECT * FROM classified WHERE (?::text='all' OR bucket=?)
+      ORDER BY CASE WHEN ?::text='pending' THEN signed_day END ASC, signed_day DESC, order_no DESC
+      LIMIT 24 OFFSET ?
+    ), payload AS (
+      SELECT jsonb_build_object(
+        'items',coalesce((SELECT jsonb_agg(to_jsonb(v)-'state'-'bucket' ORDER BY
+            CASE WHEN ?::text='pending' THEN signed_day END ASC, signed_day DESC,order_no DESC) FROM visible v),'[]'),
+        'links',coalesce((SELECT jsonb_object_agg(sid,n) FROM links JOIN crm_service_directory d ON d.service_id=sid
+          WHERE EXISTS (SELECT 1 FROM visible v WHERE
+            lower(regexp_replace(regexp_replace(normalize(v.student_name,NFKC),'[(][^()]*[)][[:space:]]*$',''),'[[:space:]]+','','g'))
+            = lower(regexp_replace(regexp_replace(normalize(d.student_name,NFKC),'[(][^()]*[)][[:space:]]*$',''),'[[:space:]]+','','g')))
+          OR EXISTS (
+            SELECT 1 FROM orders o JOIN visible v ON v.student_name=o.student_name WHERE sid=ANY(o.service_ids)
+          )),'{}'),
+        'counts',jsonb_build_object('all',count(*),'pending',count(*) FILTER (WHERE bucket='pending'),
+          'linked',count(*) FILTER (WHERE bucket='linked'),'review',count(*) FILTER (WHERE bucket='review'))) AS data
+      FROM classified
+    ), versioned AS (SELECT data,md5(data::text) AS version FROM payload)
+    SELECT version,CASE WHEN version=? THEN NULL ELSE data END AS data FROM versioned`)
+      .bind(no || "", no || "", (query.get("q") || "").trim(),tab,tab,tab,(page-1)*24,tab,query.get("known") || "")
+      .first<{ version: string; data: Omit<OrderPage,"version"> | null }>();
+    if (!result) throw Error();
+    return result.data ? { ...result.data, version:result.version } : { unchanged:true, version:result.version };
+  } catch { throw new Problem(503, "CRM 签约单暂不可用，请稍后刷新"); }
 }
 export const crmOrderCategories = { application: "申请", teaching: "授课" } as const;
 export type CrmServiceType = keyof typeof crmOrderCategories;
@@ -41,7 +103,7 @@ export async function crmOrders(db: D1Database, no?: string, available?: CrmServ
       params.push(no);
     }
     if (available) {
-      filters.push("category=? AND cardinality(service_ids)=0");
+      filters.push("category=? AND cardinality(service_ids)=0 AND coalesce(to_jsonb(profile_sync_orders)->>'order_status','') NOT IN ('REFUNDED','CANCELLED')");
       params.push(crmOrderCategories[available]);
     }
     const where = filters.length ? " WHERE " + filters.join(" AND ") : "";
@@ -54,6 +116,7 @@ export async function syncOrder(db: D1Database, orderNo: unknown) {
   if (!no) fail("crmOrderNo", "请选择 CRM 订单");
   const [order] = await crmOrders(db, no);
   if (!order) fail("crmOrderNo", "订单已关闭同步或不存在");
+  if (closedOrder(order)) fail("crmOrderNo","订单已退款或已取消，请刷新订单");
   return order;
 }
 export function attachCrmOrder(db: D1Database, order: CrmOrder, serviceId: string, teacher: string, mode: "link" | "create" | CrmServiceType) {

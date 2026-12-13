@@ -14,9 +14,11 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
     await owner.query("INSERT INTO crm.profile_service_tail_payments VALUES($1,'pending')", [service.id]);
     await owner.query(`
       CREATE FUNCTION crm.profile_account_active(text) RETURNS boolean LANGUAGE sql AS $$ SELECT $1 = '1' $$;
-      CREATE VIEW crm.profile_sync_orders(order_no,category,service_ids,signed_day,teaching_units) AS VALUES
-        ('A','申请',ARRAY[]::text[],'2026-01-01',NULL::integer), ('T','授课',ARRAY[]::text[],'2026-01-01',1),
-        ('L','申请',ARRAY['linked'],'2026-01-01',NULL::integer);
+      CREATE VIEW crm.profile_sync_orders(order_no,category,service_ids,signed_day,teaching_units,student_name,product,order_status) AS VALUES
+        ('A','申请',ARRAY[]::text[],'2026-01-01',NULL::integer,'甲','硕士','IN_SERVICE'),
+        ('T','授课',ARRAY[]::text[],'2026-02-01',1,'单课时订单验收','数学','IN_SERVICE'),
+        ('L','申请',ARRAY['linked'],'2026-01-01',NULL::integer,'乙','硕士','IN_SERVICE'),
+        ('R','申请',ARRAY[]::text[],'2026-01-01',NULL::integer,'乙','硕士','REFUNDED');
       CREATE FUNCTION crm.attach_profile_service(text,text,boolean,text) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;
       GRANT USAGE ON SCHEMA crm TO sprofile_test_app;
       GRANT SELECT ON crm.profile_sync_orders TO sprofile_test_app`);
@@ -51,9 +53,17 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
       assert.deepEqual(await call("tail-payments", 200), { states: { [service.id]: "pending" } });
       const denied = await call("services/" + service.id + "/tail-payment", 409, {expectedVersion:service.version,state:"received"}, "PATCH");
       assert.equal(denied.field, "tailPayment");
-      for (const [path, ids] of [["crm-orders", ["A","L","T"]], ["crm-orders/L", ["L"]]]) {
+      for (const [path, ids] of [["crm-orders", ["A","L","R","T"]], ["crm-orders/L", ["L"]]]) {
         const result = await call(path, page ? 200 : 403);
         if (page) assert.deepEqual(result.map(o => o.order_no).sort(), ids);
+      }
+      const pending = await call("crm-orders?page=1&tab=pending",page ? 200 : 403);
+      if (page) {
+        assert.deepEqual(pending.counts,{all:4,pending:2,linked:0,review:2});
+        assert.deepEqual(pending.items.map(r=>r.order_no),["A","T"]);
+        assert.equal((await call("crm-orders?page=1&tab=pending&known="+pending.version,200)).unchanged,true);
+        assert.deepEqual((await call("crm-orders?page=1&q=T",200)).items.map(r=>r.order_no),["T"]);
+        assert.equal((await call("crm-orders/R?page=1",200)).items[0].reason,"已退款");
       }
       for (const [type, id] of [["application", "A"], ["teaching", "T"]]) {
         const result = await call("crm-orders?available=" + type, active ? 200 : 403);

@@ -564,6 +564,7 @@ export function EntryEditor({
   old,
   voiding = false,
   draft,
+  handoff,
   onNew,
   onCancel,
 }: {
@@ -573,6 +574,7 @@ export function EntryEditor({
   old?: Entry;
   voiding?: boolean;
   draft?: EntryDraft;
+  handoff?: { simulation:boolean; after:()=>void };
   onNew?: (draft: EntryDraft) => void;
   onCancel?: () => void;
 }) {
@@ -583,6 +585,7 @@ export function EntryEditor({
     <FormShell
       submit={voiding ? "确认作废" : "保存记录"}
       onCancel={onCancel}
+      after={handoff?.after}
       sources={
         old
           ? [{ path: "entries/" + old.id, row: old, key: "expectedVersion" }]
@@ -598,6 +601,8 @@ export function EntryEditor({
             kind,
             serviceId,
             ...changed(old, b.v, ["date", "body"]),
+            ...(handoff?.simulation && !b.v.body.startsWith("【模拟成绩，非实际成绩】")
+              ? {body:"【模拟成绩，非实际成绩】" + b.v.body} : {}),
             expectedVersion: old?.version,
             ...vs,
           },

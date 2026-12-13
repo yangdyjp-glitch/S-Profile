@@ -28,6 +28,7 @@ import { Accounts, CatalogPage } from "./admin";
 import { StudentDetail } from "./detail";
 import { TeachingWorkbench } from "./teaching";
 import { CrmOrders } from "./crm-orders";
+import { SguHandoff } from "./sgu-handoff";
 import { GlobalStudentSearch } from "./global-student-search";
 import { TailPaymentsProvider, TailReminder, type TailNotice } from "./tail-payments";
 import { PerformancePrompt } from "./performance";
@@ -501,6 +502,8 @@ export default function Site() {
               }} scrollPositionRef={serviceListScrollRef} restoringScroll={restoreServiceScroll} />
             ) : page === "teaching" ? (
               <TeachingWorkbench />
+            ) : page === "sgu-handoff" ? (
+              <SguHandoff key={route} id={id} index={child} />
             ) : page === "crm-orders" ? (
               <CrmOrders key={id || "all"} no={id} />
             ) : page === "students" ? (

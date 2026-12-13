@@ -5,7 +5,7 @@
   --account-muted: var(--rail-muted, #52666c);
   --account-line: var(--rail-line, #dce3e4);
   --account-focus: var(--rail-focus, #365d68);
-  --account-font: "NumTNR", "Noto Serif SC Variable", "Group Serif", "S-Profile UI", Georgia, "Songti SC", SimSun, serif;
+  --account-font: "NumTNR", "S-Profile UI", Georgia, "Songti SC", SimSun, "Yu Mincho", "Noto Serif SC", "Noto Serif SC Variable", serif;
   box-sizing: border-box;
   flex: none;
   position: relative;

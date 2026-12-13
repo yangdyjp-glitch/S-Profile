@@ -401,6 +401,13 @@ export function serviceLabel(service: Service, catalogs: Catalog[]): string {
   const projects = service.projects.map(id => labelOf(catalogs, id)).join("、");
   return [projects, phase].filter(Boolean).join(" · ");
 }
+export function serviceIdentity(s: Service, catalogs: Catalog[], all: Service[]) {
+  const suffix = s.id.slice(-8);
+  const id = all.some(v => v.id !== s.id && v.id.endsWith(suffix)) ? s.id : suffix;
+  return [serviceLabel(s,catalogs), labelOf(catalogs,s.channel,"机构待补"),
+    s.serviceType !== "teaching" && (s.targets.join("、") || "目标期待补"),
+    "教务 " + labelOf(catalogs,s.teacher), "#" + id].filter(Boolean).join(" · ");
+}
 export const catalogOptionLabel = (c: Catalog) => c.deleted ? c.name + "（已删除）" : c.name;
 export const labels: Record<string, string> = {
   pendingInstitution: "建服务前登记的签约机构",
