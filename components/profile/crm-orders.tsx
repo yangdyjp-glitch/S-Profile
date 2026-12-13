@@ -136,10 +136,10 @@ export function CrmOrders({ no }: { no?: string }) {
               <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceIdentity(s,w.catalogs,w.services)}</button></div>)
               : o.service_ids.length ? "关联服务当前不可见" : closedOrder(o) ? "不可关联" : "待关联"}</td>
             <td>{canLink && <OrderActions order={o} choices={candidates} refresh={refresh} />}</td></tr>;
-        })}</tbody></table></div> : !error && <Empty title={
-        loading ? "正在读取签约订单" : term ? "没有匹配的订单"
+        })}</tbody></table></div> : !error && (loading ? <div role="status" className="desk-loading">正在读取签约订单</div> : <Empty title={
+        term ? "没有匹配的订单"
           : no ? "未找到已开启同步的订单" : emptyOrderList[tab]
-      } />}
+      } />)}
       {!!result && !no && <PageNav page={page} size={size} total={result.counts[tab]} change={setPage} />}
     </section></>;
 }

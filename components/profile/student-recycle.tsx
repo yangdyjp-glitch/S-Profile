@@ -104,7 +104,7 @@ function StudentRecycleBin() {
   </FormShell>;
   return <><div className="dialog-body">
     <ErrorBox message={error} />
-    {rows === null ? !error && <p role="status">正在读取回收站…</p> : !rows.length ? <p>回收站为空。</p> :
+    {rows === null ? !error && <p role="status" className="desk-loading">正在读取回收站…</p> : !rows.length ? <p>回收站为空。</p> :
       <div className="table-scroll"><table className="data-table"><thead><tr>
         <th>学生姓名</th><th>回收内容</th><th>删除时间</th><th>操作人</th><th>操作</th>
       </tr></thead><tbody>{rows.map(row => <tr key={row.id}>

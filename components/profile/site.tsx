@@ -162,8 +162,13 @@ export default function Site() {
     refreshing.current = task;
     return task;
   }, [apply]);
+  const dialogSource = useRef<Element | null>(null);
   const write: WorkspaceWrite = useCallback(async (path, method, data, key = crypto.randomUUID()) => {
     const base = cursor.current, generation = session.current;
+    // Keep the opener itself so two services with the same student name cannot be confused.
+    const active = document.activeElement;
+    const source = active?.closest("dialog") ? dialogSource.current : active;
+    const target = source?.closest("tbody tr, .facts > div, .timeline article, .panel, .page-head, .detail-field-value");
     const result = await request(path, method, data, key, base);
     if (generation !== session.current) throw new Error("登录状态已变更，请重新打开资料");
     if (result.workspace) apply(result.workspace, base, generation);
@@ -173,6 +178,15 @@ export default function Site() {
       lastTailKey.current = key;
       setTailNotice({ key, serviceId: result.serviceId, event: result.tailEvent });
       if (canConfirmPerformance && result.performancePending === true) setPerformanceNotice(result.serviceId);
+    }
+    if (target && generation === session.current && method !== "DELETE") {
+      requestAnimationFrame(() => {
+        if (!target.isConnected || generation !== session.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        const cells = target.matches("tr") ? Array.from(target.children) : [target];
+        for (const cell of cells) {
+          cell.animate?.([{ backgroundColor: "#e0f3e6", offset: 0.2 }, {}], { duration: 740, easing: "ease-out" });
+        }
+      });
     }
     return result;
   }, [apply, refresh, canConfirmPerformance]);
@@ -347,6 +361,7 @@ export default function Site() {
     if (menu) dismissMenu();
   }, [menu, dismissMenu, selectLocation]);
   const open = useCallback((title: string, node: React.ReactNode, wide = false, anchor?: HTMLButtonElement, onCancel?: () => void) => {
+    dialogSource.current = anchor ?? document.activeElement;
     setView({ title, node, wide, anchor, onCancel });
     setMenu(false);
   }, []);
@@ -367,7 +382,7 @@ export default function Site() {
       setError((e as Error).message);
     }
   }
-  if (checking && !user) return <Empty title="正在打开工作台" />;
+  if (checking && !user) return <div role="status" className="desk-loading">正在打开工作台</div>;
   if ((!user || !site) && usesTyai())
     return <Empty title={error || "正在前往 TYAI 登录"} action={<a className="btn" href="/">返回 TYAI 工作台</a>} />;
   if (!user || !site)
@@ -493,7 +508,7 @@ export default function Site() {
               </div>
             )}
             {!loaded ? (
-              <Empty title="正在读取服务资料" />
+              <div role="status" className="desk-loading">正在读取服务资料</div>
             ) : page === "services" ? (
               <Workbench filters={filters} setFilters={next => {
                 serviceListScrollRef.current = { top: 0, left: 0 };
@@ -524,15 +539,15 @@ export default function Site() {
                 legacy={page === "service"}
               />
             ) : page === "statistics" ? (
-              <Suspense fallback={<Empty title="正在打开数据统计" />}>
+              <Suspense fallback={<div role="status" className="desk-loading">正在打开数据统计</div>}>
                 <StatisticsPage route={route} />
               </Suspense>
             ) : page === "rewards" ? (
-              <Suspense fallback={<Empty title="正在打开奖励结算" />}>
+              <Suspense fallback={<div role="status" className="desk-loading">正在打开奖励结算</div>}>
                 <RewardsPage />
               </Suspense>
             ) : adminImports ? (
-              <Suspense fallback={<Empty title="正在打开管理后台" />}>
+              <Suspense fallback={<div role="status" className="desk-loading">正在打开管理后台</div>}>
                 <ImportPage />
               </Suspense>
             ) : page === "catalogs" ? (

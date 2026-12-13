@@ -270,7 +270,7 @@ function History({ type, id }: { type: "students" | "services"; id: string }) {
         );
       })}
       {!rows.length && !busy && <p className="subtle">暂无变更记录</p>}
-      {busy && <p className="subtle">正在加载…</p>}
+      {busy && <p className="desk-loading" role="status">正在加载…</p>}
       {has && !busy && rows.length > 0 && (
         <button className="btn" onClick={more}>
           载入更早记录

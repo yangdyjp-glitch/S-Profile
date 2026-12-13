@@ -49,5 +49,5 @@ export function SguHandoff({ id, index }: { id?: string; index?: string }) {
         <EntryEditor kind="application" serviceId={current.id} studentId={current.studentId}
           handoff={{simulation:brief.simulation,after:()=>go(studentPath(current.studentId,current.id))}}
           draft={{date:tokyoDay(),body:brief.body}} />
-      </>)}>预填出愿跟进</button></> : valid && !error && "正在读取选校摘要…"}</section></>;
+      </>)}>预填出愿跟进</button></> : valid && !error && <div role="status" className="desk-loading">正在读取选校摘要…</div>}</section></>;
 }

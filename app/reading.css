@@ -1,0 +1,64 @@
+/* Keep the display face for headings. Use local UI fonts for working text. */
+:root {
+  --desk-ui: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Yu Gothic UI", system-ui, sans-serif;
+  --desk-title: "S-Profile UI", "Noto Serif SC Variable", "Noto Serif SC", "Group Serif", "Songti SC", SimSun, serif;
+}
+body {
+  font-family: var(--desk-ui);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+body :is(input,textarea,button,select,table) {
+  font-family: var(--desk-ui);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+body :is(h1,h2,h3) { font-family: var(--desk-title); }
+body :is(td,th,time,output,strong,.mono-data) { font-variant-numeric: lining-nums tabular-nums; }
+body :is(code,pre,kbd) { font-family: Consolas,monospace; }
+
+/* A short initial delay avoids a flash when the result is already cached. */
+.desk-loading {
+  color: #536a79;
+  font: 14px/1.55 var(--desk-ui);
+  text-align: center;
+  padding: 24px 12px;
+}
+.desk-loading::before {
+  content: "";
+  display: block;
+  width: min(100%, 720px);
+  height: 112px;
+  margin: 0 auto 16px;
+  border-radius: 6px;
+  --bar: linear-gradient(#d7e1e5 0 0);
+  background:
+    var(--bar) left 6px / 33% 14px,
+    var(--bar) left 43px / 17% 10px, var(--bar) 35% 43px / 27% 10px, var(--bar) right 43px / 32% 10px,
+    var(--bar) left 69px / 14% 10px, var(--bar) 38% 69px / 21% 10px, var(--bar) right 69px / 32% 10px,
+    var(--bar) left 95px / 17% 10px, var(--bar) 35% 95px / 27% 10px, var(--bar) right 95px / 24% 10px;
+  background-repeat: no-repeat;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .desk-loading::before { animation: desk-wait 1.25s ease-in-out .16s 3 alternate both; }
+}
+@keyframes desk-wait { 0% { opacity:.34 } 100% { opacity:.9 } }
+@media (prefers-reduced-motion: reduce) {
+  .desk-loading::before { opacity:.68; }
+  body :is(button, [role="button"], [role="tab"], .tab, select, .ant-tabs-ink-bar) { transition-duration:0s !important; }
+}
+@keyframes desk-switch { from { opacity:.78; } to { opacity:1; } }
+
+body, .shell.ty-profile, .login-page { --app-font:var(--desk-ui); --account-font:var(--desk-ui); }
+.ty-profile :is(h1,h2,h3), .login-page :is(h1,h2), .ty-profile .ty-module strong { font-family: "S-Profile UI",var(--desk-title); }
+.ty-profile :is(.page-head-title strong,.phase-card strong,.workbench-categories strong,.stats-card strong,.stats-count,.data-table td,.data-table th) {
+  font-family:var(--desk-ui); font-variant-numeric:lining-nums tabular-nums;
+}
+.ty-profile .data-table :is(input,select,button) { font-variant-numeric:lining-nums tabular-nums; }
+@media(prefers-reduced-motion:no-preference) {
+  .ty-profile :is(.phase-card,.workbench-categories button,.workbench-tabs button,.tab,.stats-card,.filter-chip,select) {
+    transition:background-color .14s,border-color .14s,color .14s;
+  }
+  .ty-profile .phase-card[aria-pressed=true], .ty-profile .workbench-categories [aria-pressed=true] { animation:desk-switch .15s ease-out; }
+}
+body .ty-account { --account-font:var(--desk-ui); }
+.ty-profile .teaching-list :is(td,th):is(:nth-child(2),:nth-child(3),:nth-child(4)) { text-align:right; }
+.shell.ty-profile :is(.profile-head-title,.workbench-title,.phase-card) strong { font-family:var(--desk-ui); font-variant-numeric:lining-nums tabular-nums; }
