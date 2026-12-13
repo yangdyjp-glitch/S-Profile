@@ -45,36 +45,50 @@ function OrderActions({ order, choices, refresh }: { order: CrmOrder; choices: [
   </div>;
 }
 
+const emptyOrderList: Record<OrderTab,string> = {
+  all:"暂无已开启同步的签约订单",
+  pending:"暂无待关联的签约订单",
+  linked:"暂无已关联的签约订单",
+  review:"目前没有需要核对的签约订单",
+};
+
 export function CrmOrders({ no }: { no?: string }) {
   const { w, go } = useSite();
-  const [result,setResult] = useState<OrderPage>(), [error,setError] = useState(""), [q,setQ] = useState("");
+  const [q,setQ] = useState("");
   const [tab,setTab] = useState<OrderTab>("all"), [revision,setRevision] = useState(0);
-  const [page,setPage] = useState(1), [loading,setLoading] = useState(true);
-  const last = useRef({ key:"", version:"", time:0 });
+  const [page,setPage] = useState(1);
+  const [response,setResponse] = useState<{ key:string; revision:number; data?:OrderPage; error?:string }>();
+  const last = useRef<{ key:string; data:OrderPage; time:number } | null>(null);
   const refresh = useCallback(() => setRevision(v=>v+1), []);
   const size = 24, term = q.trim();
   const key = "crm-orders" + (no ? "/" + encodeURIComponent(no) : "") + "?" + new URLSearchParams({page:String(page),q:term,tab});
+  const current = response?.key === key ? response : undefined;
+  const loading = current?.revision !== revision;
+  const result = current?.data, error = loading ? "" : current?.error || "";
   useEffect(() => {
     let active = true;
-    const same = last.current.key === key;
-    if (!same) setResult(undefined);
-    setLoading(true);
+    // A known version is only useful together with its rows. Keep that pair while
+    // another tab or search loads, but never render rows for a different query.
+    const cached = last.current?.key === key ? last.current.data : undefined;
     const timer = window.setTimeout(() => {
-      request<OrderPage | { unchanged:true }>(key + (same ? "&known=" + last.current.version : "")).then(r => {
+      request<OrderPage | { unchanged:true }>(key + (cached ? "&known=" + encodeURIComponent(cached.version) : "")).then(r => {
         if (!active) return;
-        if (!("unchanged" in r)) {
-          const end = Math.max(1,Math.ceil(r.counts[tab]/size));
-          if (page > end) { setPage(end); return; }
-          setResult(r); last.current = {key,version:r.version,time:Date.now()};
-        } else last.current.time=Date.now();
-        setError("");
-      }).catch(e=>{ if (active) { last.current.key=""; setResult(undefined); setError(e.message); } })
-        .finally(()=>{ if (active) setLoading(false); });
-    }, term && !same ? 180 : 0);
+        const data = "unchanged" in r ? cached : r;
+        if (!data) throw new Error("请刷新订单后重试");
+        const end = Math.max(1,Math.ceil(data.counts[tab]/size));
+        if (page > end) { setPage(end); return; }
+        last.current = { key, data, time:Date.now() };
+        setResponse({key,revision,data});
+      }).catch(e => {
+        if (!active) return;
+        last.current = null;
+        setResponse({key,revision,error:e.message || "读取订单失败，请重试"});
+      });
+    }, term && !cached ? 180 : 0);
     return () => { active=false; clearTimeout(timer); };
   }, [key,term,page,tab,revision]);
   useEffect(() => {
-    function focus() { if (!loading && Date.now()-last.current.time>15000) refresh(); }
+    function focus() { if (!loading && Date.now()-(last.current?.time ?? 0)>15000) refresh(); }
     window.addEventListener("focus",focus);
     return () => window.removeEventListener("focus",focus);
   }, [refresh,loading]);
@@ -122,7 +136,10 @@ export function CrmOrders({ no }: { no?: string }) {
               <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceIdentity(s,w.catalogs,w.services)}</button></div>)
               : o.service_ids.length ? "关联服务当前不可见" : closedOrder(o) ? "不可关联" : "待关联"}</td>
             <td>{canLink && <OrderActions order={o} choices={candidates} refresh={refresh} />}</td></tr>;
-        })}</tbody></table></div> : !error && <Empty title={loading ? "正在读取签约订单" : no ? "未找到已开启同步的订单" : q ? "没有匹配的订单" : "暂无已开启同步的签约订单"} />}
+        })}</tbody></table></div> : !error && <Empty title={
+        loading ? "正在读取签约订单" : term ? "没有匹配的订单"
+          : no ? "未找到已开启同步的订单" : emptyOrderList[tab]
+      } />}
       {!!result && !no && <PageNav page={page} size={size} total={result.counts[tab]} change={setPage} />}
     </section></>;
 }
