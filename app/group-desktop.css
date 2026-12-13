@@ -280,3 +280,141 @@
     font-size: 28px;
   }
 }
+
+/* Shared workbench controls across application, teaching and order lists. */
+.ty-profile .workbench-title {
+  grid-area: title;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ty-profile .workbench-title strong,
+.ty-profile .workbench-categories strong {
+  color: var(--deep);
+  font: 700 17px Georgia,serif;
+  white-space: nowrap;
+}
+.ty-profile .workbench-categories {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.ty-profile .workbench-categories .btn {
+  padding-block: 5px;
+  min-height: 40px;
+  gap: 10px;
+  background: white;
+}
+.ty-profile .workbench-categories [aria-pressed=true] {
+  background: var(--selected);
+  border-color: var(--primary);
+  color: var(--deep);
+}
+.ty-profile .order-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.ty-profile .order-actions .btn {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ty-profile .order-actions .link { font-size: 13px; }
+.ty-profile :is(.order-actions button, .phase-card, .workbench-toolbar button):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.ty-profile .workbench-orders { min-width: 850px; }
+.ty-profile .workbench-orders th:first-child { width: 13%; }
+.ty-profile .workbench-orders th:nth-child(2) { width: 18%; }
+.ty-profile .workbench-orders th:nth-child(4) { width: 13%; }
+.ty-profile .workbench-orders th:last-child { width: 180px; }
+.ty-profile .workbench-orders .link { overflow-wrap: anywhere; text-align: start; }
+.ty-profile .teaching-list th:first-child { width: 18%; }
+.ty-profile .teaching-list th:is(:nth-child(2),:nth-child(3),:nth-child(4)) { width: 14%; }
+
+@media (min-width: 901px) {
+  .ty-profile .workspace-main:has(> .workspace-tools) {
+    padding-block: 18px 14px;
+  }
+  .ty-profile .workspace-tools {
+    justify-content: space-between;
+    margin-bottom: 10px;
+    min-height: 36px;
+  }
+  .ty-profile .workspace-tools .segmented button {
+    background: white;
+    border-color: var(--line);
+    min-height: 36px;
+  }
+  .ty-profile .workspace-tools .segmented .selected {
+    background: var(--selected);
+    border-color: var(--primary);
+    color: var(--deep);
+  }
+  .ty-profile .global-student-search input { min-height: 36px; }
+  .ty-profile .phase-card { border-color: var(--line); box-shadow: none; }
+  .ty-profile .phase-card:is(.selected,:hover) { border-color: var(--primary); }
+  .ty-profile .phase-card.selected .phase-label { color: var(--deep); font-weight: 650; }
+  .ty-profile .workbench-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 10px 16px;
+    gap: 9px;
+  }
+  .ty-profile .workbench-title { margin-right: auto; }
+  .ty-profile .workbench-title h1 { font-size: 20px; }
+  .ty-profile .workbench-toolbar .search { flex: 0 1 284px; }
+  .ty-profile .workbench-toolbar :is(input,.btn) { min-height: 36px; padding-block: 6px; font-size: 14px; }
+  .ty-profile .workbench-toolbar .create-service { min-width: 128px; }
+  .ty-profile .list-panel > .table-scroll {
+    margin: 0;
+    border-width: 1px 0 0;
+    border-radius: 0 0 9px 9px;
+  }
+  .ty-profile .list-panel:has(> .table-scroll:last-child) { padding-bottom: 0; }
+  .ty-profile .list-panel .data-table :is(th,td) {
+    font-family: "Microsoft YaHei","PingFang SC","Yu Gothic UI",sans-serif;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .ty-profile .list-panel .data-table td { height: 46px; }
+  .ty-profile .list-panel .data-table th { height: 40px; padding-block: 6px; }
+  .ty-profile .list-panel .services-table :is(.contract-col,.choice-col,.status-target-col) { height: 27px; }
+  .ty-profile .list-panel .services-table { min-width: 1000px; }
+  .ty-profile .services-table .status-target-col { width: 158px; }
+  .ty-profile .services-table .status-target-sort,
+  .ty-profile .services-table .column-controls,
+  .ty-profile .services-table .table-sort { gap: 1px; }
+  .ty-profile .services-table .status-target-cell .cell-edit > span {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 7px;
+  }
+  .ty-profile .services-table .status-target-cell small { display: inline; font-size: .94em; }
+  .ty-profile .services-table .major-col { width: 9%; }
+  .ty-profile .services-table .contract-col { width: 6.8ic; }
+  .ty-profile .services-table .risk-col { width: 5.6ic; }
+  .ty-profile .services-table .progress-sort-col { width: 93px; }
+  .ty-profile .services-table.with-closures .closure-col { width: 12%; }
+  .ty-profile .services-table.with-closures .tail-col { width: 115px; }
+  .ty-profile .services-table .updated-col { width: 60px; }
+  .ty-profile .services-table :is(.row-name,.cell-edit,.cell-choice) { font-size: inherit; }
+  .ty-profile .services-table .cell-edit:not(:hover,:focus-visible) .two-lines { color: #263f54; }
+  .ty-profile .list-panel .services-table[data-phase=applying] { min-width: 850px; }
+}
+
+@media (min-width: 901px) and (max-width: 1439px) {
+  .ty-profile .list-panel .services-table :is(th,td) { font-size: 13px; }
+  .ty-profile .services-table .status-target-col { width: 151px; }
+  .ty-profile .services-table .major-col { width: 8.5%; }
+  .ty-profile .services-table .progress-sort-col { width: 88px; }
+  .ty-profile .services-table .contract-col { width: 6.5ic; }
+}

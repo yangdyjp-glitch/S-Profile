@@ -51,12 +51,18 @@ try {
       h(Workbench, { filters: { ...defaultFilters, phase, q: "查找", sort: "progress" }, setFilters() {},
         scrollPositionRef: { current: { top: 0, left: 0 } }, restoringScroll: false })));
     assert.equal(html.match(/<h1 id="service-list-heading">([\s\S]*?)<\/h1>/)?.[1], workbenchGroups[phase] + "服务");
+    const cards = [...html.matchAll(/<button class="phase-card ([^"]+)" aria-pressed="(true|false)"[^>]*>([\s\S]*?)<\/button>/g)];
+    assert.equal(cards.length, 5, "Keep every phase available even when the count is zero");
+    assert.deepEqual(cards.map(([, classes, pressed, body]) => [
+      classes.split(" ")[0], pressed, body.match(/class="phase-label">([^<]+)/)?.[1],
+      body.includes("<strong>0</strong>"), body.includes('class="phase-icon"'),
+    ]), Object.entries(workbenchGroups).map(([id, label]) => [id, String(phase === id), label, true, true]));
     assert(!html.includes('aria-label="服务排序"'));
     assert(html.includes('title="按姓名升序排列"'));
     const heading = html.match(/<div class="status-target-sort">([\s\S]*?)<\/div>/)?.[1];
     assert.ok(heading, phase);
     const caption = heading.replace(/<select\b[\s\S]*?<\/select>/g, "").replace(/<[^>]+>/g, "").trim();
-    assert.equal(caption, "状态/时间", phase);
+    assert.equal(caption, "状态/目标期", phase);
     assert(heading.includes('title="按目标时间升序排列"'));
     assert(heading.includes('aria-label="筛选目标时间"'));
     const hasStudentStatus = phase !== "admitted" && phase !== "completed";

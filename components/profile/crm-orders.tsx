@@ -6,7 +6,7 @@ import { usesTyai } from "../../lib/profile/portal";
 import { ServiceEditor } from "./editors";
 import { TeachingEditor } from "./teaching";
 import { Empty, ErrorBox, FormShell, request, Select, studentPath, useSite, useValues } from "./ui";
-import { PageHead, PageNav } from "./workbench";
+import { PageNav, SearchBox, WorkbenchToolbar } from "./workbench";
 
 function LinkOrder({ order, choices, after }: { order: CrmOrder; choices: [Service,string][]; after: () => void }) {
   const b = useValues({ serviceId: "" });
@@ -23,8 +23,30 @@ function LinkOrder({ order, choices, after }: { order: CrmOrder; choices: [Servi
     </div>
   </FormShell>;
 }
+function OrderActions({ order, choices, refresh }: { order: CrmOrder; choices: [Service,string][]; refresh: () => void }) {
+  const { open } = useSite();
+  const [more, setMore] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const create = !order.service_ids.length && <>
+    {order.category !== "授课" && <button className="btn" aria-haspopup="dialog"
+      onClick={() => open("由订单建立申请服务", <ServiceEditor order={order} />, true)}>新建申请服务</button>}
+    {order.category !== "申请" && <button className="btn" aria-haspopup="dialog"
+      onClick={() => open("由订单建立授课服务", <TeachingEditor order={order} />)}>新建授课服务</button>}
+  </>;
+  if (!choices.length) return <div className="order-actions">{create}</div>;
+  return <div className="order-actions" onKeyDown={event => {
+    if (event.key === "Escape" && more) { setMore(false); toggle.current?.focus(); }
+  }}>
+    <button className="btn" aria-haspopup="dialog"
+      onClick={() => open("关联已有服务", <LinkOrder order={order} choices={choices} after={refresh} />)}>关联已有服务</button>
+    {create && <button className="link" ref={toggle} aria-expanded={more} aria-label={"更多操作 · " + order.order_no}
+      onClick={() => setMore(!more)}>{more ? "收起" : "更多"}</button>}
+    {more && create}
+  </div>;
+}
+
 export function CrmOrders({ no }: { no?: string }) {
-  const { w, go, open } = useSite();
+  const { w, go } = useSite();
   const [result,setResult] = useState<OrderPage>(), [error,setError] = useState(""), [q,setQ] = useState("");
   const [tab,setTab] = useState<OrderTab>("all"), [revision,setRevision] = useState(0);
   const [page,setPage] = useState(1), [loading,setLoading] = useState(true);
@@ -69,14 +91,22 @@ export function CrmOrders({ no }: { no?: string }) {
     }
     return { byId, byName };
   }, [w.services, w.students]);
-  return <><PageHead title="CRM 签约订单" actions={<button className="btn" disabled={loading} aria-busy={loading} onClick={refresh}>{loading ? "正在读取订单…" : "刷新订单"}</button>} />
-    <ErrorBox message={error}/><section className="panel"><div className="section-pad actions">
-      <input className="compact" aria-label="搜索订单" placeholder="姓名、订单号或产品" value={q} onChange={e=>{setQ(e.target.value);setPage(1);}} />
-      {!no && (Object.entries({all:"全部",pending:"待关联",linked:"已关联",review:"需核对"}) as [OrderTab,string][]).map(([value,label])=>
-        <button key={value} aria-pressed={value===tab} className={value===tab?"btn primary":"btn"} onClick={()=>{setPage(1);setTab(value);}}>
-          {label} {result?.counts[value] ?? "…"}</button>)}
-      {no && <button className="link" onClick={()=>go("crm-orders")}>查看全部已开启订单</button>}</div>
-      {list.length ? <div className="table-scroll"><table className="data-table"><thead><tr>
+  return <>
+    <div className="workbench-categories" role="group" aria-label="订单关联状态">
+      {!no && (Object.entries({all:"全部",pending:"待关联",linked:"已关联",review:"需核对"}) as [OrderTab,string][]).map(([value,label]) =>
+        <button key={value} aria-pressed={value===tab} className="btn" onClick={()=>{setPage(1);setTab(value);}}>
+          {label} <strong>{result?.counts[value] ?? "…"}</strong></button>)}
+      {no && <button className="link" onClick={()=>go("crm-orders")}>查看全部已开启订单</button>}
+    </div>
+    <ErrorBox message={error}/>
+    <section className="panel list-panel" aria-labelledby="service-list-heading">
+      <WorkbenchToolbar title="CRM 签约订单" count={result ? result.counts[tab] + " 单" : "—"}>
+        <SearchBox label="搜索订单" placeholder="姓名、订单号或产品" value={q} change={v=>{setQ(v);setPage(1);}} />
+        <button className="btn primary create-service" disabled={loading} aria-busy={loading} onClick={refresh}>
+          {loading ? "正在读取订单…" : "刷新订单"}
+        </button>
+      </WorkbenchToolbar>
+      {list.length ? <div className="table-scroll"><table className="data-table workbench-orders"><thead><tr>
         {["学生姓名","CRM 订单","签约产品","签约渠道","S Profile 服务","操作"].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{list.map(o=>{
           const linked = [...new Set(o.service_ids)].map(id => index.byId.get(id)).filter((s): s is Service => !!s);
@@ -91,10 +121,7 @@ export function CrmOrders({ no }: { no?: string }) {
             <td>{o.product}{o.teaching_units != null && <><br/><small>签约 {o.teaching_units} 课时</small></>}</td><td>{o.channel || "—"}</td><td>{linked.length ? linked.map(s=>
               <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceIdentity(s,w.catalogs,w.services)}</button></div>)
               : o.service_ids.length ? "关联服务当前不可见" : closedOrder(o) ? "不可关联" : "待关联"}</td>
-            <td><div className="actions">{canLink && !!candidates.length && <button className="btn" onClick={()=>
-              open("关联已有服务",<LinkOrder order={o} choices={candidates} after={refresh} />)}>关联已有服务</button>}
-            {canLink && !o.service_ids.length && o.category!=="授课" && <button className="btn" onClick={()=>open("由订单建立申请服务",<ServiceEditor order={o} />,true)}>新建申请服务</button>}
-            {canLink && !o.service_ids.length && o.category!=="申请" && <button className="btn" onClick={()=>open("由订单建立授课服务",<TeachingEditor order={o} />)}>新建授课服务</button>}</div></td></tr>;
+            <td>{canLink && <OrderActions order={o} choices={candidates} refresh={refresh} />}</td></tr>;
         })}</tbody></table></div> : !error && <Empty title={loading ? "正在读取签约订单" : no ? "未找到已开启同步的订单" : q ? "没有匹配的订单" : "暂无已开启同步的签约订单"} />}
       {!!result && !no && <PageNav page={page} size={size} total={result.counts[tab]} change={setPage} />}
     </section></>;

@@ -238,16 +238,18 @@ export function SearchBox({
   value,
   change,
   placeholder,
+  label = placeholder,
 }: {
   value: string;
   change: (v: string) => void;
   placeholder: string;
+  label?: string;
 }) {
   return (
     <div className="input-icon search">
       <Search size={17} />
       <input
-        aria-label={placeholder}
+        aria-label={label}
         placeholder={placeholder}
         value={value}
         onChange={(e) => change(e.target.value)}
@@ -263,6 +265,20 @@ export function SearchBox({
       )}
     </div>
   );
+}
+
+export function WorkbenchToolbar({ title, count, children }: {
+  title: string;
+  count: string;
+  children: React.ReactNode;
+}) {
+  return <header className="workbench-toolbar">
+    <div className="workbench-title">
+      <h1 id="service-list-heading">{title}</h1>
+      <strong role="status">{count}</strong>
+    </div>
+    {children}
+  </header>;
 }
 function AdmittedSchools({ service, admissions, nameOf, open }: {
   service: Service;
@@ -546,8 +562,7 @@ export function Workbench({
         })}
       </div>
       <section className="panel list-panel" aria-labelledby="service-list-heading">
-        <header className="workbench-toolbar">
-          <h1 id="service-list-heading">{workbenchGroups[f.phase]}服务</h1>
+        <WorkbenchToolbar title={workbenchGroups[f.phase] + "服务"} count={rows.length + " 份"}>
           <SearchBox
             value={f.q}
             change={(v) => set("q", v)}
@@ -570,7 +585,7 @@ export function Workbench({
             <Plus size={17} />
             新建服务
           </button>
-        </header>
+        </WorkbenchToolbar>
         {more && (
           <div className="filter-box" id="service-filters">
             {filters.map(k => (
@@ -618,7 +633,7 @@ export function Workbench({
                   <th scope="col" className="status-target-col" aria-sort={directionFor("status") ?? directionFor("target")}>
                     <div className="status-target-sort">
                       {resultColumn ? <span title="服务状态">状态</span> : columnHeading("status", "状态")}
-                      <span aria-hidden="true">/</span>{columnHeading("intake", "时间")}
+                      <span aria-hidden="true">/</span>{columnHeading("intake", "目标期")}
                     </div>
                   </th>
                   <th scope="col" className="major-col">专业</th>

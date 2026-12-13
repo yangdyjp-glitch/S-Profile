@@ -7,7 +7,8 @@ import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/c
 import { CrmImportFields, CrmImportSource, useCrmOrderImport } from "./crm-import";
 import { ServiceEditor, StudentEditor } from "./editors";
 import { Empty, Facts, Field, FormShell, Section, Select, studentPath, Text, useSite, useValues } from "./ui";
-import { PageHead } from "./workbench";
+import { PageHead, SearchBox, WorkbenchToolbar } from "./workbench";
+import { Plus } from "lucide-react";
 
 function versionSource(s: Service) {
   return [{ path: "services/" + s.id, row: s, key: "expectedVersion" }];
@@ -140,20 +141,30 @@ export function TeachingWorkbench() {
   const { w, go, open } = useSite();
   const [phase,setPhase] = useState("progress"), [q,setQ] = useState("");
   const names = useMemo(() => new Map(w.students.map(st => [st.id, st.name])), [w.students]);
-  const all = useMemo(() => w.services.filter(s => s.serviceType === "teaching" && s.phase === phase)
+  const teaching = useMemo(() => w.services.filter(s => s.serviceType === "teaching"), [w.services]);
+  const all = useMemo(() => teaching.filter(s => s.phase === phase)
     .map(s => {
       const t = s.teaching!;
       const latest = t.lessons.reduce<Lesson | undefined>((best, l) => !l.voided && (!best || l.date >= best.date) ? l : best, undefined);
       return { s, name: names.get(s.studentId) || "", balance: teachingBalance(t), latest };
-    }).sort((a,b) => b.s.updatedAt.localeCompare(a.s.updatedAt)), [w.services, names, phase]);
+    }).sort((a,b) => b.s.updatedAt.localeCompare(a.s.updatedAt)), [teaching, names, phase]);
   const term = useDeferredValue(q).trim();
   const rows = useMemo(() => term ? all.filter(r => r.name.includes(term)) : all, [all, term]);
-  return <><PageHead title="授课服务" actions={<button className="btn primary" onClick={() => open("新建授课服务",<TeachingEditor />)}>新建授课服务</button>} />
-    <section className="panel"><div className="section-pad actions"><div className="segmented">
-      {[["progress","正在授课"],["completed","结束授课"]].map(([v,label]) => <button key={v} className={phase===v?"selected":""}
-        onClick={() => setPhase(v)}>{label}</button>)}</div>
-      <input className="compact" aria-label="筛选本分类学生姓名" placeholder="筛选本分类学生姓名" value={q} onChange={e=>setQ(e.target.value)} /></div>
-    {rows.length ? <div className="table-scroll"><table className="data-table"><thead><tr>
+  return <>
+    <div className="workbench-categories" role="group" aria-label="授课服务分类">
+      {[["progress","正在授课"],["completed","结束授课"]].map(([v,label]) =>
+        <button key={v} className="btn" aria-pressed={phase === v} onClick={() => setPhase(v)}>
+          {label} <strong>{teaching.filter(s => s.phase === v).length}</strong>
+        </button>)}
+    </div>
+    <section className="panel list-panel" aria-labelledby="service-list-heading">
+      <WorkbenchToolbar title="授课服务" count={rows.length + " 份"}>
+        <SearchBox placeholder="筛选本分类学生姓名" value={q} change={setQ} />
+        <button className="btn primary create-service" aria-haspopup="dialog" onClick={() => open("新建授课服务",<TeachingEditor />)}>
+          <Plus size={17} />新建授课服务
+        </button>
+      </WorkbenchToolbar>
+    {rows.length ? <div className="table-scroll"><table className="data-table teaching-list"><thead><tr>
       {["学生姓名","总课时","已授课时","剩余课时","最近授课总结"].map(h=><th key={h}>{h}</th>)}</tr></thead>
     <tbody>{rows.map(({s,name,balance,latest}) => { return <tr key={s.id}>
       <td><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{name}</button></td>
