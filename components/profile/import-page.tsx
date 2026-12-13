@@ -583,6 +583,7 @@ export default function ImportPage() {
     <>
       <PageHead
         title="导入核对"
+        count={list.length + " 个批次"}
         subtitle="保存原始工作簿，逐项确认学生身份、服务归属和历史字段。"
         actions={
           <button

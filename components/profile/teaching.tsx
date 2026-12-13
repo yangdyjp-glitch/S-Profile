@@ -114,17 +114,17 @@ export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
   const { w, go, open } = useSite();
   const siblings = w.services.filter(other => other.studentId === st.id);
   const balance = teachingBalance(s.teaching!), lessons = lessonsOf(s);
-  return <><PageHead title={st.name} actions={<>
+  return <><PageHead title={st.name} count={siblings.length + " 份服务"} scope="授课服务" actions={<>
+    <DeleteStudentButton student={st} />
     <button className="btn" onClick={() => open("修改学生姓名", <StudentEditor old={st} field="name" />)}>修改姓名</button>
     <button className="btn" onClick={() => open("新建申请服务", <ServiceEditor studentId={st.id} />, true)}>新建申请服务</button>
-    <button className="btn" onClick={() => open("新建授课服务", <TeachingEditor studentId={st.id} />)}>新建授课服务</button>
-    <DeleteStudentButton student={st} />
+    <button className="btn primary" onClick={() => open("新建授课服务", <TeachingEditor studentId={st.id} />)}>新建授课服务</button>
   </>} />
   <div className="stack"><Section title="授课服务" action={siblings.length > 1 && <select aria-label="切换服务" className="compact" value={s.id}
     onChange={e => go(studentPath(st.id, e.target.value))}>{siblings.map(item => <option key={item.id} value={item.id}>
       {serviceLabel(item, w.catalogs)}</option>)}</select>}>
     <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "总课时", balance.total + " 课时" ],
-      [ "已授课时", balance.used + " 课时" ],[ "剩余课时", balance.remaining + " 课时" ],[ "尾款", <TailField service={s} /> ]]} />
+      [ "已授课时", balance.used + " 课时" ],[ "剩余课时", balance.remaining + " 课时" ],[ "尾款", <TailField key={s.id} service={s} /> ]]} />
     <div className="section-pad actions"><button className="btn" onClick={() => open("调整课时",<TeachingEditor old={s} />)}>调整课时</button>
       <button className="btn" onClick={() => open(s.phase === "progress" ? "结束授课" : "恢复授课",<TeachingState s={s} />)}>{s.phase === "progress" ? "结束授课" : "恢复授课"}</button>
       <DeleteServiceButton student={st} service={s} /></div>

@@ -1,0 +1,85 @@
+/* Use the same title, count and action rhythm as the main directory. */
+:root {
+  --desk-ink: #192d3a;
+  --desk-meta: #516676;
+  --desk-line: #dbe3e7;
+  --desk-ui: "Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Yu Gothic UI",sans-serif;
+  --desk-title: "Noto Serif SC Variable","Noto Serif SC",SimSun,serif;
+}
+/* Dialogs mount next to the shell, so inherit the same module colors explicitly. */
+:is(.login-page,dialog.dialog) {
+  --ink: #192d3a;
+  --muted: #526575;
+  --line: #dce3e4;
+  --control-border: #c1cacc;
+  --primary: #77551e;
+  --deep: #694919;
+  --focus: #886326;
+  --paper: #f5f7f7;
+  --tint: #faf7f0;
+  --selected: #f5efdf;
+  --sky: #f5efdf;
+}
+.login-page .photo-shade { background: linear-gradient(transparent 30%,#f7f1e960 49%,#f7f1e9f7 78%,#f7f1e9); }
+.login-page .login-main { border: 1px solid var(--line); box-shadow: 0 12px 38px #2234410e; border-radius: 12px; }
+.login-page .login-form label,.login-page .phase-track { font-family: var(--desk-ui); }
+.login-page .phase-track { row-gap: 10px; }
+.login-page .phase-track li + li { padding-left: 10px; margin-left: 10px; }
+.login-page .login-submit { background: var(--primary); border-color: var(--primary); }
+dialog.dialog { border-radius: 12px; box-shadow: 0 16px 60px #10283b25; }
+dialog.dialog:not(.cell-dialog)::backdrop { background: #12253266; backdrop-filter: none; }
+dialog.dialog:not(.cell-dialog) > header { padding: 15px 22px; }
+dialog.dialog:not(.cell-dialog) > header h2 { font: 700 21px/1.4 var(--desk-title); }
+dialog.dialog :is(.dialog-body,.dialog-foot) { font: 14px/1.6 var(--desk-ui); }
+dialog.dialog .dialog-foot { background: #fafbfb; }
+dialog.dialog .dialog-foot .btn { min-width: 76px; }
+dialog.dialog :is(input,select,textarea) { font-size: 14px; }
+dialog.dialog .btn.primary { background: var(--primary); border-color: var(--primary); color: white; }
+dialog.dialog .segmented .selected,dialog.dialog .btn.primary:hover { background: var(--deep); color: white; border-color: var(--deep); }
+.ty-profile .profile-head-title { display: flex; align-items: baseline; gap: 8px 14px; flex-wrap:wrap; }
+.ty-profile .profile-head-title strong { font: 700 21px/1.3 Georgia,serif; color: var(--primary); white-space: nowrap; }
+.ty-profile .profile-head-title span { font: 14px/1.5 var(--desk-ui); color: var(--muted); }
+.ty-profile .workspace-main .page-head { margin-bottom: 12px; min-height: 70px; flex-wrap: wrap; gap: 10px; align-items: center; }
+.ty-profile .page-head .profile-head-title h1 { font-size: 32px; line-height: 1.25; overflow-wrap: anywhere; margin: 0; }
+.ty-profile .page-head .profile-head-copy p { color: var(--muted); margin: 5px 0 0; font: 13px/1.65 var(--desk-ui); }
+.ty-profile .workspace-main .page-head .actions { margin-left: auto; gap: 9px; flex-wrap:wrap; }
+.ty-profile .page-head .actions:empty { display: none; }
+.ty-profile .page-head .actions .btn { min-height: 36px; }
+.ty-profile .workspace-main:not(:has(>.workspace-tools)) :is(.data-table,.btn,.facts,.toolbar,.segmented,.detail-field-value,.page-nav,.empty) {
+  font-family: var(--desk-ui);
+  font-variant-numeric: tabular-nums;
+}
+.ty-profile .workspace-main:not(:has(>.workspace-tools)) .data-table th { height:40px; font-size:13px; background:var(--tint); color:var(--deep); }
+.ty-profile .workspace-main:not(:has(>.workspace-tools)) .data-table td { font-size:14px; min-height: 46px; border-color: #e5ebed; }
+.ty-profile .workspace-main .toolbar:is(.catalog-toolbar,.rewards-toolbar),
+.ty-profile .workspace-main .ty-archive .toolbar { min-height: 62px; padding: 12px 18px; gap: 10px 14px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.ty-profile .workspace-main .ty-archive .search { order: 0; margin: 0; flex: 0 1 300px; }
+.ty-profile .ty-archive .ty-archive-hint { color: var(--muted); margin-left: auto; padding: 0; border: 0; background: transparent; }
+.ty-profile .catalog-toolbar .search { margin-left: auto; max-width: 300px; }
+.ty-profile :is(.catalog-toolbar,.page-head,.stats-page) .segmented button { min-height: 34px; padding: 6px 15px; }
+.ty-profile .workspace-main .panel-title { padding: 12px 18px; min-height: 54px; border-bottom: 1px solid var(--line); }
+.ty-profile .panel-title h2,.ty-profile .service-summary-row h2 { font-size: 19px; line-height: 1.4; }
+.ty-profile .stats-page .stats-card { padding: 13px 16px; background: #fff; border-radius: 7px; border: 1px solid var(--line); }
+.ty-profile .stats-page .stats-card[data-tone="total"] { background: var(--selected); border-color: #e4d3ae; }
+.ty-profile .stats-page .stats-card strong { color: var(--deep); font-size: 30px; line-height: 1.35; }
+.ty-profile .stats-page .stats-card:hover { border-color: var(--primary); background: var(--tint); }
+.ty-profile .service-overview:has(>.progress-summary) { grid-auto-rows: auto; gap: 12px; }
+.ty-profile .service-overview .service-summary-row { padding: 14px 18px; align-items: start; gap: 14px; }
+.ty-profile .service-summary-row .facts { row-gap: 10px; }
+.ty-profile .service-summary-row .facts dt { font-size:13px; margin-bottom:5px; color:var(--muted); }
+.ty-profile .service-summary-row .facts dd { font-size:14px; line-height: 1.6; }
+.ty-profile .current-service-heading { gap: 8px 10px; }
+.ty-profile .service-summary-row .stage-actions { align-self:center; }
+.ty-profile .service-summary-row .stage-actions button { min-height: 30px; }
+.ty-profile .handoff-form { padding: 22px; }
+.ty-profile .handoff-brief { white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px 18px; background:var(--tint); border-left:3px solid var(--primary); margin: 0; }
+.ty-profile .handoff-form strong { font-size: 18px; }
+@container service-overview (min-width: 60rem) {
+  .ty-profile .service-summary-row > :is(h2,.current-service-heading) { border-right: 1px solid var(--line); align-self: stretch; padding-right: 12px; }
+}
+@media (min-width: 901px) {
+  .ty-profile .workspace-main:not(:has(>.workspace-tools)) { padding-top: 18px; }
+  .ty-profile .handoff-form { display:grid; grid-template-columns: minmax(230px,1fr) minmax(320px,2fr); gap: 18px; }
+  .ty-profile .handoff-form > :not(label) { grid-column: 1 / -1; }
+  .ty-profile .handoff-form label { min-width: 0; }
+}

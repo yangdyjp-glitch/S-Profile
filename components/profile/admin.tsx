@@ -64,6 +64,7 @@ export function CatalogPage() {
     <>
       <PageHead
         title="业务名册"
+        count={items.length + " 项"} scope={catalogs[kind]}
         subtitle="维护团队使用的渠道、人员、合同项目和学校名称。"
         actions={
           <button
@@ -77,22 +78,22 @@ export function CatalogPage() {
           </button>
         }
       />
-      <nav className="tabs">
-        {Object.entries(catalogs).map(([k, v]) => (
-          <button
-            key={k}
-            className={k === kind ? "active" : ""}
-            onClick={() => {
-              setKind(k as Kind);
-              setQ("");
-            }}
-          >
-            {v}
-          </button>
-        ))}
-      </nav>
       <div className="panel">
-        <div className="toolbar">
+        <div className="toolbar catalog-toolbar">
+          <nav className="segmented" aria-label="名册分类">
+            {Object.entries(catalogs).map(([k, v]) => (
+              <button
+                key={k}
+                aria-pressed={k === kind} className={k === kind ? "selected" : ""}
+                onClick={() => {
+                  setKind(k as Kind);
+                  setQ("");
+                }}
+              >
+                {v}
+              </button>
+            ))}
+          </nav>
           <div className="input-icon search">
             <Search size={16} />
             <input
@@ -273,6 +274,7 @@ export function Accounts() {
     <>
       <PageHead
         title="账号管理"
+        count={error ? undefined : rows.length + " 位"}
         subtitle="创建团队登录账号，管理访问权限和密码。"
         actions={
           <button className="btn primary" onClick={() => edit("create")}>

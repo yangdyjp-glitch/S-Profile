@@ -12,7 +12,8 @@ import {
   ShieldCheck,
   UserRound,
 } from "lucide-react";
-import { passwordLength, phases } from "../../lib/profile/model";
+import { passwordLength } from "../../lib/profile/model";
+import { workbenchGroups } from "../../lib/profile/list";
 import { profilePath } from "../../lib/profile/portal";
 import { Brand, ErrorBox, request } from "./ui";
 
@@ -91,14 +92,14 @@ export function Login({
       <main className="login-main">
         <div className="login-feature">
           <div className="campus-photo">
-            <img src={profilePath("/campus.webp")} alt="秋日银杏环绕的大学校园与钟楼" />
+            <img fetchPriority="high" src={profilePath("/campus.webp")} alt="秋日银杏环绕的大学校园与钟楼" />
             <div className="photo-shade" />
           </div>
           <div className="feature-copy">
             <h1>学生服务工作台</h1>
             <p>集中管理学生档案、学校申请与跟进记录。</p>
             <ul className="phase-track" aria-label="服务阶段">
-              {Object.values(phases).map((phase) => (
+              {Object.values(workbenchGroups).map((phase) => (
                 <li key={phase}>{phase}</li>
               ))}
             </ul>

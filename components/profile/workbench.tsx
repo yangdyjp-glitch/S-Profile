@@ -83,17 +83,25 @@ function UpdatedCell({ updatedAt }: { updatedAt: string }) {
 }
 export function PageHead({
   title,
+  count,
+  scope,
   subtitle,
   actions,
 }: {
   title: string;
+  count?: string;
+  scope?: string;
   subtitle?: string;
   actions?: React.ReactNode;
 }) {
   return (
     <header className="page-head">
-      <div>
-        <h1>{title}</h1>
+      <div className="profile-head-copy">
+        <div className="profile-head-title">
+          <h1>{title}</h1>
+          {count && <strong role="status">{count}</strong>}
+          {scope && <span>{scope}</span>}
+        </div>
         {subtitle && <p>{subtitle}</p>}
       </div>
       <div className="actions">{actions}</div>
@@ -742,7 +750,8 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
     <>
       <PageHead
         title="学生档案"
-        subtitle="Student archives　｜　学生服务管理"
+        count={rows.length + " 人"}
+        scope={q || orderPeriod || institution ? "筛选结果" : "全部档案"}
         actions={<><StudentRecycleButton />
           <button
             className="btn primary"
@@ -754,7 +763,6 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
       />
       <section className="panel ty-archive">
         <div className="toolbar">
-          <h2>全部档案</h2>
           <SearchBox
             value={q}
             change={(v) => {
@@ -763,12 +771,12 @@ export function Students({ q, search, page, setPage, sort, setSort, orderPeriod,
             }}
             placeholder="搜索姓名或记录正文"
           />
-          <small role="status">{[orderPeriod && orderPeriodLabel(orderPeriod),
-            institution && institutionFilterLabel(institution, institutionNames), "共 " + rows.length + " 人"].filter(Boolean).join(" · ")}</small>
+          {(orderPeriod || institution) && <small role="status">{[orderPeriod && orderPeriodLabel(orderPeriod),
+            institution && institutionFilterLabel(institution, institutionNames)].filter(Boolean).join(" · ")}</small>}
           {orderPeriod && <button type="button" className="link" onClick={() => changeOrderPeriod("")}>清除签单筛选</button>}
           {institution && <button type="button" className="link" onClick={() => changeInstitution("")}>清除机构筛选</button>}
+          <p className="ty-archive-hint">点击签约机构可修改。多份服务分别登记，同一学生在每家机构只计一次。</p>
         </div>
-        <p className="ty-archive-hint">点击签约机构可修改。多份服务分别登记，同一学生在每家机构只计一次。</p>
         {(rows.length > 0 || !!q || !!orderPeriod || !!institution) && (
           <div className="table-scroll">
             <table className="data-table sticky students-table">

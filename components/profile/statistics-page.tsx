@@ -37,9 +37,12 @@ function StudentRoster({ metric, scope, role, page, path, catalogs }: {
   return (
     <div className="stats-page">
       <header className="page-head">
-        <div>
-          <h1 tabIndex={-1} ref={heading}>{metric.title} · 学生名单</h1>
-          <p>{statisticsScopes[scope]} · {roles[role]}视图 · 共 {members.length} 人</p>
+        <div className="profile-head-copy">
+          <div className="profile-head-title">
+            <h1 tabIndex={-1} ref={heading}>{metric.title} · 学生名单</h1>
+            <strong>{members.length} 人</strong>
+            <span>{statisticsScopes[scope]} · {roles[role]}视图</span>
+          </div>
         </div>
         <a className="btn" href={"#" + overviewPath(scope, role)}><ArrowLeft size={16} />返回数据统计</a>
       </header>
@@ -78,7 +81,7 @@ export default function StatisticsPage({ route }: { route: string }) {
   const { w: { students, services, applications, catalogs }, go } = useSite();
   const [path, query] = route.split("?");
   const [, scopePart, rolePart, ...metricParts] = path.split("/");
-  const scope: StatisticsScope = scopePart === "completed" || scopePart === "all" ? scopePart : "active";
+  const scope: StatisticsScope = scopePart === "completed" ? "completed" : scopePart === "all" ? "all" : "active";
   const role: StaffRole = rolePart === "manager" ? "manager" : "teacher";
   const report = useMemo(() => studentStatistics({ students, services, applications, catalogs }, scope, role),
     [students, services, applications, catalogs, scope, role]);
@@ -102,7 +105,7 @@ export default function StatisticsPage({ route }: { route: string }) {
   const changeRole = (next: StaffRole) => go(overviewPath(scope, next));
   return (
     <div className="stats-page">
-      <PageHead title="数据统计" subtitle="仅统计申请服务，同一名学生在每个分组内计一次。点击人数可查看名单和对应服务。"
+      <PageHead title="数据统计" count={report.total.members.size + " 人"} scope={statisticsScopes[scope]} subtitle="仅统计申请服务，同一名学生在每个分组内计一次。点击人数可查看名单和对应服务。"
         actions={<div className="segmented stats-switch" role="group" aria-label="统计范围">
           {(Object.keys(statisticsScopes) as StatisticsScope[]).map((value) =>
             <button type="button" key={value} aria-pressed={scope === value} className={scope === value ? "selected" : ""}

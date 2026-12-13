@@ -20,7 +20,7 @@ export default function RewardsPage() {
   const monthOption = (value: string) => <CountedFilterOption key={value} value={value} selected={month} reset="all"
     label={value === "all" ? "全部工资年月" : value || "工资月未登记"} count={monthCounts.get(value) ?? 0} unit="份" />;
   return <>
-    <PageHead title="奖励结算" subtitle="申请服务结束后，由教务主管或管理员统一确认教务和学管的绩效。工资月默认按实际办理月份计算。" />
+    <PageHead title="奖励结算" count={rows.length + " 份服务"} subtitle="申请服务结束后，由教务主管或管理员统一确认教务和学管的绩效。工资月默认按实际办理月份计算。" />
     <section className="panel" aria-label="奖励结算明细">
       <div className="toolbar rewards-toolbar">
         <SearchBox placeholder="搜索学生姓名或奖励归属人" value={search} change={v => { setSearch(v); setPage(1); }} />
@@ -32,7 +32,6 @@ export default function RewardsPage() {
         <select aria-label="按计入工资年月筛选" value={month} onChange={e => { setMonth(e.target.value); setPage(1); }}>
           {monthOption("all")}{monthOption("")}{month && month !== "all" && !monthCounts.has(month) && monthOption(month)}{months.map(monthOption)}
         </select>
-        <small role="status">共 {rows.length} 份服务</small>
       </div>
       {summary.some(group => group.people.length > 0) && <section className="payroll-summary" aria-label="当月绩效汇总">
         <strong>{month} 工资汇总</strong>

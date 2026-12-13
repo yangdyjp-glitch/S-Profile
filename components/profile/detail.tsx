@@ -186,40 +186,45 @@ function History({ type, id }: { type: "students" | "services"; id: string }) {
     [rows, setRows] = useState<Revision[]>([]),
     [has, setHas] = useState(true),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(true);
+    [loaded, setLoaded] = useState<typeof w>(),
+    [loadingMore, setLoadingMore] = useState(false);
+  const requestId = useRef(0);
+  const busy = loaded !== w || loadingMore;
   useEffect(() => {
-    let valid = true;
-    setBusy(true);
-    setError("");
+    const current = ++requestId.current;
     request<Revision[]>("history/" + type + "/" + id)
       .then((r) => {
-        if (valid) {
-          setRows(r);
-          setHas(r.length === 50);
-        }
+        if (current !== requestId.current) return;
+        setRows(r);
+        setHas(r.length === 50);
+        setError("");
       })
       .catch((e) => {
-        if (valid) setError(e.message);
+        if (current === requestId.current) setError(e.message);
       })
       .finally(() => {
-        if (valid) setBusy(false);
+        if (current === requestId.current) {
+          setLoaded(w);
+          setLoadingMore(false);
+        }
       });
-    return () => {
-      valid = false;
-    };
+    return () => { requestId.current = current + 1; };
   }, [type, id, w]);
   async function more() {
-    setBusy(true);
+    const current = requestId.current;
+    setLoadingMore(true);
     try {
       const r = await request<Revision[]>(
         "history/" + type + "/" + id + "?before=" + rows.at(-1)?.seq,
       );
+      if (current !== requestId.current) return;
+      setError("");
       setRows([...rows, ...r]);
       setHas(r.length === 50);
     } catch (e) {
-      setError((e as Error).message);
+      if (current === requestId.current) setError((e as Error).message);
     } finally {
-      setBusy(false);
+      if (current === requestId.current) setLoadingMore(false);
     }
   }
   return (
@@ -508,8 +513,10 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
     <DetailFields scope={st.id + "/" + (selectedId ?? "")}>
       <PageHead
         title={st.name}
+        count={choices.length + " 份服务"} scope={s ? "申请服务" : "学生档案"}
         actions={
           <>
+            <DeleteStudentButton student={st} />
             <button
               className="btn"
               onClick={() => open(
@@ -526,6 +533,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
               <Pencil size={15} />
               编辑学生资料
             </button>
+            <button className="btn" onClick={()=>open("为该生新建授课服务",<TeachingEditor studentId={id}/>)}>新建授课服务</button>
             <button
               className="btn primary"
               onClick={() =>
@@ -535,8 +543,6 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
               <Plus size={15} />
               新建申请服务
             </button>
-            <button className="btn" onClick={()=>open("为该生新建授课服务",<TeachingEditor studentId={id}/>)}>新建授课服务</button>
-            <DeleteStudentButton student={st} />
           </>
         }
       />
