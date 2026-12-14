@@ -23,8 +23,32 @@ function StaffSwitch({ label, role, change }: { label: string; role: StaffRole; 
   );
 }
 
-function StudentRoster({ metric, scope, role, page, path, catalogs }: {
-  metric: Metric; scope: StatisticsScope; role: StaffRole; page: number; path: string; catalogs: Catalog[];
+type StatisticsReport = ReturnType<typeof studentStatistics>;
+function RosterTitle({ report, metric, scope, role }: {
+  report: StatisticsReport; metric: Metric; scope: StatisticsScope; role: StaffRole;
+}) {
+  const {go}=useSite();
+  const person=report.staff.find(row=>row.total===metric||[...row.phases.values(),...row.projects.values()].includes(metric));
+  if(!person)return <>{metric.title} · 学生名单</>;
+  const phase=report.phaseColumns.find(p=>person.phases.get(p)===metric);
+  const project=report.projects.find(p=>person.projects.get(p.id)===metric);
+  const choose=(next: Metric)=>go(`statistics/${scope}/${role}/${next.key}`);
+  const corresponding=(row: StatisticsReport["staff"][number])=>project ? row.projects.get(project.id)! : phase ? row.phases.get(phase)! : row.total;
+  return <span className="roster-title">
+    <select aria-label={"切换"+roles[role]+"老师"} value={metric.key} onChange={e=>choose(report.metrics.get(e.target.value)!)}>
+      {report.staff.map(row=>{const dest=corresponding(row);return <option key={dest.key} value={dest.key}>{row.name}</option>})}
+    </select>
+    <select aria-label="切换服务状态" value={metric.key} onChange={e=>choose(report.metrics.get(e.target.value)!)}>
+      {project && <option value={metric.key}>{project.name}</option>}
+      <option value={person.total.key}>全部状态</option>
+      {report.phaseColumns.map(p=>{const m=person.phases.get(p)!;return <option key={p} value={m.key}>{phases[p]}</option>})}
+    </select>
+    学生名单
+  </span>;
+}
+
+function StudentRoster({ metric, scope, role, page, path, catalogs, report }: {
+  metric: Metric; scope: StatisticsScope; role: StaffRole; page: number; path: string; catalogs: Catalog[]; report: StatisticsReport;
 }) {
   const { go } = useSite();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -39,7 +63,7 @@ function StudentRoster({ metric, scope, role, page, path, catalogs }: {
       <header className="page-head">
         <div className="profile-head-copy">
           <div className="profile-head-title">
-            <h1 tabIndex={-1} ref={heading}>{metric.title} · 学生名单</h1>
+            <h1 tabIndex={-1} ref={heading}><RosterTitle report={report} metric={metric} scope={scope} role={role} /></h1>
             <strong>{members.length} 人</strong>
             <span>{statisticsScopes[scope]} · {roles[role]}视图</span>
           </div>
@@ -90,7 +114,7 @@ export default function StatisticsPage({ route }: { route: string }) {
     const selected = report.metrics.get(metricKey);
     if (!selected) return <Empty title="当前范围内没有这个分组" action={<a className="btn" href={"#" + overviewPath(scope, role)}>返回数据统计</a>} />;
     const page = Number(new URLSearchParams(query).get("page"));
-    return <StudentRoster metric={selected} scope={scope} role={role} page={Number.isSafeInteger(page) ? page : 1} path={path} catalogs={catalogs} />;
+    return <StudentRoster report={report} metric={selected} scope={scope} role={role} page={Number.isSafeInteger(page) ? page : 1} path={path} catalogs={catalogs} />;
   }
   const href = (m: Metric) => `#statistics/${scope}/${role}/${m.key}`;
   const count = (m: Metric) => (

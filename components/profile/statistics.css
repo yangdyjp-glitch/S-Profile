@@ -1,3 +1,5 @@
+.ty-profile .roster-title {display:inline-flex;gap:.55rem;align-items:center;flex-wrap:wrap}
+.ty-profile .roster-title select {width:auto;max-width:12em;font:inherit;font-size:.8em;min-height:36px;cursor:pointer;color:inherit}
 .stats-page {
   display: grid;
   gap: 16px;

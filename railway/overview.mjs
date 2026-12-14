@@ -2,7 +2,9 @@
 // precedence over the phase, including a closed service, just as on the board.
 const phases = {progress:'进行中',paused:'暂停中',applying:'出愿中',completed:'已结单'};
 const admitted = a => Number(!!a?.admitted && !a.voided);
-const group = (service,count) => count>0?'已合格':phases[service?.phase];
+const group = (service,count) => service?.serviceType==='teaching'
+  ? (service.phase==='completed'?'结束授课':'正在授课')
+  : count>0?'已合格':phases[service?.phase];
 const parse = raw => raw ? JSON.parse(raw) : null;
 const clip = (v,n=200) => typeof v==='string'?v.slice(0,n):'';
 export function profileEvents(rows,applications,catalog,end) {
@@ -24,10 +26,9 @@ export function profileEvents(rows,applications,catalog,end) {
       current.set(serviceId,before);
       const duplicate=child&&child.service_id===serviceId&&child.actor===r.actor&&child.action===r.action&&Number(child.seq)===Number(r.seq)+1;
       child=null;
-      if(duplicate)continue;
-      if(before&&after.serviceType!=='teaching'){
-        from=group(before,count);to=group(after,count);
-      }
+      if(duplicate&&before)continue;
+      from=before?group(before,count):'新建服务';
+      to=group(after,count);
     }else if(r.entity==='applications'){
       const previous=count-admitted(after)+admitted(before);
       counts.set(serviceId,previous);
@@ -45,7 +46,9 @@ export function profileEvents(rows,applications,catalog,end) {
       info=info||label;
       fields.push(['服务项目',label],['负责教务',name(svc.teacher)||'未指定']);
       if(from&&to&&from!==to){
-        k='status';action='申请状态变更';info=from+' → '+to;
+        k='status';
+        if(before||r.entity!=='services')action=svc.serviceType==='teaching'?'授课状态变更':'申请状态变更';
+        info=from+' → '+to;
         extra={unique:r.student_id,from,to};
         if(to==='暂停中'){
           note=clip(svc.pauses?.at(-1)?.reason);

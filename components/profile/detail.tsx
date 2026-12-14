@@ -491,7 +491,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
     return services.map((service) => {
       const projects = service.projects.map((p) => labelOf(w.catalogs, p));
       const label = service.serviceType === "teaching" ? serviceLabel(service, w.catalogs) : [
-        projects.join("、") || "合同项目待补", service.targets.join("、") || "目标待补",
+        "申请", projects.join("、") || "合同项目待补", service.targets.join("、") || "目标待补",
         phases[service.phase], service.major,
       ].filter(Boolean).join(" · ");
       return { service, projects, label };
@@ -508,11 +508,21 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
     }
   }, [id, serviceId, selectedId, legacy]);
   if (!st) return <Empty title="找不到学生档案" />;
-  if (s?.serviceType === "teaching") return <TeachingDetail st={st} s={s} />;
+  const switcher = (choices.length > 1 || (choices.length > 0 && !s)) && (
+    <label className="btn service-switch">
+      <span aria-hidden="true">切换服务</span><ChevronDown size={14} aria-hidden="true" />
+      <select aria-label="切换服务" value={selectedId || ""} onChange={e => go(studentPath(id, e.target.value))}>
+        {!s && <option value="" disabled>请选择该生的服务</option>}
+        {choices.map(({ service, label }) => <option key={service.id} value={service.id}>{label}</option>)}
+      </select>
+    </label>
+  );
+  if (s?.serviceType === "teaching") return <TeachingDetail st={st} s={s} switcher={switcher} />;
   return (
     <DetailFields scope={st.id + "/" + (selectedId ?? "")}>
       <PageHead
         title={st.name}
+        switcher={switcher}
         count={choices.length + " 份服务"} scope={s ? "申请服务" : "学生档案"}
         actions={
           <>
@@ -578,21 +588,6 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
           <div className="current-service-heading">
             <h2>当前服务</h2>
             {s && <span className={"stage-pill " + s.phase}>{phases[s.phase]}</span>}
-            {(choices.length > 1 || (choices.length > 0 && !selected)) && (
-              <label className="btn service-switch">
-                <span aria-hidden="true">{s ? "切换服务" : "请选择服务"}（{choices.length} 份）</span>
-                <ChevronDown size={14} aria-hidden="true" />
-                <select aria-label="切换服务" value={selectedId || ""}
-                  onChange={(e) => go(studentPath(id, e.target.value))}>
-                  {!s && <option value="" disabled>请选择该生的服务</option>}
-                  {choices.map((choice) => (
-                    <option key={choice.service.id} value={choice.service.id}>
-                      {choice.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
             {s && <DeleteServiceButton student={st} service={s} />}
           </div>
           {s && (

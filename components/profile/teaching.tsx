@@ -112,19 +112,17 @@ function LatestLessonSummary({ body = "" }: { body?: string }) {
   </details>;
 }
 
-export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
-  const { w, go, open } = useSite();
+export function TeachingDetail({ st, s, switcher }: { st: Student; s: Service; switcher: React.ReactNode }) {
+  const { w, open } = useSite();
   const siblings = w.services.filter(other => other.studentId === st.id);
   const balance = teachingBalance(s.teaching!), lessons = lessonsOf(s);
-  return <><PageHead title={st.name} count={siblings.length + " 份服务"} scope="授课服务" actions={<>
+  return <><PageHead title={st.name} switcher={switcher} count={siblings.length + " 份服务"} scope="授课服务" actions={<>
     <DeleteStudentButton student={st} />
     <button className="btn" onClick={() => open("修改学生姓名", <StudentEditor old={st} field="name" />)}>修改姓名</button>
     <button className="btn" onClick={() => open("新建申请服务", <ServiceEditor studentId={st.id} />, true)}>新建申请服务</button>
     <button className="btn primary" onClick={() => open("新建授课服务", <TeachingEditor studentId={st.id} />)}>新建授课服务</button>
   </>} />
-  <div className="stack"><Section title="授课服务" action={siblings.length > 1 && <select aria-label="切换服务" className="compact" value={s.id}
-    onChange={e => go(studentPath(st.id, e.target.value))}>{siblings.map(item => <option key={item.id} value={item.id}>
-      {serviceLabel(item, w.catalogs)}</option>)}</select>}>
+  <div className="stack"><Section title="授课服务">
     <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "总课时", balance.total + " 课时" ],
       [ "已授课时", balance.used + " 课时" ],[ "剩余课时", balance.remaining + " 课时" ],[ "尾款", <TailField key={s.id} service={s} /> ]]} />
     <div className="section-pad actions"><button className="btn" onClick={() => open("调整课时",<TeachingEditor old={s} />)}>调整课时</button>
@@ -142,24 +140,29 @@ export function TeachingDetail({ st, s }: { st: Student; s: Service }) {
 export function TeachingWorkbench() {
   const { w, go, open } = useSite();
   const [phase,setPhase] = useState("progress"), [q,setQ] = useState("");
+  const [teacher, setTeacher] = useState("");
   const names = useMemo(() => new Map(w.students.map(st => [st.id, st.name])), [w.students]);
   const teaching = useMemo(() => w.services.filter(s => s.serviceType === "teaching"), [w.services]);
   const all = useMemo(() => teaching.filter(s => s.phase === phase)
     .map(s => {
       const t = s.teaching!;
-      const latest = t.lessons.reduce<Lesson | undefined>((best, l) => !l.voided && (!best || l.date >= best.date) ? l : best, undefined);
-      return { s, name: names.get(s.studentId) || "", balance: teachingBalance(t), latest };
+      const lessons = lessonsOf(s);
+      const teachers = [...new Set(lessons.map(l => l.teacher?.trim()).filter(Boolean))];
+      return { s, name: names.get(s.studentId) || "", balance: teachingBalance(t), latest: lessons[0], teachers };
     }).sort((a,b) => b.s.updatedAt.localeCompare(a.s.updatedAt)), [teaching, names, phase]);
   const term = useDeferredValue(q).trim();
-  const rows = useMemo(() => term ? all.filter(r => r.name.includes(term)) : all, [all, term]);
+  const options = useMemo(() => [...new Set(all.flatMap(row => row.teachers))].sort((a,b)=>a.localeCompare(b,"zh-CN")), [all]);
+  const rows = useMemo(() => all.filter(r => (!term || r.name.includes(term)) &&
+    (!teacher || (teacher === "missing" ? !r.teachers.length : r.teachers.includes(teacher.slice(2))))), [all, term, teacher]);
   const preview = usePreview({
     rows, id: row => row.s.id, heading: "授课详情",
-    describe: ({s, name, balance, latest}) => {
+    describe: ({s, name, balance, latest, teachers}) => {
       const lessons = (s.teaching?.lessons || []).filter(l => !l.voided).sort((a,b) => b.date.localeCompare(a.date));
       return {
         title: name, subtitle: serviceLabel(s, w.catalogs), badge: servicePhaseLabel(s),
         tabs: [
           { label: "课时概况", body: <><PreviewFacts values={[
+            ["授课老师", teachers.join("、") || "未登记"],
             ["总课时", balance.total], ["已授课时", balance.used], ["剩余课时", balance.remaining], ["最近授课", latest?.date],
           ]} /><Note label="最近授课总结">{latest?.body || "暂无总结"}</Note></> },
           { label: "授课记录", body: lessons.length ? <div className="peek-log">{lessons.map(l =>
@@ -172,22 +175,29 @@ export function TeachingWorkbench() {
   return <>
     <div className="workbench-categories" role="group" aria-label="授课服务分类">
       {[["progress","正在授课"],["completed","结束授课"]].map(([v,label]) =>
-        <button key={v} className="btn" aria-pressed={phase === v} onClick={() => setPhase(v)}>
+        <button key={v} className="btn" aria-pressed={phase === v} onClick={() => { setPhase(v); setTeacher(""); }}>
           {label} <strong>{teaching.filter(s => s.phase === v).length}</strong>
         </button>)}
     </div>
     <section className="panel list-panel" aria-labelledby="service-list-heading">
       <WorkbenchToolbar title="授课服务" count={rows.length + " 份"}>
         <SearchBox placeholder="筛选本分类学生姓名" value={q} change={setQ} />
+        <select className="compact teaching-teacher" aria-label="筛选授课老师" value={teacher} onChange={e=>setTeacher(e.target.value)}>
+          <option value="">全部授课老师</option>
+          <option value="missing">未登记授课老师</option>
+          {options.map(name=><option key={name} value={"t:"+name}>{name}</option>)}
+          {teacher.startsWith("t:") && !options.includes(teacher.slice(2)) && <option value={teacher}>{teacher.slice(2)}</option>}
+        </select>
         {preview.toggle}
         <button className="btn primary create-service" aria-haspopup="dialog" onClick={() => open("新建授课服务",<TeachingEditor />)}>
           <Plus size={17} />新建授课服务
         </button>
       </WorkbenchToolbar>
     {rows.length ? <div {...preview.frame}><div className="table-scroll"><table className="data-table teaching-list"><thead><tr>
-      {["学生姓名","总课时","已授课时","剩余课时","最近授课总结"].map(h=><th key={h}>{h}</th>)}</tr></thead>
-    <tbody>{rows.map(({s,name,balance,latest}) => { return <tr key={s.id} data-peek-key={s.id} tabIndex={0} className={preview.selected(s.id)}>
+      {["学生姓名","总课时","已授课时","剩余课时","授课老师","最近授课总结"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+    <tbody>{rows.map(({s,name,balance,latest,teachers}) => { return <tr key={s.id} data-peek-key={s.id} tabIndex={0} className={preview.selected(s.id)}>
       <td><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{name}</button></td>
       <td>{balance.total} 课时</td><td>{balance.used} 课时</td><td>{balance.remaining} 课时</td>
-      <td><LatestLessonSummary key={latest?.id} body={latest?.body} /></td></tr>; })}</tbody></table></div>{preview.panel}</div> : <Empty title={q ? "没有匹配的学生" : "暂无" + (phase==="progress"?"正在授课":"结束授课") + "的服务"} />}</section></>;
+      <td>{teachers.join("、") || "未登记"}</td>
+      <td><LatestLessonSummary key={latest?.id} body={latest?.body} /></td></tr>; })}</tbody></table></div>{preview.panel}</div> : <Empty title={q || teacher ? "没有匹配的学生" : "暂无" + (phase==="progress"?"正在授课":"结束授课") + "的服务"} />}</section></>;
 }

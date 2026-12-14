@@ -1,5 +1,6 @@
 "use client";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createElement } from 'react'
 import { Density } from "./Density";
 import {
   ChartColumn,
@@ -385,7 +386,7 @@ export default function Site() {
   }
   if (checking && !user) return <div role="status" className="desk-loading">正在打开工作台</div>;
   if ((!user || !site) && usesTyai())
-    return <Empty title={error || "正在前往 TYAI 登录"} action={<a className="btn" href="/">返回 TYAI 工作台</a>} />;
+    return <Empty title={error || "正在前往 TYAI 登录"} action={<a className="btn" href="/?view=workspace">返回 TYAI 工作台</a>} />;
   if (!user || !site)
     return <Login canSetup={canSetup} refresh={access} accessError={error} />;
   const [page, id, child, selectedServiceId] = (blockedOrderRoute ? "services" : route).split("/"),
@@ -466,7 +467,7 @@ export default function Site() {
             <div className="ty-account__tools" role="group" aria-label="账号操作">
               {inPortal ? (
                 <>
-                  <a className="ty-account__action" href="/" aria-label="返回 TYAI 工作台" title="返回 TYAI 工作台">
+                  <a className="ty-account__action" href="/?view=workspace" aria-label="返回 TYAI 工作台" title="返回 TYAI 工作台">
                     <span className="ty-account__icon" data-icon="home" aria-hidden="true" />工作台
                   </a>
                   <a className="ty-account__action" href="/account" aria-label="个人账号" title="个人账号">
@@ -485,7 +486,7 @@ export default function Site() {
           </section>
         </aside>
         <div className="shell-body" inert={menu}>
-          <header className="ty-profile-bar"><span><LayoutDashboard size={16} />集团工作台<ChevronRight size={13} />S-Profile<ChevronRight size={13} /><b>{adminImports ? "管理后台" : page === "student" ? "学生详情" : nav.find(n => n.key === active)?.name || "工作台"}</b></span><Density key={user.id} account={user.id} /><span><CalendarDays size={15} />{new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" })}</span></header>
+          <header className="ty-profile-bar"><span><LayoutDashboard size={16} />集团工作台<ChevronRight size={13} />{createElement('tyai-module', null, 'S-Profile')}<ChevronRight size={13} /><b>{adminImports ? "管理后台" : page === "student" ? "学生详情" : nav.find(n => n.key === active)?.name || "工作台"}</b></span><Density key={user.id} account={user.id} canAdjust={user.role === "admin"} /><span><CalendarDays size={15} />{new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" })}</span></header>
           <main className="workspace-main">
             <button
               ref={navToggle}

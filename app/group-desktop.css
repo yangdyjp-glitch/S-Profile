@@ -387,19 +387,23 @@
   .ty-profile .list-panel .data-table td { height: 46px; }
   .ty-profile .list-panel .data-table th { height: 40px; padding-block: 6px; }
   .ty-profile .list-panel .services-table :is(.contract-col,.choice-col,.status-target-col) { height: 27px; }
-  .ty-profile .list-panel .services-table { min-width: 1000px; }
+  .ty-profile .list-panel .services-table { min-width: 1200px; }
   .ty-profile .services-table .status-target-col { width: 158px; }
   .ty-profile .services-table .status-target-sort,
   .ty-profile .services-table .column-controls,
   .ty-profile .services-table .table-sort { gap: 1px; }
-  .ty-profile .services-table .status-target-cell .cell-edit > span {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 2px 7px;
-  }
-  .ty-profile .services-table .status-target-cell small { display: inline; font-size: .94em; }
-  .ty-profile .services-table .major-col { width: 9%; }
+  .ty-profile .services-table .status-target-cell .cell-edit > span { display:grid; gap:1px; line-height:1.36; }
+  .ty-profile .services-table .status-target-cell small { display:block; font-size:.92em; }
+  .ty-profile .services-table .major-col { width:12.5em; }
+  .ty-profile .services-table .major-text { display:block; white-space:nowrap; overflow:auto; scrollbar-width:thin; }
+  .ty-profile .services-table .channel-col { width:8em; }
+  .ty-profile .services-table .channel-cell { line-height:1.4; }
+  .ty-profile .teaching-list th:first-child {width:14%}
+  .ty-profile .teaching-list th:is(:nth-child(2),:nth-child(3),:nth-child(4)) {width:11%}
+  .ty-profile .teaching-list th:nth-child(5){width:16%}
+  .ty-profile .teaching-teacher {max-width:13em}
+  .ty-profile .profile-head-title .service-switch {white-space:nowrap;flex:none;font:500 14px/1.35 var(--font-sans, sans-serif)}
+  .ty-profile .list-panel .services-table.with-closures { min-width:1280px; }
   .ty-profile .services-table .contract-col { width: 6.8ic; }
   .ty-profile .services-table .risk-col { width: 5.6ic; }
   .ty-profile .services-table .progress-sort-col { width: 93px; }
@@ -408,13 +412,13 @@
   .ty-profile .services-table .updated-col { width: 60px; }
   .ty-profile .services-table :is(.row-name,.cell-edit,.cell-choice) { font-size: inherit; }
   .ty-profile .services-table .cell-edit:not(:hover,:focus-visible) .two-lines { color: #263f54; }
-  .ty-profile .list-panel .services-table[data-phase=applying] { min-width: 850px; }
+  .ty-profile .list-panel .services-table[data-phase=applying] { min-width: 1010px; }
 }
 
 @media (min-width: 901px) and (max-width: 1439px) {
   .ty-profile .list-panel .services-table :is(th,td) { font-size: 13px; }
   .ty-profile .services-table .status-target-col { width: 151px; }
-  .ty-profile .services-table .major-col { width: 8.5%; }
+  .ty-profile .services-table .major-col { width: 11.5em; }
   .ty-profile .services-table .progress-sort-col { width: 88px; }
   .ty-profile .services-table .contract-col { width: 6.5ic; }
 }

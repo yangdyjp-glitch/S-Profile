@@ -88,12 +88,14 @@ export function PageHead({
   scope,
   subtitle,
   actions,
+  switcher,
 }: {
   title: string;
   count?: string;
   scope?: string;
   subtitle?: string;
   actions?: React.ReactNode;
+  switcher?: React.ReactNode;
 }) {
   return (
     <header className="page-head">
@@ -102,6 +104,7 @@ export function PageHead({
           <h1>{title}</h1>
           {count && <strong role="status">{count}</strong>}
           {scope && <span>{scope}</span>}
+          {switcher}
         </div>
         {subtitle && <p>{subtitle}</p>}
       </div>
@@ -418,10 +421,11 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
             <small>{targets}</small>
           </>)}
         </td>
-        <td>{fieldButton("major", s.major || "专业待补", "two-lines")}</td>
+        <td>{fieldButton("major", s.major || "专业待补", "major-text")}</td>
         <td>
           {fieldButton("projects", projects.join("、") || "待补", "project-list", <ProjectNames names={projects} />)}
         </td>
+        <td className="channel-cell" title={nameOf(s.channel, "渠道待补")}>{nameOf(s.channel, "渠道待补")}</td>
         <WorkbenchChoices group={group} service={s} student={st} staff={staff} actions={actions} draftProgress={progressChange?.value}
           setDraftProgress={(value) => setProgressChange(value ? { service: s, value } : null)} />
         {result && (
@@ -448,7 +452,7 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
       </tr>
       {progressChange && showsWorkbenchProgress(group) && (
         <tr className="progress-status-row">
-          <td colSpan={10}>
+          <td colSpan={11}>
             <section className="progress-status-editor" aria-label={st.name + "的申请进度与学生状况"}>
               <strong>申请进度改为「{progressChange.value}」，请确认学生状况</strong>
               <ServiceEditor key={progressChange.value} old={progressChange.service}
@@ -562,7 +566,7 @@ export function Workbench({
           { label: "服务概况", body: <>
             <Facts values={[
               ["状态 / 目标期", [s.status, ...s.targets].filter(Boolean).join(" · ")], ["专业", s.major],
-              ["合同项目", project], ["教务", cat(s.teacher)], ["学管", cat(st.manager)], ["潜在风险", s.risk || "暂无风险"],
+              ["合同项目", project], ["渠道", cat(s.channel)], ["教务", cat(s.teacher)], ["学管", cat(st.manager)], ["潜在风险", s.risk || "暂无风险"],
             ]} />
             <Note label="最新跟进">{log?.body || "暂无记录"}</Note>
           </> },
@@ -678,6 +682,9 @@ export function Workbench({
                   </th>
                   <th scope="col" className="major-col">专业</th>
                   <th scope="col" className="contract-col" aria-sort={directionFor("project")}>{columnHeading("project")}</th>
+                  <th scope="col" className="channel-col"><span className="column-controls">渠道
+                    <ColumnFilterPicker field="channel" value={f.channel} options={columnOptions.channel} change={value => set("channel", value)} />
+                  </span></th>
                   {workbenchChoiceFields(f.phase).map(({ key, label }) => key === "risk" ? (
                     <th key={key} scope="col" className="choice-col risk-col">{label}</th>
                   ) : (
