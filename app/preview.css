@@ -86,8 +86,8 @@
 .ty-profile .peek-frame .students-table td:first-child .row-name { display:inline-block; vertical-align:middle; }
 .ty-profile .ty-profile-bar .ty-density { margin-left:auto; }
 @media(min-width:901px) {
-  .ty-profile .list-panel .peek-frame:has(.teaching-list) { max-height:calc(100dvh - 248px); }
-  .ty-profile .list-panel .peek-frame:has(.workbench-orders) { max-height:calc(100dvh - 315px); }
+  .ty-profile .list-panel .peek-frame:has(.teaching-list) { max-height:calc(100dvh - 210px); }
+  .ty-profile .list-panel .peek-frame:has(.workbench-orders) { max-height:calc(100dvh - 277px); }
   .ty-profile .list-panel .peek-frame:has(.teaching-list,.workbench-orders) :is(.peek-panel,.table-scroll) { max-height:inherit; }
   .ty-profile .peek-frame :is(.teaching-list,.workbench-orders) thead { position:sticky; top:0; z-index:2; }
   .ty-profile .peek-frame .workbench-orders { min-width:970px; }

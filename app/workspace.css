@@ -78,7 +78,16 @@ dialog.dialog .segmented .selected,dialog.dialog .btn.primary:hover { background
   .ty-profile .service-summary-row > :is(h2,.current-service-heading) { border-right: 1px solid var(--line); align-self: stretch; padding-right: 12px; }
 }
 @media (min-width: 901px) {
-  .ty-profile .workspace-main:not(:has(>.workspace-tools)) { padding-top: 18px; }
+  .ty-profile { --desk-bar-height: 48px; }
+  .ty-profile .ty-profile-bar { min-height: var(--desk-bar-height); }
+  .ty-profile .workspace-main:not(:has(>.workspace-tools)) { padding-top: 12px; }
+  .ty-profile .workspace-main .page-head { min-height: 44px; margin-bottom: 10px; row-gap: 6px; }
+  .ty-profile .page-head .profile-head-copy p { margin-top: 2px; }
+  .ty-profile .workspace-main .toolbar:is(.catalog-toolbar,.rewards-toolbar),
+  .ty-profile .workspace-main .ty-archive .toolbar { min-height: 52px; padding-block: 7px; }
+  .ty-profile .stats-page { row-gap: 10px; }
+  .ty-profile .stats-page > .page-head { margin-bottom: 0; }
+  .ty-profile .stats-page > .roster-heading { min-height: 44px; row-gap: 6px; }
   .ty-profile .handoff-form { display:grid; grid-template-columns: minmax(230px,1fr) minmax(320px,2fr); gap: 18px; }
   .ty-profile .handoff-form > :not(label) { grid-column: 1 / -1; }
   .ty-profile .handoff-form label { min-width: 0; }

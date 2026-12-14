@@ -170,7 +170,7 @@
 }
 
 .ty-profile .workspace-main:has(>.phase-grid) {
-  height: calc(100dvh - 62px);
+  height: calc(100dvh - var(--desk-bar-height, 62px));
 }
 
 .ty-profile .page-head {
@@ -340,11 +340,11 @@
 
 @media (min-width: 901px) {
   .ty-profile .workspace-main:has(> .workspace-tools) {
-    padding-block: 18px 14px;
+    padding-block: 10px 14px;
   }
   .ty-profile .workspace-tools {
     justify-content: space-between;
-    margin-bottom: 10px;
+    margin-bottom: 6px;
     min-height: 36px;
   }
   .ty-profile .workspace-tools .segmented button {
@@ -358,6 +358,7 @@
     color: var(--deep);
   }
   .ty-profile .global-student-search input { min-height: 36px; }
+  .ty-profile :is(.phase-grid, .workbench-categories) { margin-bottom: 6px; }
   .ty-profile .phase-card { border-color: var(--line); box-shadow: none; }
   .ty-profile .phase-card:is(.selected,:hover) { border-color: var(--primary); }
   .ty-profile .phase-card.selected .phase-label { color: var(--deep); font-weight: 650; }
@@ -365,7 +366,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    padding: 10px 16px;
+    padding: 6px 16px;
     gap: 9px;
   }
   .ty-profile .workbench-title { margin-right: auto; }
