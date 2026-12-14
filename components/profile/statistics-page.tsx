@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef } from "react";
-import { ArrowLeft, ChevronRight } from "lucide-react";
+import { ArrowLeft, ChevronRight, ListFilter, UserRound } from "lucide-react";
 import { phases, roles, type Catalog } from "../../lib/profile/model";
 import { statisticsScopes, studentStatistics, targetCombination, type Metric, type StaffRole, type StatisticsScope } from "../../lib/profile/statistics";
 import { compareStudentNames } from "../../lib/profile/student-list";
@@ -24,27 +24,36 @@ function StaffSwitch({ label, role, change }: { label: string; role: StaffRole; 
 }
 
 type StatisticsReport = ReturnType<typeof studentStatistics>;
-function RosterTitle({ report, metric, scope, role }: {
-  report: StatisticsReport; metric: Metric; scope: StatisticsScope; role: StaffRole;
+type StaffRow = StatisticsReport["staff"][number];
+function RosterFilters({ report, person, metric, scope, role }: {
+  report: StatisticsReport; person: StaffRow; metric: Metric; scope: StatisticsScope; role: StaffRole;
 }) {
-  const {go}=useSite();
-  const person=report.staff.find(row=>row.total===metric||[...row.phases.values(),...row.projects.values()].includes(metric));
-  if(!person)return <>{metric.title} · 学生名单</>;
-  const phase=report.phaseColumns.find(p=>person.phases.get(p)===metric);
-  const project=report.projects.find(p=>person.projects.get(p.id)===metric);
-  const choose=(next: Metric)=>go(`statistics/${scope}/${role}/${next.key}`);
-  const corresponding=(row: StatisticsReport["staff"][number])=>project ? row.projects.get(project.id)! : phase ? row.phases.get(phase)! : row.total;
-  return <span className="roster-title">
-    <select aria-label={"切换"+roles[role]+"老师"} value={metric.key} onChange={e=>choose(report.metrics.get(e.target.value)!)}>
-      {report.staff.map(row=>{const dest=corresponding(row);return <option key={dest.key} value={dest.key}>{row.name}</option>})}
-    </select>
-    <select aria-label="切换服务状态" value={metric.key} onChange={e=>choose(report.metrics.get(e.target.value)!)}>
-      {project && <option value={metric.key}>{project.name}</option>}
-      <option value={person.total.key}>全部状态</option>
-      {report.phaseColumns.map(p=>{const m=person.phases.get(p)!;return <option key={p} value={m.key}>{phases[p]}</option>})}
-    </select>
-    学生名单
-  </span>;
+  const { go } = useSite();
+  const phase = report.phaseColumns.find(p => person.phases.get(p) === metric);
+  const project = report.projects.find(p => person.projects.get(p.id) === metric);
+  const choose = (key: string) => go(`statistics/${scope}/${role}/${key}`);
+  const corresponding = (row: StaffRow) =>
+    project ? row.projects.get(project.id)! : phase ? row.phases.get(phase)! : row.total;
+  return (
+    <div className="roster-filters" role="group" aria-label="名单筛选">
+      <label>
+        <span><UserRound size={16} aria-hidden="true" />{roles[role]}</span>
+        <select aria-label={"切换" + roles[role] + "老师"} title={person.name} value={metric.key}
+          onChange={e => choose(e.target.value)}>
+          {report.staff.map(row => <option key={row.id} value={corresponding(row).key}>{row.name}</option>)}
+        </select>
+      </label>
+      <label>
+        <span><ListFilter size={16} aria-hidden="true" />{project ? "项目" : "状态"}</span>
+        <select aria-label="切换服务状态" title={project?.name ?? (phase ? phases[phase] : "全部状态")}
+          value={metric.key} onChange={e => choose(e.target.value)}>
+          {project && <option value={metric.key}>{project.name}</option>}
+          <option value={person.total.key}>全部状态</option>
+          {report.phaseColumns.map(p => <option key={p} value={person.phases.get(p)!.key}>{phases[p]}</option>)}
+        </select>
+      </label>
+    </div>
+  );
 }
 
 function StudentRoster({ metric, scope, role, page, path, catalogs, report }: {
@@ -52,23 +61,29 @@ function StudentRoster({ metric, scope, role, page, path, catalogs, report }: {
 }) {
   const { go } = useSite();
   const heading = useRef<HTMLHeadingElement>(null);
+  const person = report.staff.find(row => row.total === metric ||
+    [...row.phases.values(), ...row.projects.values()].includes(metric));
   const members = useMemo(() => [...metric.members.values()].sort((a, b) =>
     compareStudentNames(a.student.name, b.student.name) || a.student.id.localeCompare(b.student.id)), [metric]);
   const projects = useMemo(() => new Map(catalogs.filter((c) => c.kind === "project").map((c) => [c.id, c.name])), [catalogs]);
   const pageSize = 24;
   const current = Math.max(1, Math.min(page, Math.ceil(members.length / pageSize)));
-  useEffect(() => { heading.current?.focus(); heading.current?.scrollIntoView({ block: "start" }); }, [path, current]);
+  useEffect(() => {
+    // Keep keyboard focus on the active picker when switching staff or status.
+    if (heading.current?.closest("header")?.contains(document.activeElement)) return;
+    heading.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }, [path, current]);
   return (
     <div className="stats-page">
-      <header className="page-head">
-        <div className="profile-head-copy">
-          <div className="profile-head-title">
-            <h1 tabIndex={-1} ref={heading}><RosterTitle report={report} metric={metric} scope={scope} role={role} /></h1>
-            <strong>{members.length} 人</strong>
-            <span>{statisticsScopes[scope]} · {roles[role]}视图</span>
-          </div>
+      <header className="roster-heading">
+        <div className="roster-identity">
+          <h1 tabIndex={-1} ref={heading}>{!person && metric.title + " · "}学生名单</h1>
+          <strong aria-live="polite" aria-atomic="true">{members.length} <small>人</small></strong>
+          <span>{statisticsScopes[scope]} · {roles[role]}视图</span>
         </div>
-        <a className="btn" href={"#" + overviewPath(scope, role)}><ArrowLeft size={16} />返回数据统计</a>
+        {person && <RosterFilters report={report} person={person} metric={metric} scope={scope} role={role} />}
+        <a className="roster-back" href={"#" + overviewPath(scope, role)}><ArrowLeft size={16} aria-hidden="true" />返回数据统计</a>
       </header>
       <section className="panel stats-roster" aria-label="学生名单">
         {members.length ? (
