@@ -112,6 +112,20 @@ try {
   const history = payrollList(rows, "", "legacy", "all");
   assert.equal(history.rows.length, 2); assert(!history.statusCounts.has("pending"));
   assert.equal(payrollList(rows, "", "", "2026-12").monthCounts.get("2026-12"), 1);
+  // One service can pay both roles in different months or even in different years.
+  const annual = payrollList(rows, "", "", "2027");
+  assert.deepEqual([...annual.yearCounts].sort(), [["2026", 3], ["2027", 2]]);
+  assert.deepEqual(annual.rows.map(r => r.service.id).sort(), ["deferred", "partial"]);
+  assert.equal(annual.monthCounts.get("2027-01"), 2);
+  assert.equal(annual.monthCounts.get("2027-02"), 1);
+  assert.equal(annual.statusCounts.get("included"), 2);
+  assert.deepEqual(annual.rows.find(r => r.service.id === "partial").rewards.map(r => r.matches), [false, true]);
+  assert.deepEqual(annual.summary.map(group => group.people.map(([id, p]) => [id, p.count]).sort()), [[["t", 1]], [["m", 1], ["m2", 1]]]);
+  assert.deepEqual(payrollList(rows, "m2", "", "2026").rows, []);
+  assert.deepEqual([...payrollList(rows, "m2", "", "all").yearCounts], [["2027", 1]]);
+  assert.deepEqual([...payrollList(rows, "", "partial", "all").yearCounts], [["2026", 1]]);
+  assert.deepEqual([...payrollList(undatedRows, "", "", "all").yearCounts], [["2026", 1]]);
+  assert.deepEqual(payrollList(undatedRows, "", "", "2026").rows.map(row => row.service.id), ["mixed"]);
   assert.deepEqual(hist.rewards, {}); assert.equal(hist.performance, undefined);
   const { PerformanceActions, PerformanceEditor } = await server.ssrLoadModule("/components/profile/performance.tsx");
   const { SiteContext } = await server.ssrLoadModule("/components/profile/ui.tsx");

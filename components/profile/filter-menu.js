@@ -13,8 +13,10 @@ export function installFilterMenus(theme) {
     const title = select.dataset.filterMenu;
     const choices = Array.from(select.options).filter(o => !o.hidden && !o.closest("optgroup[hidden]"));
     const searchable = choices.length >= 9;
+    const period = select.dataset.filterLayout === "period";
     const showHeading = !searchable && select.closest(".column-filter");
     const panel = element("div", "ty-filter-pop");
+    if (period) panel.dataset.layout = "period";
     panel.dataset.theme = theme;
     panel.lang = "zh-CN";
     const search = searchable ? element("input", "ty-filter-search") : null;
@@ -124,13 +126,15 @@ export function installFilterMenus(theme) {
       const edge = 10, gap = 6;
       const below = innerHeight - r.bottom - edge - gap;
       const above = r.top - edge - gap;
-      const up = below < Math.min(352, choices.length * 36 + (searchable ? 66 : 30)) && above > below;
+      // Allow the year total and all twelve month counts to fit in one desktop view.
+      const needed = choices.length * (period ? 32 : 36) + (searchable ? 66 : 30);
+      const up = below < Math.min(period ? 480 : 352, needed) && above > below;
       const room = Math.max(100, up ? above : below);
-      const width = Math.min(innerWidth - 2 * edge, Math.max(r.width, searchable ? 252 : 218,
+      const width = Math.min(innerWidth - 2 * edge, Math.max(r.width, searchable || period ? 252 : 218,
         choices.some(o => (o.dataset.filterLabel || o.label).length > 16) ? 320 : 0));
       const left = r.left + width <= innerWidth - edge ? r.left : r.right - width;
       Object.assign(panel.style, {
-        width: width + "px", maxHeight: Math.min(room, 368) + "px",
+        width: width + "px", maxHeight: Math.min(room, period ? 480 : 368) + "px",
         left: Math.max(edge, Math.min(left, innerWidth - edge - width)) + "px",
         top: up ? "auto" : r.bottom + gap + "px",
         bottom: up ? innerHeight - r.top + gap + "px" : "auto",

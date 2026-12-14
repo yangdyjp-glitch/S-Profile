@@ -1387,8 +1387,27 @@ select[name="progress"] option {
 .table-sort:is(:hover, :focus-visible) {
   color: var(--primary);
 }
-.rewards-toolbar select {
-  width: auto;
+.rewards-toolbar > select {
+  width: 200px;
+}
+.rewards-toolbar .payroll-period {
+  display: grid;
+  grid-template-columns: auto minmax(0, 196px) minmax(0, 176px);
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.payroll-period > select {
+  width: 100%;
+}
+.ty-profile .rewards-toolbar .payroll-period select[data-filter-menu]:disabled {
+  color: var(--muted);
+  background-color: var(--paper);
+  border-color: var(--line);
+  box-shadow: none;
+  opacity: 1;
 }
 .result-performance, .payroll-summary {
   display: flex;

@@ -11,27 +11,46 @@ import { PageHead, PageNav, SearchBox } from "./workbench";
 const pageSize = 24;
 export default function RewardsPage() {
   const { w, go } = useSite();
-  const [search, setSearch] = useState(""), [month, setMonth] = useState("all"), [status, setStatus] = useState("");
+  const [search, setSearch] = useState(""), [period, setPeriod] = useState("all"), [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
   const all = useMemo(() => payrollRows(w), [w]);
-  const { rows, monthCounts, statusCounts, summary } = useMemo(() => payrollList(all, search, status, month), [all, search, status, month]);
+  const available = useMemo(() => payrollList(all, "", "", "all"), [all]);
+  const { rows, yearCounts, monthCounts, statusCounts, summary } = useMemo(
+    () => !search && !status && period === "all" ? available : payrollList(all, search, status, period),
+    [all, available, search, status, period],
+  );
   const current = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
-  // Always list actual booked months, even when the selected status has no payroll.
-  const available = useMemo(() => payrollList(all, "", "", "all").monthCounts, [all]);
-  const months = [...available.keys()].filter(k => k && k !== "all").sort().reverse();
-  const [resetNote,setResetNote] = useState("");
-  const selectMonth = (value:string) => {
-    let cleared="";
-    if(value && value!=="all" && !monthCounts.has(value)) {
-      const matchesSearch=payrollList(all,search,"",value).rows.length>0;
-      if(status) {setStatus(""); cleared="绩效状态";}
-      if(search && !matchesSearch) {setSearch(""); cleared=cleared?"绩效状态和搜索条件":"搜索条件";}
+  // Derive both controls from one period so switching years always clears the old month.
+  const year = period.slice(0, 4);
+  const hasYear = year.length === 4;
+  const years = [...available.yearCounts.keys()].sort().reverse();
+  const months = [...available.monthCounts.keys()].filter(key => key.startsWith(year + "-")).sort().reverse();
+  const [resetNote, setResetNote] = useState("");
+  const selectPeriod = (value: string) => {
+    const annual = value.length === 4;
+    let cleared = "";
+    if (value && value !== "all" && !(annual ? yearCounts : monthCounts).has(value)) {
+      const matchesSearch = payrollList(all, search, "", value).rows.length > 0;
+      if (status) { setStatus(""); cleared = "绩效状态"; }
+      if (search && !matchesSearch) { setSearch(""); cleared = cleared ? "绩效状态和搜索条件" : "搜索条件"; }
     }
-    setResetNote(cleared ? "该月没有符合原筛选的记录，已清除"+cleared+"。" : "");
-    setMonth(value);setPage(1);
+    setResetNote(cleared ? (annual ? "该年" : "该月") + "没有符合原筛选的记录，已清除" + cleared + "。" : "");
+    setPeriod(value);
+    setPage(1);
   };
-  const monthOption = (value: string) => <CountedFilterOption key={value} value={value} selected={month} reset="all"
-    label={value === "all" ? "全部工资年月" : value || "工资月未登记"} count={monthCounts.get(value) ?? 0} unit="份" />;
+  const periodOption = (value: string) => {
+    const annual = value.length === 4;
+    const label = annual ? value + "年" : Number(value.slice(5)) + "月";
+    const count = (annual ? yearCounts : monthCounts).get(value);
+    const total = (annual ? available.yearCounts : available.monthCounts).get(value);
+    // Keep booked periods accessible even when another filter would hide all of their records.
+    if (!count && total) return <option key={value} value={value}
+      data-filter-label={label + " · 清除冲突筛选"} data-filter-count={total + "份"}>
+      {label}（全部记录 {total} 份，清除冲突筛选）
+    </option>;
+    return <CountedFilterOption key={value} value={value} selected={annual ? year : period}
+      label={label} count={count ?? 0} unit="份" />;
+  };
   return <>
     <PageHead title="奖励结算" count={rows.length + " 份服务"} subtitle="申请服务结束后，由教务主管或管理员统一确认教务和学管的绩效。工资月默认按实际办理月份计算。" />
     <section className="panel" aria-label="奖励结算明细">
@@ -42,15 +61,27 @@ export default function RewardsPage() {
           {Object.entries(performanceLabels).filter(([k]) => k !== "ongoing").map(([k, label]) =>
             <CountedFilterOption key={k} value={k} selected={status} label={label} count={statusCounts.get(k) ?? 0} unit="份" />)}
         </select>
-        <select data-filter-menu="计入工资年月" aria-label="按计入工资年月筛选" value={month} onChange={e => selectMonth(e.target.value)}>
-          {monthOption("all")}{monthOption("")}{month && month !== "all" && !available.has(month) && monthOption(month)}
-          {months.map(value=>monthCounts.has(value) ? monthOption(value) :
-            <option key={value} value={value}>{value}（全部记录 {available.get(value)} 份，清除冲突筛选）</option>)}
-        </select>
+        <div className="payroll-period" role="group" aria-label="工资年月">
+          <span>工资年月</span>
+          <select data-filter-menu="工资年份" data-filter-layout="period" aria-label="按工资年份筛选" value={year} onChange={e => selectPeriod(e.target.value)}>
+            <CountedFilterOption value="all" selected={year} reset="all" label="全部年份" count={monthCounts.get("all") ?? 0} unit="份" />
+            <CountedFilterOption value="" selected={year} reset="all" label="工资月未登记" count={monthCounts.get("") ?? 0} unit="份" />
+            {hasYear && !available.yearCounts.has(year) && periodOption(year)}
+            {years.map(periodOption)}
+          </select>
+          <select data-filter-menu="工资月份" data-filter-layout="period" aria-label="按工资月份筛选" disabled={!hasYear}
+            value={period} onChange={e => selectPeriod(e.target.value)}>
+            {!hasYear ? <option value={year}>{year === "all" ? "请先选择年份" : "未登记月份"}</option> : <>
+              <CountedFilterOption value={year} selected={period} reset={year} label="全部月份" count={yearCounts.get(year) ?? 0} unit="份" />
+              {period !== year && !available.monthCounts.has(period) && periodOption(period)}
+              {months.map(periodOption)}
+            </>}
+          </select>
+        </div>
       </div>
       {resetNote && <p className="section-pad subtle" role="status">{resetNote}</p>}
-      {summary.some(group => group.people.length > 0) && <section className="payroll-summary" aria-label="当月绩效汇总">
-        <strong>{month} 工资汇总</strong>
+      {summary.some(group => group.people.length > 0) && <section className="payroll-summary" aria-label={period === year ? "全年绩效汇总" : "当月绩效汇总"}>
+        <strong>{period === year ? year + "年" : period} 工资汇总</strong>
         {summary.filter(group => group.people.length > 0).map(({ role, people }) => <div key={role}>
           <b>{roles[role]}</b>　{people.map(([, p]) => p.name + " " + p.count + " 份").join("、")}</div>)}
       </section>}
@@ -70,7 +101,7 @@ export default function RewardsPage() {
           <td><PerformanceBadge s={row.service} /><PerformanceActions s={row.service} /></td>
         </tr>)}</tbody>
       </table></div> : <Empty title={all.length ? "没有符合条件的绩效记录" : "暂无需要办理的绩效"}>
-        {search || status || month !== "all" ? <button className="link" onClick={() => { setResetNote(""); setSearch(""); setStatus(""); setMonth("all"); setPage(1); }}>清除筛选</button>
+        {search || status || period !== "all" ? <button className="link" onClick={() => { setResetNote(""); setSearch(""); setStatus(""); setPeriod("all"); setPage(1); }}>清除筛选</button>
           : "办理结案后，会在这里列出待确认的服务。"}</Empty>}
       <PageNav page={current} total={rows.length} size={pageSize} change={setPage} />
     </section>

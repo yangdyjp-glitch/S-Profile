@@ -81,6 +81,10 @@ select[data-filter-menu]:disabled { cursor: not-allowed; }
   cursor: pointer;
 }
 .ty-filter-text { overflow-wrap: anywhere; }
+.ty-filter-pop[data-layout="period"] .ty-filter-item {
+  min-height: 32px;
+  padding-block: 5px;
+}
 .ty-filter-count {
   font-size: 12px;
   color: var(--menu-muted);

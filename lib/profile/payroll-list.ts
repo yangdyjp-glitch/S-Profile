@@ -22,28 +22,37 @@ export function payrollRows(w: Workspace) {
   }).sort((a, b) => order[a.status] - order[b.status] || byName(a.studentName, b.studentName) || a.service.id.localeCompare(b.service.id));
 }
 
-export function payrollList(all: ReturnType<typeof payrollRows>, search: string, status: string, month: string) {
-  const term = search.trim().toLowerCase(), monthCounts = new Map<string, number>(), statusCounts = new Map<string, number>();
+// A period can be all records, an unregistered month (""), YYYY or YYYY-MM.
+export function payrollList(all: ReturnType<typeof payrollRows>, search: string, status: string, period: string) {
+  const term = search.trim().toLowerCase();
+  const yearCounts = new Map<string, number>(), monthCounts = new Map<string, number>(), statusCounts = new Map<string, number>();
   const count = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
   const rows = all.flatMap(row => {
-    const studentMatches = row.studentName.toLowerCase().includes(term), periods = new Set<string>();
+    const studentMatches = row.studentName.toLowerCase().includes(term);
+    // Teacher and manager can be paid in different months for the same service.
+    const years = new Set<string>(), months = new Set<string>();
     const rewards = row.rewards.map(reward => {
       const nameMatches = studentMatches || reward.name.toLowerCase().includes(term);
+      const year = reward.registered ? reward.month?.slice(0, 4) : undefined;
       if (nameMatches) {
-        periods.add("all");
-        if (reward.month !== null && !reward.undated) periods.add(reward.month);
+        months.add("all");
+        if (reward.month !== null && !reward.undated) months.add(reward.month);
+        if (year) years.add(year);
       }
-      return { ...reward, matches: nameMatches && (month === "all" || (!reward.undated && reward.month === month)) };
+      return { ...reward, matches: nameMatches && (period === "all" || year === period || (!reward.undated && reward.month === period)) };
     });
     const matchesStatus = !status || row.status === status;
-    if (matchesStatus) for (const period of periods) count(monthCounts, period);
-    if (!periods.has(month)) return [];
+    if (matchesStatus) {
+      for (const year of years) count(yearCounts, year);
+      for (const month of months) count(monthCounts, month);
+    }
+    if (!rewards.some(reward => reward.matches)) return [];
     count(statusCounts, ""); count(statusCounts, row.status);
     return matchesStatus ? [{ ...row, rewards }] : [];
   });
   const summary = rewardRoles.map(role => {
     const people = new Map<string, { name: string; count: number }>();
-    if (month && month !== "all") for (const row of rows) {
+    if (period && period !== "all") for (const row of rows) {
       const reward = row.rewards.find(r => r.role === role && r.matches && r.registered);
       if (!reward) continue;
       const person = people.get(reward.recipient) ?? { name: reward.name || "名称待核", count: 0 };
@@ -51,5 +60,5 @@ export function payrollList(all: ReturnType<typeof payrollRows>, search: string,
     }
     return { role, people: [...people.entries()].sort(([, a], [, b]) => byName(a.name, b.name)) };
   });
-  return { rows, monthCounts, statusCounts, summary };
+  return { rows, yearCounts, monthCounts, statusCounts, summary };
 }
