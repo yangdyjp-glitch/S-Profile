@@ -14,11 +14,13 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
     await owner.query("INSERT INTO crm.profile_service_tail_payments VALUES($1,'pending')", [service.id]);
     await owner.query(`
       CREATE FUNCTION crm.profile_account_active(text) RETURNS boolean LANGUAGE sql AS $$ SELECT $1 = '1' $$;
-      CREATE VIEW crm.profile_sync_orders(order_no,category,service_ids,signed_day,teaching_units,student_name,product,order_status) AS VALUES
-        ('A','申请',ARRAY[]::text[],'2026-01-01',NULL::integer,'甲','硕士','IN_SERVICE'),
-        ('T','授课',ARRAY[]::text[],'2026-02-01',1,'单课时订单验收','数学','IN_SERVICE'),
-        ('L','申请',ARRAY['linked'],'2026-01-01',NULL::integer,'乙','硕士','IN_SERVICE'),
-        ('R','申请',ARRAY[]::text[],'2026-01-01',NULL::integer,'乙','硕士','REFUNDED');
+      INSERT INTO sprofile.catalogs(id,kind,name_key,data,version,updated_at)
+        VALUES ('bound','channel','学管机构改名','{"name":"学管机构改名","kind":"channel","active":true,"crmChannelNo":"QDTEST"}',1,'2026-01-01');
+      CREATE VIEW crm.profile_sync_orders(order_no,category,service_ids,signed_day,teaching_units,student_name,product,order_status,channel,channel_no) AS VALUES
+        ('A','申请',ARRAY[]::text[],'2026-01-01',NULL::integer,'甲','硕士','IN_SERVICE','个人渠道',NULL::text),
+        ('T','授课',ARRAY[]::text[],'2026-02-01',1,'单课时订单验收','数学','IN_SERVICE','CRM 机构改名','QDTEST'),
+        ('L','申请',ARRAY['linked'],'2026-01-01',NULL::integer,'乙','硕士','IN_SERVICE','CRM 机构改名','QDTEST'),
+        ('R','申请',ARRAY[]::text[],'2026-01-01',NULL::integer,'乙','硕士','REFUNDED','',NULL::text);
       CREATE FUNCTION crm.attach_profile_service(text,text,boolean,text) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;
       GRANT USAGE ON SCHEMA crm TO sprofile_test_app;
       GRANT SELECT ON crm.profile_sync_orders TO sprofile_test_app`);
@@ -78,9 +80,12 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
       if (active && role === "user") {
         const draft = { student: { name: "单课时订单验收" }, service: { serviceType: "teaching" } };
         await call("crm-orders/T/teaching-service", 409, { ...draft, service: { ...draft.service, totalUnits: 2 } });
+        const mismatch = await call("crm-orders/T/teaching-service", 409, { ...draft, service: { ...draft.service, channel: "other" } });
+        assert.equal(mismatch.field, "channel");
         const created = await call("crm-orders/T/teaching-service", 200, draft);
         const course = await call("services/" + created.id, 200);
         assert.equal(course.teaching.totalMinutes, 60);
+        assert.equal(course.channel, "bound");
       }
       if (!page) {
         await call("crm-orders/L?available=application", 403);
@@ -91,6 +96,22 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
     const fixture = new pg.Client({connectionString:ownerUrl});
     await fixture.connect();
     try {
+      await fixture.query(`
+        INSERT INTO sprofile.services(id,student_id,data,version,updated_at)
+        SELECT 'linked',student_id,'{"channel":"","missing":["channel","major"],"projects":[]}',1,'2026-01-01'
+          FROM sprofile.crm_service_directory LIMIT 1;
+      `);
+      const sync = "SELECT sprofile.apply_order_channel($1,'linked','测试')";
+      await fixture.query(sync, ["T"]); // Cannot change an unrelated service.
+      const read = async () => (await fixture.query("SELECT version,data::jsonb AS body FROM sprofile.services WHERE id='linked'")).rows[0];
+      assert.equal((await read()).version,1);
+      await fixture.query(sync, ["L"]);
+      await fixture.query(sync, ["L"]);
+      assert.deepEqual(await read(), {version:2,body:{channel:"bound",missing:["major"],projects:[]}});
+      assert.equal((await fixture.query("SELECT count(*)::int AS n FROM sprofile.revisions WHERE entity_id='linked' AND after::jsonb->>'channel'='bound'")).rows[0].n,1);
+      await fixture.query("UPDATE sprofile.services SET data='{\"channel\":\"other\",\"projects\":[]}' WHERE id='linked'");
+      await assert.rejects(fixture.query(sync, ["L"]), /渠道不一致/);
+      assert.equal((await read()).body.channel, "other");
       await fixture.query("DROP TABLE crm.profile_service_tail_payments");
       const failed = await api(new Request("http://127.0.0.1/api/tail-payments"), env, false,
         { member: {id:"test-user",name:"测试",username:"test",role:"user"}, crmLocalId:"2" });

@@ -254,6 +254,8 @@ export function durationLabel(minutes: number) {
 export const servicePhaseLabel = (s: Service) => s.serviceType === "teaching"
   ? s.phase === "completed" ? "结束授课" : "正在授课" : phases[s.phase];
 export interface Catalog extends Row {
+  /** Stable CRM third-party number, independent of display name and self-acquisition IDs. */
+  crmChannelNo?: string;
   kind: Kind;
   name: string;
   active: boolean;

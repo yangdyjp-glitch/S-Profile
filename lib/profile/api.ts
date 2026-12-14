@@ -323,7 +323,7 @@ export async function api(
               throw new Problem(409, "CRM 签约课时已变化，请刷新订单后重新建档", "totalUnits");
             payload = input.service ? { ...input, service: { ...service, totalUnits: units } } : { ...input, totalUnits: units };
           }
-          const plan = await business(db, actor, method, importType ? ["services"] : p, payload);
+          const plan = await business(db, actor, method, importType ? ["services"] : p, payload, order);
           if (order) plan.sql.push(attachCrmOrder(db, order, plan.result.id, actor.name, importType ?? "create"));
           return plan;
         },

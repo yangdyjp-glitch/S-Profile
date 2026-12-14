@@ -2,7 +2,7 @@
 
 import { Facts, Note, usePreview } from "./Preview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { closedOrder, orderIdentity, studentNameKey, type OrderPage, type OrderTab, type CrmOrder } from "../../lib/profile/crm-orders";
+import { closedOrder, orderChannel, orderIdentity, studentNameKey, type OrderPage, type OrderTab, type CrmOrder } from "../../lib/profile/crm-orders";
 import { serviceIdentity, type Service } from "../../lib/profile/model";
 import { usesTyai } from "../../lib/profile/portal";
 import { ServiceEditor } from "./editors";
@@ -11,6 +11,9 @@ import { Empty, ErrorBox, FormShell, request, Select, studentPath, useSite, useV
 import { PageNav, SearchBox, WorkbenchToolbar } from "./workbench";
 
 function LinkOrder({ order, choices, after }: { order: CrmOrder; choices: [Service,string][]; after: () => void }) {
+  const { w } = useSite();
+  const channelId = orderChannel(order,w.catalogs);
+  const channel = w.catalogs.find(c => c.id === channelId);
   const b = useValues({ serviceId: "" });
   const selection = choices.find(([s])=>s.id===b.v.serviceId);
   return <FormShell submit="确认关联" after={after} save={(_,key,write) =>
@@ -22,6 +25,10 @@ function LinkOrder({ order, choices, after }: { order: CrmOrder; choices: [Servi
     <div className="actions">
       <p>签约订单　{[order.order_no,order.student_name,order.product,order.channel,order.signed_day,order.teaching_units && order.teaching_units+" 课时"].filter(Boolean).join(" · ")}</p>
       <p>接收服务　{selection?.[1] || "请先选择服务"}</p>
+      {channel && <p>学管渠道　{channel.name}
+        {selection && !selection[0].channel && "（关联时自动补齐）"}
+        {selection?.[0].channel && selection[0].channel !== channel.id && "（与所选服务不一致，请先核对）"}
+      </p>}
     </div>
   </FormShell>;
 }
@@ -111,10 +118,13 @@ export function CrmOrders({ no }: { no?: string }) {
     rows: list, id: o => o.order_no, heading: "签约订单",
     describe: o => {
       const linked = [...new Set(o.service_ids)].map(id => index.byId.get(id)).filter((s): s is Service => !!s);
+      const channelId = orderChannel(o,w.catalogs);
+      const institution = w.catalogs.find(c => c.id === channelId)?.name;
       return {
         title:o.student_name, subtitle:o.order_no, badge:o.category,
         tabs:[{label:"订单概况", body:<>
           <Facts values={[["签约日期",o.signed_day],["签约产品",o.product],["签约渠道",o.channel],["签约课时",o.teaching_units]]} />
+          {institution && <Note label="对应学管渠道">{institution}</Note>}
           <Note label="关联服务">{linked.length ? linked.map(s => <div key={s.id}><button className="link" type="button"
             onClick={() => go(studentPath(s.studentId,s.id))}>{serviceIdentity(s,w.catalogs,w.services)}</button></div>) :
             o.service_ids.length ? "关联服务当前不可见" : closedOrder(o) ? "不可关联" : "待关联"}</Note>

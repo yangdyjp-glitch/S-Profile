@@ -7,6 +7,7 @@ export interface CrmOrder {
   product: string;
   category: string;
   channel: string;
+  channel_no?: string | null;
   signed_day: string;
   service_ids: string[];
   teaching_units?: number | null;
@@ -15,7 +16,7 @@ export interface CrmOrder {
   reason?: string;
 }
 export function orderIdentity(o: CrmOrder) {
-  return JSON.stringify([o.student_name,o.product,o.channel,o.signed_day,o.teaching_units,o.service_ids,o.order_status]);
+  return JSON.stringify([o.student_name,o.product,o.channel,o.channel_no,o.signed_day,o.teaching_units,o.service_ids,o.order_status]);
 }
 export function closedOrder(order: CrmOrder) {
   return order.order_status === "REFUNDED" || order.order_status === "CANCELLED";
@@ -80,6 +81,12 @@ const channelNames: Record<string, string> = {
   "一嘉一 · 昭延（南宁）": "广西昭延", "一嘉一 · 言叶桥（深圳）": "深圳言叶桥",
 };
 export function orderChannel(order: CrmOrder, catalogs: Catalog[]) {
+  if (order.channel_no) {
+    const bound = catalogs.find(c => c.kind === "channel" && c.crmChannelNo === order.channel_no && !c.deleted);
+    return bound?.active ? bound.id : "";
+  }
+  // Self-acquisition channels have no third-party number. Older projections had no such field.
+  if (order.channel_no === null || !order.channel) return "";
   const name = channelNames[order.channel] ?? order.channel;
   return catalogs.find(c => c.kind === "channel" && c.active && !c.deleted && c.name === name)?.id || "";
 }

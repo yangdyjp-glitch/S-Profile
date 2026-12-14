@@ -41,6 +41,7 @@ import {
 import { all, bump, catalogItem, entryService, expect, meta, one, record, serviceEditContext, type Input } from "./store";
 import { editTeaching, teachingHours } from "./teaching";
 import { consumePendingInstitution, editInstitution } from "./institution-store";
+import { orderChannel, type CrmOrder } from "./crm-orders";
 import type { TailEvent } from "./tail-payment";
 import { startPerformanceReview } from "./performance";
 import { handlePerformance } from "./performance-store";
@@ -190,6 +191,7 @@ export async function business(
   method: string,
   p: string[],
   input: Input,
+  order?: CrmOrder,
 ): Promise<Plan> {
   const [section, key, child, arg] = p;
   let sql: D1PreparedStatement[] = [];
@@ -270,6 +272,12 @@ export async function business(
       closures: [],
       rewards: {},
     };
+    if (order?.channel_no) {
+      const mapped = orderChannel(order, list);
+      if (mapped && s.channel && s.channel !== mapped)
+        throw new Problem(409, "签约机构与 CRM 渠道不一致，请核对渠道后再建档", "channel");
+      if (mapped) s.channel = mapped;
+    }
     if (existing) sql.push(...consumePendingInstitution(db, actor, st, s, list));
     if (teaching) {
       if (input.phase && input.phase !== "progress") fail("phase", "新建授课服务从正在授课开始");
