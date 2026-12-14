@@ -1256,7 +1256,7 @@ select[name="progress"] option {
 }
 .services-table .project-list {
   display: block;
-  text-align: center;
+  text-align: left;
 }
 .services-table .project-list > span {
   display: inline-block;
