@@ -9,7 +9,8 @@ export function CountedFilterOption({ value, label, count, selected, reset = "",
   if (unavailable && value !== selected) return null;
   // A search, edit or category change can empty the current selection. Keep its
   // value in the controlled select so the user can see and clear the active filter.
-  return <option value={value} hidden={unavailable} disabled={unavailable} data-project-level={level}>
+  return <option value={value} hidden={unavailable} disabled={unavailable}
+    data-project-level={level} data-filter-label={label} data-filter-count={count > 0 ? count + (unit ?? "") : undefined}>
     {filterOptionLabel(label, count, unit)}
   </option>;
 }

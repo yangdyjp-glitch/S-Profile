@@ -631,7 +631,7 @@ export default function ImportPage() {
         <section className="panel">
           <div className="toolbar">
             <Field label="工作簿批次">
-              <select
+              <select data-filter-menu="工作簿批次"
                 value={chosen}
                 onChange={(e) => {
                   setChosen(e.target.value);

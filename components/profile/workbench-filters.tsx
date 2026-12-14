@@ -51,7 +51,7 @@ function HeaderFilter({ label, value, selected, change, children }: {
   return (
     <label className={"column-filter" + (value ? " applied" : "")} title={value && selected ? label + " · " + selected : label}>
       <Funnel aria-hidden="true" size={13} />
-      <select aria-label={label} value={value} onChange={e => change(e.target.value)}>
+      <select data-filter-menu={label.replace(/^筛选/, "")} aria-label={label} value={value} onChange={e => change(e.target.value)}>
         {children}
       </select>
     </label>

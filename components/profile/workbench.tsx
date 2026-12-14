@@ -634,6 +634,7 @@ export function Workbench({
             {filters.map(k => (
               <Field label={filterColumns[k].label} key={k}>
                 <select
+                  data-filter-menu={filterColumns[k].label}
                   name={k}
                   value={f[k]}
                   onChange={(e) => set(k, e.target.value)}

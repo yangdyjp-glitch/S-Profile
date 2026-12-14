@@ -37,12 +37,12 @@ export default function RewardsPage() {
     <section className="panel" aria-label="奖励结算明细">
       <div className="toolbar rewards-toolbar">
         <SearchBox placeholder="搜索学生姓名或奖励归属人" value={search} change={v => { setResetNote(""); setSearch(v); setPage(1); }} />
-        <select aria-label="按绩效状态筛选" value={status} onChange={e => { setResetNote(""); setStatus(e.target.value); setPage(1); }}>
+        <select data-filter-menu="绩效状态" aria-label="按绩效状态筛选" value={status} onChange={e => { setResetNote(""); setStatus(e.target.value); setPage(1); }}>
           <CountedFilterOption value="" selected={status} label="全部绩效状态" count={statusCounts.get("") ?? 0} unit="份" />
           {Object.entries(performanceLabels).filter(([k]) => k !== "ongoing").map(([k, label]) =>
             <CountedFilterOption key={k} value={k} selected={status} label={label} count={statusCounts.get(k) ?? 0} unit="份" />)}
         </select>
-        <select aria-label="按计入工资年月筛选" value={month} onChange={e => selectMonth(e.target.value)}>
+        <select data-filter-menu="计入工资年月" aria-label="按计入工资年月筛选" value={month} onChange={e => selectMonth(e.target.value)}>
           {monthOption("all")}{monthOption("")}{month && month !== "all" && !available.has(month) && monthOption(month)}
           {months.map(value=>monthCounts.has(value) ? monthOption(value) :
             <option key={value} value={value}>{value}（全部记录 {available.get(value)} 份，清除冲突筛选）</option>)}

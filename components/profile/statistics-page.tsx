@@ -38,14 +38,14 @@ function RosterFilters({ report, person, metric, scope, role }: {
     <div className="roster-filters" role="group" aria-label="名单筛选">
       <label>
         <span><UserRound size={16} aria-hidden="true" />{roles[role]}</span>
-        <select aria-label={"切换" + roles[role] + "老师"} title={person.name} value={metric.key}
+        <select data-filter-menu={roles[role] + "老师"} aria-label={"切换" + roles[role] + "老师"} title={person.name} value={metric.key}
           onChange={e => choose(e.target.value)}>
           {report.staff.map(row => <option key={row.id} value={corresponding(row).key}>{row.name}</option>)}
         </select>
       </label>
       <label>
         <span><ListFilter size={16} aria-hidden="true" />{project ? "项目" : "状态"}</span>
-        <select aria-label="切换服务状态" title={project?.name ?? (phase ? phases[phase] : "全部状态")}
+        <select data-filter-menu={project ? "项目或服务状态" : "服务状态"} aria-label="切换服务状态" title={project?.name ?? (phase ? phases[phase] : "全部状态")}
           value={metric.key} onChange={e => choose(e.target.value)}>
           {project && <option value={metric.key}>{project.name}</option>}
           <option value={person.total.key}>全部状态</option>

@@ -102,6 +102,7 @@ function Timeline({
       nested={nested}
       action={
         <select
+          data-filter-menu={title + "年月"}
           className="compact"
           aria-label={"按" + title + "年月筛选"}
           value={filter}
@@ -296,7 +297,7 @@ function HistoryPanel({ studentId, serviceId }: { studentId: string; serviceId?:
           {serviceId && (
             <label className="history-scope">
               历史范围
-              <select className="compact" value={scope} onChange={(e) => setScope(e.target.value)}>
+              <select data-filter-menu="历史范围" className="compact" value={scope} onChange={(e) => setScope(e.target.value)}>
                 <option value="student">该生全部记录</option>
                 <option value="service">仅当前服务</option>
               </select>
@@ -511,7 +512,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
   const switcher = (choices.length > 1 || (choices.length > 0 && !s)) && (
     <label className="btn service-switch">
       <span aria-hidden="true">切换服务</span><ChevronDown size={14} aria-hidden="true" />
-      <select aria-label="切换服务" value={selectedId || ""} onChange={e => go(studentPath(id, e.target.value))}>
+      <select data-filter-menu="切换服务" aria-label="切换服务" value={selectedId || ""} onChange={e => go(studentPath(id, e.target.value))}>
         {!s && <option value="" disabled>请选择该生的服务</option>}
         {choices.map(({ service, label }) => <option key={service.id} value={service.id}>{label}</option>)}
       </select>

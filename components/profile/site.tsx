@@ -2,6 +2,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createElement } from 'react'
 import { Density } from "./Density";
+import { installFilterMenus } from "./filter-menu.js";
+import "./filter-menu.css";
 import {
   ChartColumn,
   CalendarDays,
@@ -71,6 +73,7 @@ const managementNav = [
 ];
 const nav = [...businessNav, ...managementNav];
 export default function Site() {
+  useEffect(() => installFilterMenus("profile"), []);
   const [user, setUser] = useState<Account | null>(null),
     [canSetup, setCan] = useState(false),
     [canManageAccounts, setCanManageAccounts] = useState(false),

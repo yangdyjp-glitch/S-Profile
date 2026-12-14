@@ -182,7 +182,7 @@ export function TeachingWorkbench() {
     <section className="panel list-panel" aria-labelledby="service-list-heading">
       <WorkbenchToolbar title="授课服务" count={rows.length + " 份"}>
         <SearchBox placeholder="筛选本分类学生姓名" value={q} change={setQ} />
-        <select className="compact teaching-teacher" aria-label="筛选授课老师" value={teacher} onChange={e=>setTeacher(e.target.value)}>
+        <select data-filter-menu="授课老师" className="compact teaching-teacher" aria-label="筛选授课老师" value={teacher} onChange={e=>setTeacher(e.target.value)}>
           <option value="">全部授课老师</option>
           <option value="missing">未登记授课老师</option>
           {options.map(name=><option key={name} value={"t:"+name}>{name}</option>)}
