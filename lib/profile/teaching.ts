@@ -54,7 +54,9 @@ export function editTeaching(s: Service, path: string[], method: string, input: 
   const creating = !key && method === "POST" && path.length === 3;
   if (!creating && !voiding && !(prior && method === "PATCH" && path.length === 4)) fail("lesson", "课次操作无效");
   if (creating && s.phase !== "progress") fail("phase", "请先恢复授课再登记新课次");
-  const lesson: Lesson = prior ? { ...prior } : { id: id("LS"), date: tokyoDay(), body: "", teacher: actor.name, minutes: 0, voided: false };
+  const lesson: Lesson = prior ? { ...prior } : {
+    id: id("LS"), date: tokyoDay(), body: "", teacherId: actor.id, teacher: actor.name, minutes: 0, voided: false,
+  };
   if (voiding) lesson.voided = true;
   else {
     lesson.date = string(input.date ?? lesson.date);

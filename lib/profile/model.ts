@@ -227,6 +227,7 @@ export interface Lesson {
   updatedAt?: string;
   date: string;
   minutes: number;
+  teacherId?: string;
   teacher: string;
   body: string;
   voided: boolean;

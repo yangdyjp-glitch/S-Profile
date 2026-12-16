@@ -10,6 +10,7 @@ import {
   workspaceQueries,
 } from "./store";
 import { Problem, stamp } from "./validation";
+import { showLessonNames, teacherDirectory, type Teacher } from "./lesson-names";
 export interface ExportData extends Workspace {
   at: string;
   scope: "full" | "filtered";
@@ -32,8 +33,10 @@ export async function exportData(
       db.prepare("SELECT * FROM imports ORDER BY at"),
       db.prepare(`SELECT * FROM sources WHERE (student_id IS NULL OR student_id NOT IN (SELECT student_id FROM deleted_students)) AND ${visibleServiceReference} ORDER BY batch_id,sheet,row`),
     );
+  queries.push(teacherDirectory(db));
   const rows = await db.batch<Record<string, unknown>>(queries),
     w = unpackWorkspace(rows);
+  showLessonNames(w.services, rows[queries.length - 1].results as Teacher[]);
   const data: ExportData = {
     ...w,
     at: stamp(),

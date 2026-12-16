@@ -18,6 +18,7 @@ import {
   upload,
 } from "./imports";
 import { exportData } from "./exports";
+import { resolveLessonNames } from "./lesson-names";
 import { minutesPerCourseUnit, type Account, type Catalog, type Service } from "./model";
 import { activeServiceGuard, all, catalogItem, commit, history, isUniqueViolation, one, snapshot, workspaceUpdate, type Input } from "./store";
 import { changeStudentVisibility, recycleBin, requireStudentDeletion } from "./student-recycle";
@@ -289,9 +290,13 @@ export async function api(
         const items = await all<Catalog>(db, "catalogs", "WHERE kind=?", [key]);
         return json(items.filter((c) => !c.deleted));
       }
+      if (section === "services") {
+        const services = key ? [await one<Service>(db, "services", key)] : await all<Service>(db, "services");
+        await resolveLessonNames(db, services);
+        return json(key ? services[0] : services);
+      }
       if (
         section === "students" ||
-        section === "services" ||
         section === "applications" ||
         section === "entries"
       )

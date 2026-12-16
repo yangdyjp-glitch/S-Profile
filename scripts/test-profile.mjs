@@ -497,6 +497,12 @@ async function run() {
         assert.equal(member.isAcademicSupervisor, role.includes("academic_supervisor"));
       }
       await assert.rejects(profileIdentity(db, { kind: "user", local: staff.id, role: "unknown" }), { status: 403 });
+      const binding = {kind:"provision",phase:"apply",sub:randomUUID(),role:"user",login:"qa.teacher",name:"qa.teacher"};
+      const {id}=await profileIdentity(db,binding);
+      await profileIdentity(db,{...binding,local:id,name:"授课老师甲"});
+      const teacher=await profileIdentity(db,{kind:"user",role:"user",local:id});
+      assert.equal(teacher.username,binding.login);
+      assert.equal(teacher.name,"授课老师甲");
     });
   }
   await call(perfPath, "PUT", { ...include, recipients: { teacher: before.teacher } }, { status: 422 });
@@ -1059,11 +1065,14 @@ async function run() {
   const course = await call(coursePath);
   assert.equal(course.teaching.lessons.length,1);
   assert.equal(course.teaching.lessons[0].teacher,(await call("access")).user.name);
+  assert.equal(course.teaching.lessons[0].teacherId,ownerAccess.id);
   assert.equal(course.teaching.lessons[0].updatedAt,course.updatedAt);
   const lessonPath = coursePath+"/lessons/"+course.teaching.lessons[0].id;
   await call(lessonPath,"PATCH",{minutes:200,expectedVersion:2},{status:422});
-  await call(lessonPath,"PATCH",{minutes:60,body:"本节更正",expectedVersion:2});
+  await call(lessonPath,"PATCH",{minutes:60,body:"本节更正",expectedVersion:2},{cookie:renewed});
   const correctedCourse = await call(coursePath);
+  assert.equal(correctedCourse.teaching.lessons[0].teacherId,ownerAccess.id);
+  assert.equal(correctedCourse.teaching.lessons[0].teacher,ownerAccess.name);
   assert.equal(correctedCourse.teaching.lessons[0].updatedAt,correctedCourse.updatedAt);
   await call(coursePath+"/actions/pause","POST",{expectedVersion:3},{status:422});
   await call(coursePath+"/actions/finish-teaching","POST",{expectedVersion:3});
@@ -1074,6 +1083,39 @@ async function run() {
   const finalCourse = await call(coursePath);
   assert.equal(finalCourse.teaching.lessons[0].voided,true);
   assert.equal(finalCourse.phase,"progress");
+  if (railway) {
+    // Reproduce old lessons which saved only the login, alongside another
+    // teacher's lesson. Neither the old source record nor the audit log changes.
+    const original = (await call("access", "GET", undefined, {cookie:renewed})).user;
+    const mixed = await call("services","POST",{student:{name:"授课人显示验收"},service:{serviceType:"teaching",totalUnits:5}});
+    const path = "services/"+mixed.id;
+    await call(path+"/lessons","POST",lessonBody,{cookie:renewed});
+    await runtime.withTestDatabase(async db => {
+      const row=await db.prepare("SELECT data FROM services WHERE id=?").bind(mixed.id).first();
+      const data=JSON.parse(row.data);
+      const first=data.teaching.lessons[0];
+      delete first.teacherId;
+      first.teacher=original.username;
+      await db.prepare("UPDATE services SET data=? WHERE id=?").bind(JSON.stringify(data),mixed.id).run();
+    });
+    const cursor=(await call("workspace?sync=1")).cursor;
+    const saved=await call(path+"/lessons","POST",{...lessonBody,expectedVersion:2},{headers:syncHeaders(cursor)});
+    const check = services => {
+      const found=services.find(row=>row.id===mixed.id);
+      assert.deepEqual(found.teaching.lessons.map(l=>l.teacher),[original.name,ownerAccess.name]);
+      assert.deepEqual(found.teaching.lessons.map(l=>l.minutes),[45,45]);
+    };
+    check(saved.workspace.data.services);
+    check((await call("workspace?since="+cursor)).data.services);
+    check((await call("access?workspace=1")).workspace.data.services);
+    check([(await call(path))]);
+    check(await call("services"));
+    check((await call("exports","POST",{scope:"full"})).services);
+    await runtime.withTestDatabase(async db=>{
+      const row=await db.prepare("SELECT data FROM services WHERE id=?").bind(mixed.id).first();
+      assert.equal(JSON.parse(row.data).teaching.lessons[0].teacher,original.username);
+    });
+  }
   const unitCourse = await call("services", "POST", { student: { name: "小数课时验收" },
     service: { serviceType: "teaching", totalUnits: 1, openingUnits: 0.01 } });
   const unitPath = "services/" + unitCourse.id;

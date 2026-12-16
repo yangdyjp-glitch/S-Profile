@@ -1,6 +1,15 @@
 import { profileAccess, profileRoles } from '../lib/profile/account-access.mjs';
 const fields='id,username AS login,name,role,banned';
 const issue=(status,message)=>Object.assign(new Error(message),{status});
+// Some old local accounts used the login as the display name. Only adopt
+// a verified platform name for such placeholders, preserving local names.
+function memberName(row,claim) {
+  const current=row.name?.trim()||'';
+  const login=row.login?.trim().toLowerCase();
+  const supplied=typeof claim.name==='string'?claim.name.trim():'';
+  if(current&&current.toLowerCase()!==login)return current;
+  return supplied&&supplied.toLowerCase()!==claim.login?.toLowerCase()?supplied:current;
+}
 export async function profileIdentity(db,claim) {
   if(!claim)throw issue(403,'需要 TYAI 授权');
   if(claim.kind==='directory'){
@@ -32,9 +41,14 @@ export async function profileIdentity(db,claim) {
       await db.prepare('INSERT INTO "user"(id,name,email,email_verified,username,display_username,role,banned,created_at,updated_at) VALUES(?,?,?,0,?,?,?,0,?,?) ON CONFLICT(id) DO NOTHING')
         .bind(id,claim.name,claim.sub+'@tyai.invalid',claim.login,claim.login,access.role,at,at).run();
     }
-    if(claim.phase==='apply')await db.prepare('UPDATE "user" SET role=?,updated_at=? WHERE id=?').bind(access.role,Date.now(),id).run();
+    if(claim.phase==='apply'){
+      row??=await get();
+      if(!row||Number(row.banned))throw issue(409,'站内账号不可用');
+      await db.prepare('UPDATE "user" SET role=?,name=?,updated_at=? WHERE id=?')
+        .bind(access.role,memberName(row,claim),Date.now(),id).run();
+    }
     return {id};
   }
   if(claim.kind!=='user'||!row||Number(row.banned))throw issue(403,'站内账号不可用');
-  return {id:row.id,name:row.name,username:row.login,...access};
+  return {id:row.id,name:memberName(row,claim),username:row.login,...access};
 }

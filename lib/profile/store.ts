@@ -10,6 +10,7 @@ import type {
   Workspace,
 } from "./model";
 import { identity } from "./model";
+import { resolveLessonNames, showLessonNames, teacherDirectory, type Teacher } from "./lesson-names";
 import { cleanStoredEntry } from "./entry-text.mjs";
 import type { WorkspaceUpdate } from "./sync";
 import { Problem, stamp } from "./validation";
@@ -143,15 +144,17 @@ const snapshotSql = `SELECT NULL AS entity,NULL AS id,NULL AS data,NULL AS versi
   UNION ALL SELECT entity,id,data,version,updated_at,NULL
   FROM (${tables.map((table) => selectEntities(table)).join(" UNION ALL ")}) AS workspace_rows`;
 async function fullWorkspace(db: D1Database): Promise<WorkspaceUpdate> {
-  const { results } = await db.prepare(snapshotSql).all<
-    (SqlRow & { entity: Table }) | { entity: null; cursor: number }
-  >();
+  const [{ results }, teachers] = await Promise.all([
+    db.prepare(snapshotSql).all<(SqlRow & { entity: Table }) | { entity: null; cursor: number }>(),
+    teacherDirectory(db).all<Teacher>(),
+  ]);
   const data: Workspace = { students: [], services: [], applications: [], entries: [], catalogs: [] };
   let cursor = 0;
   for (const row of results) {
     if (row.entity === null) cursor = Number(row.cursor);
     else data[row.entity].push(unpack(row, row.entity));
   }
+  showLessonNames(data.services, teachers.results);
   return { full: true, cursor, data };
 }
 const deltaLimit = 250;
@@ -182,6 +185,7 @@ export async function workspaceUpdate(
       }
       const data: Workspace = { students: [], services: [], applications: [], entries: [], catalogs: [] };
       for (const row of latest.values()) data[row.entity].push(entityData(row.entity, row.after));
+      await resolveLessonNames(db, data.services);
       return { cursor, full: false, data };
     }
   }
