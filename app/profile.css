@@ -1057,6 +1057,7 @@ summary:hover {
   --choice-padding: 0.1875rem;
   min-width: 70rem;
 }
+.services-table .performance-col { width: 10.5rem; }
 .services-table .tail-col { width: 7.5rem; }
 .tag.tail-tag { display: inline-block; white-space: normal; }
 .tail-tag[data-tail="received"] { --tag-bg: #e2f3e9; --tag-ink: #176442; }
@@ -1415,7 +1416,7 @@ select[name="progress"] option {
   flex-wrap: wrap;
   gap: 4px 10px;
 }
-.result-performance, .performance-actions:not(:empty) { margin-top: 4px; }
+.performance-actions:not(:empty) { margin-top: 4px; }
 .performance-actions:empty { display: none; }
 .payroll-summary {
   padding: 10px 16px;

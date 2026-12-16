@@ -440,7 +440,12 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
             ) : (
               <span className="tag">待补</span>
             )}
-            <div className="result-performance"><PerformanceBadge s={s} />
+          </td>
+        )}
+        {result && (
+          <td className="performance-col">
+            <div className="result-performance">
+              <PerformanceBadge s={s} />
               {group === "admitted" && s.phase !== "completed" && <button type="button" className="link"
                 onClick={() => open("完成服务 · " + st.name, <ActionEditor s={s} action="close" defaultKind="admission" />)}>完成服务</button>}
             </div>
@@ -693,6 +698,7 @@ export function Workbench({
                       aria-sort={directionFor(key)}>{columnHeading(key)}</th>
                   ))}
                   {resultColumn && <th scope="col" className="closure-col">{resultColumn}</th>}
+                  {resultColumn && <th scope="col" className="performance-col">工资计入情况</th>}
                   {resultColumn && <th scope="col" className="tail-col">尾款</th>}
                   <th scope="col">最新跟进</th>
                   <th scope="col" className="updated-col" aria-label="更新时间" aria-sort={directionFor("updated")}>{sortButton("updated", "更新")}</th>

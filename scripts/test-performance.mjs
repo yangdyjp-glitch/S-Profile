@@ -127,11 +127,18 @@ try {
   assert.deepEqual([...payrollList(undatedRows, "", "", "all").yearCounts], [["2026", 1]]);
   assert.deepEqual(payrollList(undatedRows, "", "", "2026").rows.map(row => row.service.id), ["mixed"]);
   assert.deepEqual(hist.rewards, {}); assert.equal(hist.performance, undefined);
-  const { PerformanceActions, PerformanceEditor } = await server.ssrLoadModule("/components/profile/performance.tsx");
+  const { PerformanceActions, PerformanceBadge, PerformanceEditor } = await server.ssrLoadModule("/components/profile/performance.tsx");
   const { SiteContext } = await server.ssrLoadModule("/components/profile/ui.tsx");
   const pending = service(); startPerformanceReview(pending, dec);
   const render = (component, s, user) => renderToStaticMarkup(h(SiteContext.Provider,
     { value: { user, w: { ...emptyWorkspace, catalogs } } }, h(component, { s })));
+  for (const [row, text] of [[sameMonth, "已计入 2026-12 工资"], [partEx, "部分计入 2026-09 工资"],
+    [deferred, "已计入工资"], [pending, "绩效待确认"], [undated, "绩效已结"]]) {
+    const badge = render(PerformanceBadge, row, actor);
+    assert.equal(performanceText(row), text);
+    assert.equal(badge.replace(/<[^>]+>/g, ""), text);
+    assert.equal(badge.includes("<time"), text.includes("-"));
+  }
   for (const role of ["user", "academic_supervisor", "admin", "admin_academic_supervisor"]) {
     const viewer = { ...actor, ...profileAccess(role) };
     assert.equal(viewer.canDeleteStudents, role !== "user");

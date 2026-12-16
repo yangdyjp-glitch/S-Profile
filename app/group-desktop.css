@@ -404,12 +404,9 @@
   .ty-profile .teaching-list th:nth-child(5){width:16%}
   .ty-profile .teaching-teacher {max-width:13em}
   .ty-profile .profile-head-title .service-switch {white-space:nowrap;flex:none;font:500 14px/1.35 var(--font-sans, sans-serif)}
-  .ty-profile .list-panel .services-table.with-closures { min-width:1280px; }
   .ty-profile .services-table .contract-col { width: 6.8ic; }
   .ty-profile .services-table .risk-col { width: 5.6ic; }
   .ty-profile .services-table .progress-sort-col { width: 93px; }
-  .ty-profile .services-table.with-closures .closure-col { width: 12%; }
-  .ty-profile .services-table.with-closures .tail-col { width: 115px; }
   .ty-profile .services-table .updated-col { width: 60px; }
   .ty-profile .services-table :is(.row-name,.cell-edit,.cell-choice) { font-size: inherit; }
   .ty-profile .services-table .cell-edit:not(:hover,:focus-visible) .two-lines { color: #263f54; }
@@ -422,4 +419,53 @@
   .ty-profile .services-table .major-col { width: 11.5em; }
   .ty-profile .services-table .progress-sort-col { width: 88px; }
   .ty-profile .services-table .contract-col { width: 6.5ic; }
+}
+
+/* Size result rows to the table viewport, including when the detail pane is open. */
+.ty-profile .table-scroll:has(> .services-table.with-closures) {
+  container: service-results / inline-size;
+}
+.ty-profile .list-panel .services-table.with-closures {
+  min-width: 978px;
+  --cell-inset: 6px;
+  --choice-text-width: 4.6ic;
+}
+.ty-profile .services-table.with-closures .status-target-col { width: calc(5ic + 2.8rem); }
+.ty-profile .services-table.with-closures .major-col { width: 8.5%; }
+.ty-profile .services-table.with-closures .major-text { white-space: normal; overflow: visible; }
+.ty-profile .services-table.with-closures .channel-col { width: 6.5em; }
+.ty-profile .services-table.with-closures .closure-col { width: 11.5%; }
+.ty-profile .services-table.with-closures .tail-col { width: 104px; }
+.ty-profile .with-closures :is([data-closure], .tail-tag, .admitted-schools .tag) { text-wrap: balance; }
+.ty-profile .result-performance time { display: inline-block; white-space: nowrap; }
+@container service-results (width < 1300px) {
+  .ty-profile .list-panel .services-table.with-closures {
+    --cell-inset: 4px;
+    --name-edit-width: 18px;
+    --name-edit-gap: 1px;
+    --choice-text-width: 4.1ic;
+  }
+  .ty-profile .list-panel .with-closures :is(th,td) { font-size: 13px; }
+  .ty-profile .services-table.with-closures .tag { font-size: 12.5px; padding-inline: 5px; }
+  .ty-profile .services-table.with-closures .major-col { width: 7%; }
+  .ty-profile .services-table.with-closures .contract-col { width: 6.6ic; }
+  .ty-profile .services-table.with-closures .channel-col { width: 5.8em; }
+  .ty-profile .services-table.with-closures .closure-col { width: 12%; }
+  .ty-profile .services-table.with-closures .performance-col { width: 152px; }
+  .ty-profile .services-table.with-closures .tail-col { width: 86px; }
+  .ty-profile .services-table.with-closures .updated-col { width: 54px; }
+}
+@container service-results (width < 1130px) {
+  .ty-profile .services-table.with-closures .closure-col { width: 11%; }
+  .ty-profile .services-table.with-closures .performance-col { width: 105px; }
+  .ty-profile .result-performance { gap: 2px; }
+  .ty-profile .result-performance .tag { word-break: keep-all; }
+}
+@container service-results (width < 1060px) {
+  .ty-profile .list-panel .services-table.with-closures th { font-size: 12px; }
+  .ty-profile .services-table.with-closures .tag { font-size: 12px; padding-inline: 4px; }
+  .ty-profile .services-table.with-closures .channel-col { width: 74px; }
+  .ty-profile .services-table.with-closures .performance-col { width: 98px; }
+  .ty-profile .services-table.with-closures .tail-col { width: 82px; }
+  .ty-profile .services-table.with-closures .updated-col { width: 50px; }
 }

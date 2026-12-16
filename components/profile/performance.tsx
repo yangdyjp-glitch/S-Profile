@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { catalogOptionLabel, closureKinds, currentClosure, labelOf, roles, tokyoDay, type Service } from "../../lib/profile/model";
-import { booked, handlingMonth, performanceStatus, performanceText, rewardRoles, settledWithoutMonth, unknownHistoricalRecipient, type RewardRole } from "../../lib/profile/performance";
+import { booked, handlingMonth, performanceStatus, performanceSummary, rewardRoles, settledWithoutMonth, unknownHistoricalRecipient, type RewardRole } from "../../lib/profile/performance";
 import { Dialog, Field, FormShell, useSite } from "./ui";
 
 export function PerformancePrompt({ s, dismiss }: { s: Service; dismiss: () => void }) {
@@ -11,9 +11,11 @@ export function PerformancePrompt({ s, dismiss }: { s: Service; dismiss: () => v
 }
 
 export function PerformanceBadge({ s }: { s: Service }) {
-  const status = performanceStatus(s);
+  const { status, label, month } = performanceSummary(s);
   const color = status === "included" || status === "partial" || status === "settled" ? "positive" : status === "pending" || status === "legacy" ? "amber" : "";
-  return <span className={"tag " + color}>{performanceText(s)}</span>;
+  return <span className={"tag " + color}>
+    {month ? <span>{label} <time dateTime={month}>{month} 工资</time></span> : label}
+  </span>;
 }
 
 export function PerformanceActions({ s }: { s: Service }) {

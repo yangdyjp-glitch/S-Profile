@@ -26,13 +26,17 @@ export function performanceStatus(s: Service): PerformanceStatus {
   if (s.phase === "completed" || rewardRoles.some(role => !!s.rewards[role])) return "legacy";
   return "ongoing";
 }
-export function performanceText(s: Service) {
+export function performanceSummary(s: Service) {
   const status = performanceStatus(s);
   if (status === "included" || status === "partial") {
     const months = [...new Set(rewardRoles.flatMap(role => booked(s.rewards[role]) ? [s.rewards[role]!.month] : []))];
-    if (months.length === 1) return (status === "partial" ? "部分计入 " : "已计入 ") + months[0] + " 工资";
+    if (months.length === 1) return { status, label: status === "partial" ? "部分计入" : "已计入", month: months[0] };
   }
-  return performanceLabels[status];
+  return { status, label: performanceLabels[status], month: "" };
+}
+export function performanceText(s: Service) {
+  const { label, month } = performanceSummary(s);
+  return month ? label + " " + month + " 工资" : label;
 }
 export function startPerformanceReview(s: Service, endedAt: string) {
   const status = performanceStatus(s);

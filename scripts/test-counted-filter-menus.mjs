@@ -66,6 +66,10 @@ try {
     assert(heading.includes('title="按目标时间升序排列"'));
     assert(heading.includes('aria-label="筛选目标时间"'));
     const hasStudentStatus = phase !== "admitted" && phase !== "completed";
+    const resultHeaders = Array.from(html.matchAll(/<th scope="col" class="(?:closure|performance|tail)-col">([^<]+)<\/th>/g), match => match[1]);
+    assert.deepEqual(resultHeaders, hasStudentStatus ? [] : [
+      phase === "admitted" ? "合格学校" : "结单情况", "工资计入情况", "尾款",
+    ]);
     assert.equal(heading.includes('title="按学生状况升序排列"'), hasStudentStatus);
     assert.equal(heading.includes('aria-label="筛选学生状况"'), hasStudentStatus);
     assert.equal(html.includes('aria-label="筛选申请进度"'), phase === "progress" || phase === "paused");
