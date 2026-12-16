@@ -68,9 +68,8 @@ dialog.dialog .segmented .selected,dialog.dialog .btn.primary:hover { background
 .ty-profile .service-summary-row .facts { row-gap: 10px; }
 .ty-profile .service-summary-row .facts dt { font-size:13px; margin-bottom:5px; color:var(--muted); }
 .ty-profile .service-summary-row .facts dd { font-size:14px; line-height: 1.6; }
-.ty-profile .current-service-heading { gap: 8px 10px; }
-.ty-profile .service-summary-row .stage-actions { align-self:center; }
-.ty-profile .service-summary-row .stage-actions button { min-height: 30px; }
+.ty-profile .service-overview .detail-summary { padding-block: 10px; row-gap: 8px; }
+.ty-profile .service-footer .facts dt, .ty-profile .service-footer .facts dd { margin: 0; }
 .ty-profile .handoff-form { padding: 22px; }
 .ty-profile .handoff-brief { white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px 18px; background:var(--tint); border-left:3px solid var(--primary); margin: 0; }
 .ty-profile .handoff-form strong { font-size: 18px; }

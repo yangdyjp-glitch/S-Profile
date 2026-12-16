@@ -87,6 +87,27 @@ try {
   await owner.getByText("2025-06 工资", { exact: true }).waitFor();
 
   await owner.goto("/#" + detail + "/service/" + applicationId);
+  const card = owner.getByRole("region", { name: "当前服务", exact: true });
+  await btn(card, "更正绩效").waitFor();
+  await btn(card, "刷新尾款").waitFor();
+  await owner.evaluate(() => document.fonts.ready);
+  for (const width of [1280, 1440]) {
+    await owner.setViewportSize({ width, height: 950 });
+    const layout = await card.evaluate(section => {
+      const bounds = section.getBoundingClientRect();
+      const divider = section.querySelector(".current-service-heading").getBoundingClientRect().right;
+      const controls = [...section.querySelectorAll("button")].map(button => button.getBoundingClientRect());
+      const fields = [...section.querySelectorAll("dt")].filter(label => label.textContent !== "尾款");
+      return {
+        fields: fields.map(label => label.textContent).sort(),
+        lines: new Set(fields.map(label => Math.round(label.getBoundingClientRect().top))).size,
+        clear: controls.every(box => box.left > divider && box.right < bounds.right && box.bottom < bounds.bottom),
+      };
+    });
+    assert.deepEqual(layout.fields, ["合同项目", "甲方渠道", "教务老师", "原合同入学目标", "当前入学目标", "绩效"].sort());
+    assert.equal(layout.lines, 1, "Service fields should share one desktop row");
+    assert(layout.clear, "Service buttons must clear the title divider and the card border");
+  }
   await btn(owner, "删除此申请服务").click();
   await form.getByText("这份服务有 0 条学校申请、0 条跟进。", { exact: false }).waitFor();
   await btn(form, "确认移入回收站").click();

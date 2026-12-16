@@ -423,7 +423,7 @@ function StageActions({ s }: { s: Service }) {
   return (
     <div className="stage-actions" role="group" aria-label="服务阶段操作">
       {ops.map((action) => (
-        <button type="button" key={action}
+        <button type="button" key={action} className={action === "apply" || action === "resume" ? "btn primary" : "btn"}
           onClick={() => open(actions[action], <ActionEditor s={s} action={action} />)}>
           {actions[action]}
         </button>
@@ -589,20 +589,25 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
           <div className="current-service-heading">
             <h2>当前服务</h2>
             {s && <span className={"stage-pill " + s.phase}>{phases[s.phase]}</span>}
-            {s && <DeleteServiceButton student={st} service={s} />}
           </div>
           {s && (
             <>
               <Facts values={[
                 editableFact("合同项目", { service: s, field: "projects" }),
                 editableFact("甲方渠道", { service: s, field: "channel" }),
-                ["尾款", <TailField key="tail" service={s} />],
-                ["绩效", <div key="performance"><PerformanceBadge s={s} /><PerformanceActions s={s} /></div>],
+                editableFact("教务老师", { service: s, field: "teacher" }),
                 editableFact("原合同入学目标", { service: s, field: "original" }),
                 editableFact("当前入学目标", { service: s, field: "targets" }),
-                editableFact("教务老师", { service: s, field: "teacher" }),
+                ["绩效", <PerformanceBadge key="performance" s={s} />],
               ]} />
-              <StageActions s={s} />
+              <div className="service-footer">
+                <Facts values={[["尾款", <TailField key="tail" service={s} />]]} />
+                <div className="service-operations">
+                  <PerformanceActions s={s} />
+                  <StageActions s={s} />
+                  <DeleteServiceButton student={st} service={s} />
+                </div>
+              </div>
             </>
           )}
           {!choices.length && <span className="subtle">暂无服务</span>}

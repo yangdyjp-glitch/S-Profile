@@ -1776,60 +1776,80 @@ select[name="progress"] option {
   row-gap: 12px;
   padding: 0;
 }
-.detail-summary > .facts {
-  display: contents;
-}
 .service-summary-row > :is(h2, .current-service-heading),
+.service-footer,
 .detail-summary > :is(.subtle, [role="status"]) {
   grid-column: 1 / -1;
 }
+.service-footer,
+.service-footer .facts > div,
+.service-footer .tail-field,
+.service-operations,
 .stage-actions {
-  display: grid;
-  width: fit-content;
-  min-width: min(4.75rem, 100%);
-  max-width: 100%;
-  overflow: hidden;
-  background: var(--tint);
-  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.service-footer .facts {
+  display: block;
+  padding: 0;
+  min-width: 0;
+}
+.service-footer .facts dd {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.service-footer .tail-field .link {
+  font-size: 13px;
+  min-height: 26px;
+}
+.service-operations { margin-inline-start: auto; }
+.service-operations .performance-actions {
+  margin: 0;
+  gap: 8px;
+}
+.stage-actions { gap: 8px; }
+.service-operations :is(.btn, .row-action) {
+  min-height: 30px;
+  padding: 3px 9px;
   border-radius: var(--control-radius);
+  font-size: 13px;
 }
-.stage-actions button {
-  min-height: 24px;
-  padding: 2px 9px;
+.service-operations .delete-student {
   border: 0;
-  background: transparent;
-  color: var(--deep);
-  font-size: 0.8125rem;
-  line-height: 1.3;
-  white-space: nowrap;
-}
-.stage-actions button + button {
-  border-top: 1px solid var(--line);
-}
-.stage-actions button:is(:hover, :focus-visible) {
-  background: var(--primary);
-  color: white;
-  outline-offset: -2px;
+  gap: 5px;
+  margin-inline-start: 6px;
+  padding-inline: 4px;
 }
 @container service-overview (min-width: 32rem) {
   .service-summary-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container service-overview (max-width: 50rem) {
+  .service-operations :is(.stage-actions button, .row-action) { padding-inline: 6px; }
+  .service-operations .delete-student { margin: 0; padding-inline: 0; }
+  .service-footer, .service-footer .facts > div, .service-footer .tail-field { column-gap: 7px; }
 }
 @container service-overview (min-width: 46rem) {
   .service-summary-row {
     grid-template-columns: repeat(6, minmax(0, 1fr));
     padding-block: 8px;
   }
-  .detail-summary > .facts { display: grid; grid-column: 1 / -2; }
-  .detail-summary { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .detail-summary > .stage-actions { grid-column: -2 / -1; }
+  /* Allow the payroll month to stay with its status when both are present. */
+  .detail-summary > .facts { grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(max-content, 1fr); }
 }
 @container service-overview (min-width: 60rem) {
   .service-summary-row { grid-template-columns: 9.5rem repeat(6, minmax(0, 1fr)); }
   .service-summary-row > :is(h2, .current-service-heading) { grid-area: 1 / 1; }
   .service-summary-row > .facts,
   .detail-summary > :is(.subtle, [role="status"]) { grid-area: 1 / 2 / auto / -1; }
-  .detail-summary > .facts { grid-column-end: -2; }
-  .service-summary-row.detail-summary { grid-template-columns: 9.5rem repeat(7, minmax(0, 1fr)); }
+  .current-service-heading {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+  }
+  .service-summary-row:has(> .service-footer) > .current-service-heading { grid-row: 1 / 3; }
+  .service-footer { grid-column: 2 / -1; }
 }
 .detail-history h2 button {
   display: flex;
@@ -2511,7 +2531,7 @@ select[name="progress"] option {
   }
 }
 @media (pointer: coarse) {
-  .row-action, .stage-actions button {
+  .row-action, .service-operations :is(.btn, .row-action) {
     min-height: 36px;
   }
 }
