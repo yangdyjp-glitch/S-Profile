@@ -504,6 +504,7 @@ export default function Site() {
             <ErrorBox message={error} />
             {loaded && servicePages.includes(page) && (
               <div className="workspace-tools">
+                {inPortal && <span className="service-desk-title">服务工作台</span>}
                 <nav aria-label="服务类型" className="segmented">
                   {[["services","申请服务"],["teaching","授课服务"],["crm-orders","CRM 签约订单"]]
                     .filter(([p]) => p !== "crm-orders" || canViewCrmOrders).map(([p,label]) =>
