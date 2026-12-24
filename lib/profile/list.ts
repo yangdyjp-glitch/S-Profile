@@ -1,8 +1,10 @@
 import {
   choices,
+  compareNewestEntry,
   currentClosure,
   phases,
   type Application,
+  type Entry,
   type Service,
   type Student,
   type Workspace,
@@ -33,8 +35,23 @@ export function workbenchGroup(service: Service, admissions: ReadonlyMap<string,
   return admissions.has(service.id) ? "admitted" : service.phase;
 }
 
+// Select by business date, then use that same entry's save time for display and sorting.
+export function latestEntries(entries: Entry[]) {
+  const index = new Map<string, Entry>();
+  for (const entry of entries) {
+    if (entry.voided || !entry.serviceId) continue;
+    const key = entry.serviceId + "|" + entry.kind, previous = index.get(key);
+    if (!previous || compareNewestEntry(entry, previous) < 0) index.set(key, entry);
+  }
+  return index;
+}
+
+export function workbenchEntry(s: Service, latest: ReadonlyMap<string, Entry>) {
+  return latest.get(s.id + (s.phase === "applying" ? "|application" : "|progress"));
+}
+
 export const serviceSortLabels = {
-  updated: "更新时间", name: "姓名", target: "目标时间", status: "学生状况",
+  updated: "跟进更新时间", name: "姓名", target: "目标时间", status: "学生状况",
   project: "合同项目", teacher: "教务", manager: "学管", progress: "申请进度",
 } as const;
 export const filterColumns = {
@@ -117,7 +134,7 @@ function choiceRank(value: string, order: readonly string[]) {
   const index = order.indexOf(value);
   return index < 0 ? value : index;
 }
-function sortValue(field: ServiceSortField, s: Service, student: Student, names: Map<string, string>): string | number {
+function sortValue(field: ServiceSortField, s: Service, student: Student, names: Map<string, string>, latest: ReadonlyMap<string, Entry>): string | number {
   switch (field) {
     case "name": return student.name;
     case "status": return choiceRank(s.status, statuses);
@@ -127,7 +144,7 @@ function sortValue(field: ServiceSortField, s: Service, student: Student, names:
     case "teacher": return names.get(s.teacher) || "";
     case "manager": return names.get(student.manager) || "";
     case "updated": {
-      const time = Date.parse(s.updatedAt);
+      const time = Date.parse(workbenchEntry(s, latest)?.updatedAt ?? "");
       return Number.isFinite(time) ? time : "";
     }
   }
@@ -147,7 +164,7 @@ function distinctFilterValues(values: string[]) {
   return distinct.length ? distinct : [missingFilterValue];
 }
 
-export function workbenchList(w: Workspace, filters: Filters, admissions = admissionsByService(w.applications)) {
+export function workbenchList(w: Workspace, filters: Filters, admissions = admissionsByService(w.applications), latest = latestEntries(w.entries)) {
   const f = activeWorkbenchFilters(filters);
   const students = new Map(w.students.map((s) => [s.id, s])),
     term = f.q.toLowerCase().trim();
@@ -183,7 +200,7 @@ export function workbenchList(w: Workspace, filters: Filters, admissions = admis
       count.total++;
       for (const value of values[key]) count.byValue.set(value, (count.byValue.get(value) ?? 0) + 1);
     }
-    if (!mismatches.length) matched.push({ service: s, name: st.name, value: sortValue(f.sort, s, st, names) });
+    if (!mismatches.length) matched.push({ service: s, name: st.name, value: sortValue(f.sort, s, st, names, latest) });
   }
   matched.sort((a, b) => compareValues(a.value, b.value, sign) || compareStudentNames(a.name, b.name) || a.service.id.localeCompare(b.service.id));
   return { rows: matched.map(({ service }) => service), counts };

@@ -26,6 +26,7 @@ import {
   closureKinds,
   compareNewestEntry,
   currentClosure,
+  timeLabel,
   tokyoDay,
   type Application,
   type Catalog,
@@ -39,8 +40,10 @@ import {
   defaultFilters,
   filterColumns,
   isResultGroup,
+  latestEntries,
   serviceSortLabels,
   showsWorkbenchProgress,
+  workbenchEntry,
   workbenchGroup,
   workbenchGroups,
   workbenchList,
@@ -76,10 +79,11 @@ const updateMonthDay = new Intl.DateTimeFormat("zh-CN", {
   month: "2-digit",
   day: "2-digit",
 });
-function UpdatedCell({ updatedAt }: { updatedAt: string }) {
+function UpdatedCell({ updatedAt }: { updatedAt?: string }) {
+  if (updatedAt === undefined) return <td className="updated-col tabular" title="暂无跟进">—</td>;
   const time = Date.parse(updatedAt);
   return <td className="updated-col tabular">
-    {Number.isFinite(time) ? <time dateTime={updatedAt}>{updateMonthDay.format(time)}</time> : "待核"}
+    {Number.isFinite(time) ? <time dateTime={updatedAt} title={timeLabel(updatedAt)}>{updateMonthDay.format(time)}</time> : "待核"}
   </td>;
 }
 export function PageHead({
@@ -453,7 +457,7 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
         )}
         {result && <td className="tail-col"><TailBadge service={s} /></td>}
         <td>{fieldButton("entry", log?.body || "暂无记录", "two-lines")}</td>
-        <UpdatedCell updatedAt={s.updatedAt} />
+        <UpdatedCell updatedAt={log?.updatedAt} />
       </tr>
       {progressChange && showsWorkbenchProgress(group) && (
         <tr className="progress-status-row">
@@ -518,7 +522,8 @@ export function Workbench({
   const query = useDeferredValue(f.q);
   const listFilters = useMemo(() => ({ ...activeFilters, q: query }), [activeFilters, query]);
   const admissions = useMemo(() => admissionsByService(w.applications), [w.applications]);
-  const { rows, counts: filterCounts } = useMemo(() => workbenchList(w, listFilters, admissions), [w, listFilters, admissions]);
+  const latest = useMemo(() => latestEntries(w.entries), [w.entries]);
+  const { rows, counts: filterCounts } = useMemo(() => workbenchList(w, listFilters, admissions, latest), [w, listFilters, admissions, latest]);
   const columnOptions = useMemo(() => columnFilterOptions(w.catalogs, listFilters, filterCounts), [w.catalogs, listFilters, filterCounts]);
   const columnHeading = (field: Extract<ColumnFilter, ServiceSortField | "intake">, label?: string) => (
     <span className="column-controls">
@@ -530,15 +535,6 @@ export function Workbench({
   useLayoutEffect(() => {
     viewport.current?.scrollTo(scrollPositionRef.current);
   }, [f, hasRows, scrollPositionRef]);
-  const latest = useMemo(() => {
-    const index = new Map<string, Entry>();
-    for (const entry of w.entries) {
-      if (entry.voided || !entry.serviceId) continue;
-      const key = entry.serviceId + "|" + entry.kind, previous = index.get(key);
-      if (!previous || compareNewestEntry(entry, previous) < 0) index.set(key, entry);
-    }
-    return index;
-  }, [w.entries]);
   const students = useMemo(() => new Map(w.students.map((s) => [s.id, s])), [w.students]);
   const names = useMemo(() => new Map(w.catalogs.map((c) => [c.id, c.name])), [w.catalogs]);
   const staff = useMemo(() => w.catalogs.filter((c) => c.kind === "teacher" || c.kind === "manager"), [w.catalogs]);
@@ -561,7 +557,7 @@ export function Workbench({
     describe: s => {
       const st = students.get(s.studentId)!;
       const project = s.projects.map(id => cat(id)).join("、");
-      const log = latest.get(s.id + (s.phase === "applying" ? "|application" : "|progress"));
+      const log = workbenchEntry(s, latest);
       const history = w.entries.filter(entry => !entry.voided && entry.serviceId === s.id &&
         (entry.kind === "progress" || entry.kind === "application")).sort(compareNewestEntry);
       return {
@@ -701,13 +697,13 @@ export function Workbench({
                   {resultColumn && <th scope="col" className="performance-col">工资计入情况</th>}
                   {resultColumn && <th scope="col" className="tail-col">尾款</th>}
                   <th scope="col">最新跟进</th>
-                  <th scope="col" className="updated-col" aria-label="更新时间" aria-sort={directionFor("updated")}>{sortButton("updated", "更新")}</th>
+                  <th scope="col" className="updated-col" aria-label={serviceSortLabels.updated} aria-sort={directionFor("updated")}>{sortButton("updated", "更新")}</th>
                 </tr>
               </thead>
               <ServiceTableBody key={f.phase} rows={rows} restoringScroll={restoringScroll}
                 renderRow={(s) => (
                   <ServiceRow key={s.id} highlight={preview.selected(s.id)} group={f.phase} service={s} student={students.get(s.studentId)!}
-                    log={latest.get(s.id + (s.phase === "applying" ? "|application" : "|progress"))}
+                    log={workbenchEntry(s, latest)}
                     admissions={admissions.get(s.id)} staff={staff} nameOf={cat} actions={actions} />
                 )} />
             </table>

@@ -7,7 +7,7 @@ import { Worker } from "node:worker_threads";
 import ExcelJS from "exceljs";
 import { Miniflare } from "miniflare";
 import { mergeWorkspace } from "../lib/profile/sync.ts";
-import { languageStatus, upcomingIntakes } from "../lib/profile/model.ts";
+import { languageStatus, timeLabel, upcomingIntakes } from "../lib/profile/model.ts";
 import { findStudentServices, studentList } from "../lib/profile/student-list.ts";
 import "./test-statistics.mjs";
 import "./test-workbench-filters.mjs";
@@ -605,11 +605,11 @@ async function run() {
     student: { ...student, name: "排序样本" + suffix, manager: manager ? catalogId("manager", manager) : "" },
     service: { ...service, ...details },
   });
-  const { id: early } = await createSortExample("周", "刘靓", {
+  const { id: early, studentId: earlyStudent } = await createSortExample("周", "刘靓", {
     teacher: catalogId("teacher", "吴怡丹"), projects: [catalogId("project", "修士"), catalogId("project", "博士")],
     targets: ["2027-10", "2027-04"], status: "未开始", progress: "研究计划",
   });
-  const { id: late } = await createSortExample("安", "崔佳", {
+  const { id: late, studentId: lateStudent } = await createSortExample("安", "崔佳", {
     teacher: catalogId("teacher", "朱俊杰"), projects: [catalogId("project", "博士")],
     targets: ["2028-04"], status: "当期申请", progress: "发邮件中",
   });
@@ -626,10 +626,16 @@ async function run() {
     assert.deepEqual(serviceIds(await sortedExamples(field, "ascending")), order, field);
     assert.deepEqual(serviceIds(await sortedExamples(field, "descending")), [...order].reverse(), field);
   }
-  for (const direction of ["ascending", "descending", undefined]) {
-    const times = (await sortedExamples("updated", direction)).map((s) => s.updatedAt);
-    assert.deepEqual(times, direction === "ascending" ? times.toSorted() : times.toSorted().reverse());
-  }
+  const meeting = await call("students/" + earlyStudent + "/entries", "POST", {
+    serviceId: early, kind: "progress", date: "2025-03-01", body: "会前记录",
+  });
+  await call("students/" + lateStudent + "/entries", "POST", {
+    serviceId: late, kind: "progress", date: "2025-03-02", body: "另一名学生的跟进",
+  });
+  assert.deepEqual(serviceIds(await sortedExamples("updated")), [late, early]);
+  await call("entries/" + meeting.id, "PATCH", { expectedVersion: 1, body: "会后更新" });
+  assert.deepEqual(serviceIds(await sortedExamples("updated")), [early, late]);
+  assert.deepEqual(serviceIds(await sortedExamples("updated", "ascending")), [late, early]);
   assert.deepEqual(serviceIds(await sortedExamples("target")), [early, late]);
   const unassigned = await createSortExample("白", "", { teacher: "" });
   for (const field of ["teacher", "manager"]) {
@@ -912,6 +918,9 @@ async function run() {
     const filteredReport = await renderReport(filtered);
     assert.equal(filteredReport.getWorksheet("当前筛选").getCell("B2").text, "验收新姓名");
     assert.equal(filteredReport.getWorksheet("当前筛选").getCell("A2").text, second.id);
+    const selected = filteredReport.getWorksheet("当前筛选");
+    const entry = filtered.entries.find(e => e.serviceId === second.id && e.body === "另一份服务的单独跟进");
+    assert.equal(selected.getRow(2).getCell(selected.getRow(1).values.indexOf("跟进更新时间")).text, timeLabel(entry.updatedAt));
     const filterSummary = new Map(filteredReport.getWorksheet("筛选条件").getSheetValues().slice(2).map((row) => row.slice(1)));
     assert.equal(filterSummary.get("排序"), "目标时间");
     assert.equal(filterSummary.get("排序方向"), "降序");
