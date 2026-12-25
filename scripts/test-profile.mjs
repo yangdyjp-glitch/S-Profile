@@ -636,6 +636,10 @@ async function run() {
   await call("entries/" + meeting.id, "PATCH", { expectedVersion: 1, body: "会后更新" });
   assert.deepEqual(serviceIds(await sortedExamples("updated")), [early, late]);
   assert.deepEqual(serviceIds(await sortedExamples("updated", "ascending")), [late, early]);
+  const laterService = (await sortedExamples("updated")).find(s => s.id === late);
+  await call("services/" + late, "PATCH", { expectedVersion: laterService.version, major: "信息工程（修订）" });
+  assert.deepEqual(serviceIds(await sortedExamples("updated")), [late, early]);
+  assert.deepEqual(serviceIds(await sortedExamples("updated", "ascending")), [early, late]);
   assert.deepEqual(serviceIds(await sortedExamples("target")), [early, late]);
   const unassigned = await createSortExample("白", "", { teacher: "" });
   for (const field of ["teacher", "manager"]) {
@@ -920,7 +924,12 @@ async function run() {
     assert.equal(filteredReport.getWorksheet("当前筛选").getCell("A2").text, second.id);
     const selected = filteredReport.getWorksheet("当前筛选");
     const entry = filtered.entries.find(e => e.serviceId === second.id && e.body === "另一份服务的单独跟进");
-    assert.equal(selected.getRow(2).getCell(selected.getRow(1).values.indexOf("跟进更新时间")).text, timeLabel(entry.updatedAt));
+    const updateColumn = selected.getRow(1).values.indexOf("更新时间");
+    assert.equal(selected.getRow(2).getCell(updateColumn).text, timeLabel(entry.updatedAt));
+    const changed = structuredClone(filtered);
+    changed.services[0].updatedAt = "2099-01-01T15:01:00Z";
+    const revised = (await renderReport(changed)).getWorksheet("当前筛选");
+    assert.equal(revised.getRow(2).getCell(updateColumn).text, timeLabel(changed.services[0].updatedAt));
     const filterSummary = new Map(filteredReport.getWorksheet("筛选条件").getSheetValues().slice(2).map((row) => row.slice(1)));
     assert.equal(filterSummary.get("排序"), "目标时间");
     assert.equal(filterSummary.get("排序方向"), "降序");

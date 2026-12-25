@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs/dist/exceljs.min.js";
 import type { ExportData } from "./exports";
-import { filterColumns, isColumnFilter, latestEntries, missingFilterValue, serviceSortLabels, workbenchEntry, workbenchGroups } from "./list";
+import { filterColumns, isColumnFilter, latestEntries, missingFilterValue, serviceSortLabels, workbenchEntry, workbenchGroups, workbenchUpdatedAt } from "./list";
 import { performanceText } from "./performance";
 import {
   closureKinds,
@@ -225,7 +225,7 @@ function workbook(data: ExportData) {
           s.pauses,
           s.closures,
           s.missing?.map((k) => labels[k] || k).join("、"),
-          data.scope === "filtered" ? (log ? timeLabel(log.updatedAt) : "") : timeLabel(s.updatedAt),
+          timeLabel(workbenchUpdatedAt(s, log)),
           s.serviceType === "teaching" ? "" : performanceText(s),
           s.performance?.handledAt ? timeLabel(s.performance.handledAt) : "",
           s.performance?.handledBy,

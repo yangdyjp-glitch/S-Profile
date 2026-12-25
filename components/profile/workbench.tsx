@@ -44,6 +44,7 @@ import {
   serviceSortLabels,
   showsWorkbenchProgress,
   workbenchEntry,
+  workbenchUpdatedAt,
   workbenchGroup,
   workbenchGroups,
   workbenchList,
@@ -79,8 +80,7 @@ const updateMonthDay = new Intl.DateTimeFormat("zh-CN", {
   month: "2-digit",
   day: "2-digit",
 });
-function UpdatedCell({ updatedAt }: { updatedAt?: string }) {
-  if (updatedAt === undefined) return <td className="updated-col tabular" title="暂无跟进">—</td>;
+function UpdatedCell({ updatedAt }: { updatedAt: string }) {
   const time = Date.parse(updatedAt);
   return <td className="updated-col tabular">
     {Number.isFinite(time) ? <time dateTime={updatedAt} title={timeLabel(updatedAt)}>{updateMonthDay.format(time)}</time> : "待核"}
@@ -457,7 +457,7 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
         )}
         {result && <td className="tail-col"><TailBadge service={s} /></td>}
         <td>{fieldButton("entry", log?.body || "暂无记录", "two-lines")}</td>
-        <UpdatedCell updatedAt={log?.updatedAt} />
+        <UpdatedCell updatedAt={workbenchUpdatedAt(s, log)} />
       </tr>
       {progressChange && showsWorkbenchProgress(group) && (
         <tr className="progress-status-row">

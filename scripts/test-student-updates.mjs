@@ -38,7 +38,8 @@ try {
     .map(([, cell]) => cell.replace(/<[^>]+>/g, ""));
   assert.match(archive, /title="按更新时间降序排列">更新</);
   assert.deepEqual(dateCells(archive), ["01/01", "01/01", "12/31", "待核"]);
-  assert.deepEqual(dateCells(active), ["—", "—", "—"]);
+  assert.deepEqual(dateCells(active), ["01/01", "12/01", "待核"]);
+  w.services[0].updatedAt = "2026-12-12T00:00:00+09:00";
   const followUp = (id, serviceId, date, updatedAt, extra = {}) =>
     ({ id, serviceId, date, body: id, recorded: date + "T01:00:00Z", kind: "progress", updatedAt, ...extra });
   w.entries = [
@@ -49,13 +50,20 @@ try {
     followUp("出愿跟进内容", "s1", "2026-12-22", "2026-12-22T10:00:00Z", { kind: "application" }),
   ];
   const board = filters => render(Workbench, { filters: { ...defaultFilters, ...filters }, scrollPositionRef: { current: {} } });
-  assert.deepEqual(dateCells(board()), ["12/20", "12/10", "—"]);
+  assert.deepEqual(dateCells(board()), ["12/20", "12/12", "待核"]);
   // Only the entry changed. Its business date and the service's timestamp stayed put.
   w.entries[0] = { ...w.entries[0], body: "会后补充", updatedAt: "2026-12-23T15:01:00Z" };
   const edited = board();
-  assert.deepEqual(dateCells(edited), ["12/24", "12/20", "—"]);
+  assert.deepEqual(dateCells(edited), ["12/24", "12/20", "待核"]);
   assert(edited.indexOf("会后补充") < edited.indexOf("当天跟进"));
-  assert.deepEqual(dateCells(board({ sortDirection: "ascending" })), ["12/20", "12/24", "—"]);
+  assert.deepEqual(dateCells(board({ sortDirection: "ascending" })), ["12/20", "12/24", "待核"]);
+  // A later service edit moves the row without replacing the follow-up text.
+  w.services[2].updatedAt = "2026-12-25T00:01:00+09:00";
+  assert.deepEqual(dateCells(board()), ["12/25", "12/24", "待核"]);
+  assert.match(board(), /当天跟进/);
+  w.entries.push(followUp("有效跟进", "s4", "2026-12-20", "2026-12-24T14:59:00Z"));
+  assert.deepEqual(dateCells(board()), ["12/25", "12/24", "12/24"]);
+  assert(board().indexOf("有效跟进") < board().indexOf("会后补充"));
   w.services[0].phase = "applying";
   assert.deepEqual(dateCells(board({ phase: "applying" })), ["12/22"]);
   assert.match(board({ phase: "applying" }), /出愿跟进内容/);

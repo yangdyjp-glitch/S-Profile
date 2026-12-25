@@ -35,7 +35,7 @@ export function workbenchGroup(service: Service, admissions: ReadonlyMap<string,
   return admissions.has(service.id) ? "admitted" : service.phase;
 }
 
-// Select by business date, then use that same entry's save time for display and sorting.
+// Business date selects the text. Save times determine when the row was updated.
 export function latestEntries(entries: Entry[]) {
   const index = new Map<string, Entry>();
   for (const entry of entries) {
@@ -50,8 +50,17 @@ export function workbenchEntry(s: Service, latest: ReadonlyMap<string, Entry>) {
   return latest.get(s.id + (s.phase === "applying" ? "|application" : "|progress"));
 }
 
+export function workbenchUpdatedAt(s: Service, entry?: Entry): string {
+  const serviceTime = Date.parse(s.updatedAt);
+  if (entry) {
+    const entryTime = Date.parse(entry.updatedAt);
+    if (Number.isFinite(entryTime) && (!Number.isFinite(serviceTime) || entryTime > serviceTime)) return entry.updatedAt;
+  }
+  return Number.isFinite(serviceTime) ? s.updatedAt : "";
+}
+
 export const serviceSortLabels = {
-  updated: "跟进更新时间", name: "姓名", target: "目标时间", status: "学生状况",
+  updated: "更新时间", name: "姓名", target: "目标时间", status: "学生状况",
   project: "合同项目", teacher: "教务", manager: "学管", progress: "申请进度",
 } as const;
 export const filterColumns = {
@@ -144,8 +153,8 @@ function sortValue(field: ServiceSortField, s: Service, student: Student, names:
     case "teacher": return names.get(s.teacher) || "";
     case "manager": return names.get(student.manager) || "";
     case "updated": {
-      const time = Date.parse(workbenchEntry(s, latest)?.updatedAt ?? "");
-      return Number.isFinite(time) ? time : "";
+      const updatedAt = workbenchUpdatedAt(s, workbenchEntry(s, latest));
+      return updatedAt ? Date.parse(updatedAt) : "";
     }
   }
 }
