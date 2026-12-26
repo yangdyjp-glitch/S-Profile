@@ -5,11 +5,16 @@ import { DeleteServiceButton, DeleteStudentButton } from "./student-recycle";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { archiveServiceOrder } from "../../lib/profile/student-list";
 import {
+  ArrowRight,
   ChevronDown,
+  CircleCheck,
   FileClock,
   GraduationCap,
+  Pause,
   Pencil,
+  Play,
   Plus,
+  Undo2,
 } from "lucide-react";
 import {
   closureKinds,
@@ -403,17 +408,17 @@ function Applications({ s }: { s: Service }) {
     </Section>
   );
 }
+const stageActions = {
+  apply: { label: "进入出愿", icon: ArrowRight },
+  pause: { label: "暂停服务", icon: Pause },
+  resume: { label: "恢复服务", icon: Play },
+  return: { label: "退回进行中", icon: Undo2 },
+  close: { label: "办理结案", icon: CircleCheck },
+  reopen: { label: "撤回误结案", icon: Undo2 },
+};
 function StageActions({ s }: { s: Service }) {
   const { open } = useSite();
-  const actions: Record<string, string> = {
-    apply: "进入出愿",
-    pause: "暂停服务",
-    resume: "恢复服务",
-    return: "退回进行中",
-    close: "办理结案",
-    reopen: "撤回误结案",
-  };
-  const ops =
+  const ops: (keyof typeof stageActions)[] =
     s.phase === "progress"
       ? ["apply", "pause", "close"]
       : s.phase === "paused"
@@ -423,12 +428,15 @@ function StageActions({ s }: { s: Service }) {
           : ["reopen"];
   return (
     <div className="stage-actions" role="group" aria-label="服务阶段操作">
-      {ops.map((action) => (
-        <button type="button" key={action} className={action === "apply" || action === "resume" ? "btn primary" : "btn"}
-          onClick={() => open(actions[action], <ActionEditor s={s} action={action} />)}>
-          {actions[action]}
-        </button>
-      ))}
+      {ops.map((action) => {
+        const { label, icon: Icon } = stageActions[action];
+        return (
+          <button type="button" key={action} className={action === "apply" || action === "resume" ? "btn primary" : "btn"}
+            onClick={() => open(label, <ActionEditor s={s} action={action} />)}>
+            <Icon size={15} aria-hidden="true" />{label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -602,11 +610,11 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
                 editableFact("当前入学目标", { service: s, field: "targets" }),
                 ["绩效", <PerformanceBadge key="performance" s={s} />],
               ]} />
+              <StageActions s={s} />
               <div className="service-footer">
                 <Facts values={[["尾款", <TailField key="tail" service={s} />]]} />
                 <div className="service-operations">
                   <PerformanceActions s={s} />
-                  <StageActions s={s} />
                   <DeleteServiceButton student={st} service={s} />
                 </div>
               </div>
