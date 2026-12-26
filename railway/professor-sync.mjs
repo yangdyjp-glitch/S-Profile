@@ -4,7 +4,7 @@ import { compact, digest, evidence, extractProfessor, model, newText } from "./p
 import { driveCredential, mailCredential } from "./professor-credential.mjs";
 import { driveSession, writeContact } from "./professor-drive.mjs";
 
-const testSubject = /(?:【|\[|^|\s)TEST(?:】|\]|$|\s)/i;
+const testSubject = /(?:【|\[|^|\s)TEST(?:】|\]|$|\s)|测试邮件|测试专用|测试记录/i;
 const check = (test, msg) => {
   if (!test) throw new Error(msg);
 };
@@ -54,8 +54,17 @@ export function professorSync(store, validate, env = process.env, adapters = {})
   const getTarget = (service) => one("SELECT * FROM professor_targets WHERE service=?", service);
   const profile = (id) => one("SELECT * FROM professor_profiles WHERE contact=?", id);
   const emailFiles = new Set((env.PROFESSOR_EMAIL_FILES || "").split(",").map(x => x.trim()).filter(Boolean));
+  const autoEmail = env.PROFESSOR_EMAIL_AUTO === "1";
+  // Use the same confirmed, active binding as the mail exporter, including newly matched workbooks.
+  // A filename match or a Drive folder permission never authorizes a write.
+  const automatic = (t) => autoEmail && !!one(
+    "SELECT 1 FROM professor_targets t JOIN professor_confirmations p USING(service,student,file) " +
+    "WHERE t.service=? AND t.student=? AND t.file=? AND t.enabled=1 AND t.test=0 " +
+    "AND NOT EXISTS(SELECT 1 FROM drive_holds h WHERE h.service=t.service)",
+    t.service, t.student, t.file);
+  const permitsEmail = (t) => !t.test && (emailFiles.has(t.file) || automatic(t));
   const emailStamp = (t,c) => digest(["email-v1",t.file,c.address]);
-  const needsEmail = (t,c) => emailFiles.has(t.file) && !t.test &&
+  const needsEmail = (t,c) => permitsEmail(t) &&
     one("SELECT stamp FROM professor_email_exports WHERE contact=?",c.id)?.stamp !== emailStamp(t,c);
   // A deployment may seed one existing application. Never retarget a saved binding.
   if (env.MAIL_PROFESSOR_TARGET) {
@@ -85,7 +94,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     timer;
   const source = (c) =>
     all(
-      "SELECT m.id,m.hash,m.subject,m.at,m.kind,m.box,b.address,b.enabled FROM messages m JOIN links l ON l.msg=m.id JOIN boxes b ON b.id=m.box " +
+      "SELECT m.id,m.hash,m.subject,m.at,m.kind,m.box,b.address,b.enabled,b.last,b.failedAt FROM messages m JOIN links l ON l.msg=m.id JOIN boxes b ON b.id=m.box " +
         "WHERE l.contact=? AND m.service=? AND b.student=? AND m.partial=0 AND m.kind IN ('sent','reply') ORDER BY m.at,m.id",
       c.id,
       c.service,
@@ -145,7 +154,8 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     check(!test || rows.every((r) => testSubject.test(r.subject)), "测试与正式邮件混合，请核对");
     if (!rows.every((m) => m.enabled) || !rows.some((m) => m.kind === "sent")) return;
     if (cache?.fingerprint === fp && cache.fields && !drive.account) return;
-    const { snippets, replies } = await collect(c, rows);
+    const emailOnly = cache?.exported === fp && cache?.fingerprint === fp && !!cache?.fields;
+    const { snippets, replies } = emailOnly ? { replies: [] } : await collect(c, rows);
     if (!same(t, c, fp)) return;
     let fields;
     if (cache?.fingerprint !== fp || !cache.fields) {
@@ -179,7 +189,10 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     } else fields = JSON.parse(cache.fields);
     if (!drive.account || !same(t, c, fp)) return;
     const headers = await getHeaders();
-    const active = async () => same(t, c, fp) && (await validate(t)) === t.title;
+    const includeEmail = !test && permitsEmail(t);
+    if (emailOnly && !includeEmail) return;
+    const active = async () => (await validate(t)) === t.title && same(t, c, fp) &&
+      (!includeEmail || (permitsEmail(t) && (!autoEmail || source(c).every(r => r.last != null && !r.failedAt))));
     if (!(await active())) return;
     const proof=one("SELECT blank FROM professor_confirmations WHERE service=? AND student=? AND file=?",t.service,t.student,t.file);
     t.confirmed=!!proof;
@@ -192,7 +205,8 @@ export function professorSync(store, validate, env = process.env, adapters = {})
         faculty: c.faculty,
         lab: c.lab,
         name: c.name,
-        email: emailFiles.has(t.file) && !test && !t.test ? c.address : undefined,
+        email: includeEmail ? c.address : undefined,
+        emailOnly,
         test,
         replies,
         previousReply: cache?.reply_hash,
@@ -202,14 +216,14 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     );
     if (!same(t, c, fp)) return;
     tx(() => {
-      if (emailFiles.has(t.file) && !test && !t.test)
+      if (includeEmail)
         run("INSERT INTO professor_email_exports(contact,stamp,issue) VALUES(?,?,?) ON CONFLICT(contact) DO UPDATE SET stamp=excluded.stamp,issue=excluded.issue",
           c.id,emailStamp(t,c),result.emailIssue || null);
       if(!proof)run("INSERT OR IGNORE INTO professor_confirmations(service,student,file,blank,approved) VALUES(?,?,?,0,?)",t.service,t.student,t.file,Date.now());
       run(
         "UPDATE professor_profiles SET exported=?,reply_hash=?,row_number=?,issue=NULL,retry=0 WHERE contact=?",
         fp,
-        result.hash,
+        emailOnly ? cache.reply_hash : result.hash,
         result.row,
         c.id,
       );
@@ -219,6 +233,24 @@ export function professorSync(store, validate, env = process.env, adapters = {})
         JSON.stringify({ contact: c.id, row: result.row, emailIssue: result.emailIssue }),
       );
     });
+  }
+  let lastSummary;
+  function reportEmail() {
+    if (!autoEmail || adapters.manual) return;
+    const summary = JSON.stringify({
+      automatic: true, drive: !!drive.account, extraction: !!credential.key,
+      ...one("SELECT count(*) AS enabled, count(*) FILTER(WHERE test=1) AS testOnly " +
+        "FROM professor_targets WHERE enabled=1"),
+      ...one("SELECT count(*) AS confirmed, count(*) FILTER(WHERE EXISTS (" +
+        "SELECT 1 FROM boxes b WHERE b.student=t.student AND b.enabled=1 AND b.last IS NOT NULL AND b.failedAt IS NULL" +
+        ")) AS mailboxReady FROM professor_targets t JOIN professor_confirmations p USING(service,student,file) " +
+        "WHERE t.test=0 AND t.enabled=1"),
+      ...one("SELECT count(*) FILTER(WHERE e.issue IS NULL) AS verified, count(*) FILTER(WHERE e.issue IS NOT NULL) AS conflicts " +
+        "FROM professor_email_exports e JOIN contacts c ON c.id=e.contact JOIN professor_targets t " +
+        "ON t.student=c.student AND t.service=c.service WHERE t.enabled=1 AND t.test=0"),
+    });
+    if (summary !== lastSummary) console.info("professor-email", summary);
+    lastSummary = summary;
   }
   async function scan() {
     if (closed || running || !credential.key) return;
@@ -298,6 +330,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
           run("UPDATE professor_targets SET issue=?,checked=? WHERE enabled=1 AND service=? AND student=? AND file=?",
             issue, Date.now(), t.service, t.student, t.file);
       }
+      reportEmail();
     } catch {
       if (!closed) console.warn("Professor synchronization unavailable");
     } finally {
@@ -382,6 +415,8 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     timer.unref();
     void scan();
   }
+  if (!adapters.manual && !credential.key && autoEmail)
+    console.warn("professor-email", JSON.stringify({ automatic: true, extraction: false }));
   return {
     scan,
     matches,

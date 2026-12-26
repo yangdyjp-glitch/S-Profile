@@ -9,6 +9,7 @@ const xml = (s) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const columns = ["B", "C", "D", "E", "F", "G"];
 const headers = ["学校", "所属学院", "教授姓名", "研究室官网", "教授回信", "备注"];
+export const emailHeaders = ["教授邮箱", "教授邮件地址", "教授email"];
 
 function parse(text, callbacks) {
   const p = new SaxesParser();
@@ -146,7 +147,7 @@ function emailPlan({rows, merges}, number, email) {
   if (!email) return {};
   if (!/^[^\s@=+\-][^\s@]*@[^\s@]+\.[^\s@]+$/.test(email)) return { issue: "教授邮箱格式需核实" };
   const head = rows.get(2);
-  const matches = Object.keys(head.cells).filter(c => compact(head.cells[c].value) === "教授邮箱");
+  const matches = Object.keys(head.cells).filter(c => emailHeaders.includes(compact(head.cells[c].value)));
   const col = matches[0] || "H";
   if (matches.length > 1 || order(col, "H") < 0 || head.cells[col]?.formula || head.hidden)
     return { issue: "教授邮箱表头冲突" };
@@ -176,11 +177,14 @@ function rowPatch(sheet, item) {
   );
   ensure(item.school && item.name);
   if (matches.length > 1 || matches.some((r) => !r.cells.B?.value)) throw new Error("Excel 教授身份需核实");
+  if (item.emailOnly && matches.length !== 1) throw new Error("Excel 原教授行已变更，请核实");
   const number = matches[0]?.n || (filled.at(-1)?.n || 2) + 1;
   const row = rows.get(number);
   const cells = row?.cells || {};
   const test = /(?:^|\s|\[|【)TEST(?:$|\s|\]|】)/i.test(cells.G?.value || "");
-  if (matches.length && item.test !== test) throw new Error("测试与正式记录冲突");
+  if (matches.length && (item.test !== test || /测试(?:邮件|记录|专用|数据)|^测试$/.test(cells.G?.value || "")))
+    throw new Error("测试与正式记录冲突");
+  if (item.email && (cells.B?.formula || cells.D?.formula)) throw new Error("Excel 教授身份含公式，请核实");
   if (cells.C?.value && item.faculty && !compact(cells.C.value).includes(compact(item.faculty)))
     throw new Error("Excel 所属学院需核实");
   if (
@@ -200,12 +204,12 @@ function rowPatch(sheet, item) {
     E: item.lab,
     G: item.test ? "TEST" : "",
   };
-  for (const [col, v] of Object.entries(values)) {
+  for (const [col, v] of Object.entries(item.emailOnly ? {} : values)) {
     if (v && !cells[col]?.value && !cells[col]?.formula) changes[col] = v;
   }
   const old = cells.F?.value || "";
   let reply = old;
-  for (const m of item.replies) {
+  for (const m of item.emailOnly ? [] : item.replies) {
     const body = m.body.trim();
     const label = "【回信 " + m.time + "】";
     if (

@@ -36,6 +36,10 @@ type Run = {
   files: FileRow[];
   unavailable?: { id: string; title: string }[];
   totals?: {
+    imported?: number;
+    unchanged?: number;
+    pending?: number;
+    emailSources?: number;
     initial?: { people: number; sources: number; held: number; historical: number; historicalRows: number;
       anchors: number; statuses: Record<string, number> };
     files: number;
@@ -61,6 +65,10 @@ type Run = {
 };
 type Result = {
   report?: Run;
+  hourly?: boolean;
+  emailAuto?: boolean;
+  priorReview?: NameReviewData;
+  priorStarted?: number;
   running: boolean;
   configured: boolean;
   allowImport: boolean;
@@ -158,6 +166,8 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
         </button>
       </div>
       <div className="pf-note">
+        {result && <p>教授库增量同步 · {result.hourly ? "每小时自动运行" : "未启用或等待正式导入"}　
+          教授邮箱写入 · {result.emailAuto ? "已开启，沿用已确认的邮件工作簿" : "未开启自动模式"}</p>}
         {run?.started
           ? when(run.started) +
             " · " +
@@ -166,7 +176,8 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
         {!result?.allowImport && "　手动导入已关闭。试扫描不会改动 Drive 文件或访问学生邮箱。"}
         {result && !result.configured && " 尚未配置根目录。"}
         {result?.running && run && !run.done && " 已检查 " + run.files.length + " 份。"}
-        {run && !run.done && !result?.running && " 任务中断，请重新试扫描。"}
+        {run && !run.done && !result?.running &&
+          (result?.hourly && run.mode === "sync" ? " 任务中断，下轮自动重试。" : " 任务中断，请重新试扫描。")}
       </div>
       {(error || run?.error) && <p role="alert">{error || run?.error}</p>}
       {total && (
@@ -215,6 +226,12 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
               .join(" · ") || "无"}
           </p>
           {run?.nameReview && <NameReview data={run.nameReview} key={run.id} />}
+          {run?.mode === "sync" && <p>本轮更新 {total.imported} 份，跳过未变化的 {total.unchanged} 份，
+            待确认归属 {total.pending} 份。库内有邮箱的来源共 {total.emailSources} 行。</p>}
+          {result?.priorReview && <details>
+            <summary>查看正式导入时的同名核对报告{result.priorStarted ? " · " + when(result.priorStarted) : ""}</summary>
+            <NameReview data={result.priorReview} />
+          </details>}
           {run?.unavailable?.map((f) => (
             <p key={f.id} role="alert">
               来源失效 · {f.title}

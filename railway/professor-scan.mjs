@@ -84,6 +84,7 @@ export function scanner(db, store, env = process.env, adapters = {}) {
     .filter(Boolean);
   const scope = digest(roots.sort()),
     allowImport = env.PROFESSOR_IMPORT === "1";
+  const hourly = !!roots.length && allowImport && env.PROFESSOR_SYNC === "1";
   const log = (kind, details) => console.info("professor-scan", kind, JSON.stringify(details));
   let working = null,
     closed = false,
@@ -91,6 +92,20 @@ export function scanner(db, store, env = process.env, adapters = {}) {
   async function latest() {
     const r = await db.prepare("SELECT data FROM professor_runs ORDER BY started DESC LIMIT 1").first();
     return r ? JSON.parse(r.data) : null;
+  }
+  // A preview or interrupted sync cannot serve as authorization, nor erase the
+  // prior successful import. Check its scope, journal and undo history separately.
+  async function baseline() {
+    const found = await db.prepare(
+      "SELECT data FROM professor_runs WHERE id=(SELECT batch FROM professor_events " +
+      "WHERE action='首次全量导入' OR (action='导入' AND actor<>'system') ORDER BY seq DESC LIMIT 1)"
+    ).first();
+    if (!found) return null;
+    const run = JSON.parse(found.data);
+    if (run.scope !== scope || run.mode !== "import" || !run.done || run.error) return null;
+    if (await db.prepare("SELECT 1 FROM professor_events WHERE action='撤销批次' AND reason LIKE ? LIMIT 1")
+      .bind(run.id + " · %").first()) return null;
+    return run;
   }
   async function run(mode, actor, reviewId, tag, plan) {
     requireValue(roots.length, "目录未配置");
@@ -214,6 +229,7 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         if (plan && !refresh && reviewed.get(f.id)?.error) return { report: { ...report, error: reviewed.get(f.id).error } };
         if (t && old?.student && (old.student !== t.student || old.service !== t.service))
           report.error = "文件原有归属冲突";
+        if (mode === "sync" && !t && !service && old?.historical) report.historical = true;
         if (
           mode === "import" && !refresh &&
           !review.files.some((r) => r.id === f.id && r.version === f.version && !r.error)
@@ -225,9 +241,11 @@ export function scanner(db, store, env = process.env, adapters = {}) {
           return { report: { ...report, ...old.counts, unchanged: true } };
         try {
           const book = await parseProgressBook(await (adapters.read || readProgressBook)(f, headers), {
-            reviewContext: !importing || refresh,
+            reviewContext: !importing || refresh || !!old,
           });
           const rows = book.records;
+          if (mode === "sync" && old?.counts?.rows && !rows.length)
+            throw new Error("Excel 有效记录全部消失，保留上次版本");
           const counts = {
             rows: rows.length,
             excluded: book.excluded,
@@ -260,14 +278,18 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         for (const { report: r, book, counts } of results) {
           seen.add(r.id);
           if (plan && book) entries.push({ report: r, book, counts });
-          else if (importing && book && r.service) {
+          else if (importing && book && (r.service || r.historical)) {
             try {
+              if (mode === "sync" && targets.has(r.id)) {
+                const live = store.one("SELECT student,service FROM professor_targets WHERE file=?", r.id);
+                requireValue(live?.student === r.student && live.service === r.service, "文件原有归属已变化");
+              }
               const file = { id: r.id, title: r.title, version: r.version, counts };
               await change(
                 db,
                 state,
                 { actor, action: "导入", reason: r.id + " · " + r.version, batch: batch.id },
-                (s) => importBook(s, file, book, { student: r.student, service: r.service }),
+                (s) => importBook(s, file, book, { student: r.student, service: r.service, historical: !!r.historical }),
               );
               r.imported = true;
             } catch (e) {
@@ -286,7 +308,7 @@ export function scanner(db, store, env = process.env, adapters = {}) {
       batch.unavailable = missing.map((f) => ({ id: f.id, title: f.title }));
       if (importing && !plan) {
         const failures = new Map(
-          batch.files.filter((f) => f.error || (!f.service && !f.unchanged)).map((f) => [f.id, f.error || "归属失效"]),
+          batch.files.filter((f) => f.error || (!f.service && !f.unchanged && !f.imported)).map((f) => [f.id, f.error || "归属失效"]),
         );
         for (const f of missing) failures.set(f.id, "文件已移出、删除或无权读取");
         await change(
@@ -300,6 +322,12 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         );
       }
       batch.totals = reportTotals(batch.files, records);
+      if (mode === "sync") {
+        batch.totals.refreshedRows = records.length;
+        batch.totals.directoryFiles = state.files.size;
+        batch.totals.emailSources = [...state.sources.values()].filter(s => !s.removed && s.email).length;
+        batch.totals.pending = batch.files.filter(f => !f.error && !f.imported && !f.unchanged).length;
+      }
       if (!importing) {
         batch.nameReview = reviewNames(records, batch.files, review?.scope === scope ? review : null);
         const { counts, totals, baseline } = batch.nameReview;
@@ -375,7 +403,7 @@ export function scanner(db, store, env = process.env, adapters = {}) {
   async function background() {
     if (closed || working || !roots.length) return;
     const last = await latest();
-    if (env.PROFESSOR_INITIAL_APPROVAL) {
+    if (!allowImport && env.PROFESSOR_INITIAL_APPROVAL) {
       try {
         const plan = JSON.parse(env.PROFESSOR_INITIAL_APPROVAL);
         requireValue(!allowImport && /^[0-9a-f]{64}$/.test(plan.review) && plan.scope === scope, "核对授权不符");
@@ -411,20 +439,16 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         .run();
       if (reserved.meta.changes) return start("preview", "system", null, tag);
     }
-    if (
-      allowImport &&
-      env.PROFESSOR_SYNC === "1" &&
-      last?.scope === scope &&
-      !last.error &&
-      last.done &&
-      ["import", "sync"].includes(last.mode)
-    )
-      return start("sync", "system");
+    if (hourly && !closed && !working) {
+      const approved = await baseline();
+      log("hourly", { intervalMinutes: 60, approved: !!approved });
+      if (approved && !closed && !working) return start("sync", "system");
+    }
   }
   const tick = () => background().catch(() => log("error", { error: "扫描任务未完成" }));
   const ready = !adapters.manual && roots.length ? tick() : Promise.resolve();
   if (!adapters.manual && roots.length) {
-    if (allowImport && env.PROFESSOR_SYNC === "1") {
+    if (hourly) {
       timer = setInterval(tick, 3600000);
       timer.unref();
     }
@@ -433,6 +457,8 @@ export function scanner(db, store, env = process.env, adapters = {}) {
     ready,
     start: (mode, actor, reviewId, tag) => start(mode, actor, reviewId, tag),
     latest,
+    baseline,
+    hourly,
     allowImport,
     configured: !!roots.length,
     get running() {

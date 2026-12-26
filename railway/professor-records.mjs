@@ -1,5 +1,5 @@
 import { compact, digest } from "./professor-ai.mjs";
-import { openTable } from "./professor-sheet.mjs";
+import { emailHeaders, openTable } from "./professor-sheet.mjs";
 
 export const states = ["可联系", "待核实", "暂停联系", "停止联系"];
 export const fields = [
@@ -27,7 +27,7 @@ const alias = {
   lab: ["研究室官网", "研究室网址", "研究室主页"],
   reply: ["教授回信", "教授回复", "回信内容"],
   note: ["备注", "备注说明"],
-  email: ["教授邮箱", "教授邮件地址", "教授email"],
+  email: emailHeaders,
 };
 const automatic =
   /自动(回[复覆信]|应答)|自動(返信|応答)|不在通知|退信|投递失败|delivery (?:status|failed)|out of (?:the )?office|auto(?:matic)?[- ]?reply|事务室|事務局|回复人不明|身份不明|待确认/i;

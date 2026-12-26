@@ -87,6 +87,7 @@ try {
   assert.equal(state.sources.size, 1104);
   assert.equal(state.people.size, 1103);
   assert.equal((await verifyInitial(db, receipt.id)).ok, true);
+  assert.equal((await scan.baseline()).id, receipt.id);
   const profiles = directory(state, store);
   const matched = profiles.find(p => p.profile.name === "甲教授");
   assert.equal(matched.profile.contacts, 1);
@@ -107,6 +108,7 @@ try {
   const bindId = await db.prepare("SELECT batch FROM professor_events WHERE seq=2").first();
   await rollback(db, bound, "admin", bindId.batch, "测试");
   await rollback(db, await snapshot(db), "admin", receipt.id, "测试");
+  assert.equal(await scan.baseline(), null);
   assert.equal((await apply()).people.size, 0);
   assert.equal((await snapshot(db)).sources.size, 0);
   assert.equal((await snapshot(db)).files.size, 0);

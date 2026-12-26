@@ -90,8 +90,14 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
           )
           .all()
       ).results;
+      const report = await scan.latest();
+      const approved = scan.hourly ? await scan.baseline() : null;
       return {
-        report: await scan.latest(),
+        report,
+        hourly: scan.hourly && !!approved,
+        emailAuto: env.PROFESSOR_EMAIL_AUTO === "1",
+        priorReview: report?.mode === "sync" ? approved?.nameReview : undefined,
+        priorStarted: approved?.started,
         running: scan.running,
         events,
         configured: scan.configured,

@@ -147,7 +147,9 @@ export function importBook(state, file, book, binding) {
     } else state.people.set(row.professor, person);
     state.sources.set(row.id, {
       ...(old?.reviewKind && {reviewKind: old.reviewKind, appointmentReview: old.appointmentReview}),
-      ...(old?.schoolAnchor && old.version === file.version && old.row === row.row && {schoolAnchor: old.schoolAnchor}),
+      ...(old?.schoolAnchor && !row.school && old.row === row.row &&
+        (old.version === file.version || encode(book.layout?.get(row.row)?.merge) === encode(old.schoolAnchor)) &&
+        {schoolAnchor: old.schoolAnchor}),
       ...row,
       ...binding,
       file: file.id,
