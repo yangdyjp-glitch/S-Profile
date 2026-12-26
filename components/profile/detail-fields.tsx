@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   catalogOptionLabel, choices, hasLaterTargets, intakeLabel, labelOf, languageStatus, requiresActiveStatus,
@@ -7,6 +7,7 @@ import {
 } from "../../lib/profile/model";
 import { ActionEditor, ServiceEditor, StudentEditor } from "./editors";
 import { ProjectNames } from "./project-names";
+import { fieldTone, languageTone, toneStyle } from "./detail-colors";
 import { ApiError, trackFieldAnchor, useSite, type Fact, type FieldAnchor } from "./ui";
 
 type ServiceField = "major" | "projects" | "original" | "targets" | "channel" | "teacher"
@@ -48,7 +49,7 @@ function FieldPanel({ editor, dismiss }: { editor: Editor; dismiss: () => void }
 export function DetailFields({ scope, children }: { scope: string; children: ReactNode }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const active = editor?.scope === scope ? editor : null;
-  useEffect(() => { setEditor(null); }, [scope]);
+  if (editor && editor.scope !== scope) setEditor(null);
   const dismiss = () => {
     setEditor(null);
     active?.anchor.focus({ preventScroll: true });
@@ -68,7 +69,7 @@ export function DetailFields({ scope, children }: { scope: string; children: Rea
 
 export const detailControlId = (row: Row, field: string) => "detail-" + row.id + "-" + field;
 export function editableFact(label: string, source: Source): Fact {
-  return [label, <DetailValue {...source} label={label} />,
+  return [label, <DetailValue key={source.field} {...source} label={label} />,
     detailControlId("service" in source ? source.service : source.student, source.field)];
 }
 
@@ -81,9 +82,11 @@ export function DetailValue(props: Source & { label: string; describedBy?: strin
   const row = "service" in props ? props.service : props.student;
   const id = detailControlId(row, field);
   const expanded = panel.activeId === id;
+  const language = props.field === "language" ? languageTone(props.student) : undefined;
 
   function editButton(content: ReactNode, editor: EditContent) {
     return <button id={id} type="button" className="detail-field-value" aria-label={label}
+      data-field-tone={language} style={toneStyle(language)}
       aria-description={typeof content === "string" ? content : undefined}
       aria-describedby={props.describedBy} aria-expanded={expanded} aria-controls={expanded ? id + "-editor" : undefined}
       onClick={(event) => expanded ? panel.dismiss() : panel.open(event.currentTarget, label, editor)}>
@@ -120,6 +123,7 @@ export function DetailValue(props: Source & { label: string; describedBy?: strin
     options = choices[field as keyof typeof choices].map((v) => [v, v]);
   }
   const display = options.find(([v]) => v === value)?.[1] || value || placeholder;
+  const tone = fieldTone(field, value, w.catalogs);
 
   async function choose(next: string, anchor: HTMLSelectElement) {
     if (pending !== null || next === saved) return;
@@ -151,7 +155,8 @@ export function DetailValue(props: Source & { label: string; describedBy?: strin
     } finally { setPending(null); }
   }
   return (
-    <span className="detail-field-value detail-field-choice" data-progress={field === "progress" ? value : undefined}>
+    <span className="detail-field-value detail-field-choice" data-progress={field === "progress" ? value : undefined}
+      data-field-tone={tone} style={toneStyle(tone)}>
       <span aria-hidden="true">{display}</span>
       <select id={id} name={field} aria-label={label} className="cell-select" value={value}
         disabled={pending !== null} aria-busy={pending !== null}
