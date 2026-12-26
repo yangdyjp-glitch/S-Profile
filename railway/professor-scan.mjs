@@ -5,6 +5,7 @@ import { driveSession, listProgressBooks, readProgressBook } from "./professor-d
 import { matchBooks } from "./professor-match.mjs";
 import { parseProgressBook, shared } from "./professor-records.mjs";
 import { reviewNames } from "./professor-names.mjs";
+import { approval, commitInitial, verifyInitial } from "./professor-initial.mjs";
 import { change, importBook, snapshot, requireValue } from "./professor-store.mjs";
 
 const safeIssue = (error) =>
@@ -91,10 +92,10 @@ export function scanner(db, store, env = process.env, adapters = {}) {
     const r = await db.prepare("SELECT data FROM professor_runs ORDER BY started DESC LIMIT 1").first();
     return r ? JSON.parse(r.data) : null;
   }
-  async function run(mode, actor, reviewId, tag) {
+  async function run(mode, actor, reviewId, tag, plan) {
     requireValue(roots.length, "目录未配置");
     const importing = mode !== "preview";
-    requireValue(!importing || allowImport, "正式导入未开放", 403);
+    requireValue(!importing || allowImport || (plan && mode === "import"), "正式导入未开放", 403);
     const review = await latest();
     if (mode === "import")
       requireValue(
@@ -106,7 +107,9 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         "请先完成并核对只读试扫描",
         409,
       );
-    const batch = { id: randomUUID(), scope, mode, actor, tag, started: Date.now(), files: [], done: false };
+    const flags = plan && approval(plan, review, scope);
+    const entries = [];
+    const batch = { id: plan ? "initial-" + plan.review : randomUUID(), scope, mode, actor, tag, started: Date.now(), files: [], done: false };
     const persist = async () =>
       db
         .prepare(
@@ -114,13 +117,20 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         )
         .bind(batch.id, batch.started, JSON.stringify(batch))
         .run();
-    await persist();
+    if (!plan) await persist();
     try {
       const account = adapters.account || driveCredential(store, env).account;
       if (!account) throw new Error("Google 服务账号未配置");
       const headers = await (adapters.auth || driveSession)(account, fetch, true);
       const books = await (adapters.list || listProgressBooks)(roots, headers);
       log("inventory", { files: books.length });
+      const reviewed = new Map(review?.files?.map(f => [f.id, f]));
+      if (plan) {
+        const inventory = new Map(books.map(f => [f.id, f]));
+        const drift = review.files.filter(f => !inventory.has(f.id) || inventory.get(f.id).version !== f.version);
+        log("initial-inventory", { changed: drift.length, reviewed: reviewed.size });
+        requireValue(!drift.length && inventory.size === reviewed.size && books.length === reviewed.size, "核对目录发生变化");
+      }
       const services = (
         await db
           .prepare(
@@ -194,6 +204,7 @@ export function scanner(db, store, env = process.env, adapters = {}) {
           suggestions: matches.map((s) => s.id),
         };
         if (t?.test && !t.enabled) return { report: { ...report, error: "停用的测试文件" } };
+        if (plan && reviewed.get(f.id)?.error) return { report: { ...report, error: reviewed.get(f.id).error } };
         if (t && old?.student && (old.student !== t.student || old.service !== t.service))
           report.error = "文件原有归属冲突";
         if (
@@ -202,7 +213,8 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         )
           report.error = "版本或文件清单变化，需重新试扫描";
         if (report.error) return { report };
-        if (importing && old?.version && old.version === f.version && service && !old.issue)
+        if (importing && old?.version && old.version === f.version && !old.issue &&
+          ((service && old.service === service.id && old.student === service.student) || (old.historical && !service)))
           return { report: { ...report, ...old.counts, unchanged: true } };
         try {
           const book = await parseProgressBook(await (adapters.read || readProgressBook)(f, headers), {
@@ -240,7 +252,8 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         const results = await Promise.all(books.slice(i, i + 4).map(inspect));
         for (const { report: r, book, counts } of results) {
           seen.add(r.id);
-          if (importing && book && r.service) {
+          if (plan && book) entries.push({ report: r, book, counts });
+          else if (importing && book && r.service) {
             try {
               const file = { id: r.id, title: r.title, version: r.version, counts };
               await change(
@@ -259,14 +272,14 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         }
         if (i % 40 === 0) {
           log("reading", { processed: batch.files.length, total: books.length });
-          await persist();
+          if (!plan) await persist();
         }
       }
       const missing = [...state.files.values()].filter((f) => !seen.has(f.id));
       batch.unavailable = missing.map((f) => ({ id: f.id, title: f.title }));
-      if (importing) {
+      if (importing && !plan) {
         const failures = new Map(
-          batch.files.filter((f) => f.error || !f.service).map((f) => [f.id, f.error || "归属失效"]),
+          batch.files.filter((f) => f.error || (!f.service && !f.unchanged)).map((f) => [f.id, f.error || "归属失效"]),
         );
         for (const f of missing) failures.set(f.id, "文件已移出、删除或无权读取");
         await change(
@@ -309,7 +322,16 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         activeMultiFile: matched.filter((fs) => fs.length > 1).length,
       });
       batch.totals.unavailable = missing.length;
+      if (plan) {
+        log("initial-read", { readable: batch.totals.readable, rows: batch.totals.rows, errors: batch.totals.errors });
+        requireValue(!closed && (await latest())?.id === review.id, "核对基准已变化");
+        await commitInitial(db, state, review, batch, entries, flags);
+        log("initial-committed", batch.totals.initial);
+        log("initial-verified", await verifyInitial(db, batch.id));
+        return batch;
+      }
     } catch (e) {
+      if (plan) throw e;
       batch.error = safeIssue(e);
     }
     batch.done = true;
@@ -328,6 +350,26 @@ export function scanner(db, store, env = process.env, adapters = {}) {
   async function background() {
     if (closed || working || !roots.length) return;
     const last = await latest();
+    if (env.PROFESSOR_INITIAL_APPROVAL) {
+      try {
+        const plan = JSON.parse(env.PROFESSOR_INITIAL_APPROVAL);
+        requireValue(!allowImport && /^[0-9a-f]{64}$/.test(plan.review) && plan.scope === scope, "核对授权不符");
+        const id = "initial-" + plan.review;
+        if (await db.prepare("SELECT id FROM professor_runs WHERE id=?").bind(id).first()) {
+          log("initial-replay-skipped", { committed: true });
+          return;
+        }
+        if (await db.prepare("SELECT seq FROM professor_events LIMIT 1").first()) {
+          log("initial-skipped", { existingJournal: true });
+          return;
+        }
+        return await start("import", "system:approved", last?.id, undefined, plan);
+      } catch (e) {
+        const issue = e.publicStatus && /^核对|^请先完成/.test(e.message) ? e.message : safeIssue(e);
+        log("initial-error", { issue, code: /^[A-Z0-9_]{3,24}$/.test(e.code) ? e.code : undefined });
+        return;
+      }
+    }
     const tag = env.PROFESSOR_PREVIEW_ONCE;
     if (
       tag &&
@@ -364,7 +406,7 @@ export function scanner(db, store, env = process.env, adapters = {}) {
   }
   return {
     ready,
-    start,
+    start: (mode, actor, reviewId, tag) => start(mode, actor, reviewId, tag),
     latest,
     allowImport,
     configured: !!roots.length,

@@ -22,6 +22,8 @@ type FileRow = {
   invalid: number;
   excluded: number;
   imported?: boolean;
+  historical?: boolean;
+  heldRows?: number[];
   unchanged?: boolean;
 };
 type Run = {
@@ -34,6 +36,8 @@ type Run = {
   files: FileRow[];
   unavailable?: { id: string; title: string }[];
   totals?: {
+    initial?: { people: number; sources: number; held: number; historical: number; historicalRows: number;
+      anchors: number; statuses: Record<string, number> };
     files: number;
     readable: number;
     rows: number;
@@ -159,7 +163,7 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
             " · " +
             (run.mode === "preview" ? "只读试扫描" : run.mode === "sync" ? "增量同步" : "已核对导入")
           : "暂无扫描记录"}
-        {!result?.allowImport && "　正式入库已关闭。试扫描不会改动 Drive 文件或访问学生邮箱。"}
+        {!result?.allowImport && "　手动导入已关闭。试扫描不会改动 Drive 文件或访问学生邮箱。"}
         {result && !result.configured && " 尚未配置根目录。"}
         {result?.running && run && !run.done && " 已检查 " + run.files.length + " 份。"}
         {run && !run.done && !result?.running && " 任务中断，请重新试扫描。"}
@@ -181,6 +185,12 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
               </div>
             ))}
           </div>
+          {total.initial && <div className="pf-note">
+            <strong>本批建立 {total.initial.people.toLocaleString("zh-CN")} 份档案</strong>
+            <p>关联 {total.initial.sources.toLocaleString("zh-CN")} 行来源，另存 {total.initial.held} 行非个人记录。
+              其中 {total.initial.historical} 份历史表尚未绑定，暂不计入学生人数。{total.initial.anchors} 行保留了合并区域的学校依据。</p>
+            <p>{Object.entries(total.initial.statuses).map(([k,v]) => k + " " + v).join(" · ")}。待核实档案可能包含同一人的不同记录。</p>
+          </div>}
           {total.activeStudents !== undefined && (
             <p>
               在办申请共 {total.activeStudents} 人。按已绑定或候选归属唯一统计，{total.activeWithFile}{" "}
@@ -274,7 +284,8 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
                     <td>
                       {f.error ||
                         [
-                          f.imported ? "已导入" : f.unchanged ? "无变化" : "读取成功",
+                          f.historical ? "历史来源已入库" : f.imported ? "已导入" : f.unchanged ? "无变化" : "读取成功",
+                          f.heldRows?.length ? "非个人记录另存于第 " + f.heldRows.join("、") + " 行" : "",
                           f.missing?.length ? "缺 " + f.missing.join("、") : "",
                           f.excluded ? "排除测试 " + f.excluded + " 行" : "",
                           f.invalid ? "无效 " + f.invalid + " 行" : "",

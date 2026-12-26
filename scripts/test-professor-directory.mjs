@@ -290,10 +290,22 @@ try {
   assert(!JSON.stringify(publicData).includes("私人信息"));
   await assert.rejects(api.handle(member, { action: "report" }, true), /权限/);
   await assert.rejects(api.handle(member, { action: "edit", id }, false), /权限/);
-  await assert.rejects(
-    api.handle(member, { action: "recommend", student: "s5", service: "v5" }, true),
-    /无权/,
-  );
+  const restricted = createDirectory(db, store, scope, {
+    ...env, PROFESSOR_REVIEWERS: "u,supervisor", PROFESSOR_RESEARCH_AI: "1",
+  }, adapters);
+  for (const actor of [member, { role: "user", id: "supervisor", isAcademicSupervisor: true }]) {
+    const read = await restricted.handle(actor, { action: "list" }, true);
+    assert(!read.manager && !read.recommend && !read.ai && read.people.length === 3);
+    assert(!(await restricted.handle(actor, { action: "detail", id }, true)).sources);
+    assert(!(await restricted.handle(actor, { action: "capabilities", student: "s5" }, true)).recommend);
+    for (const action of ["report", "recommend", "preview", "import", "save", "edit", "bind",
+      "split", "merge", "undo", "research", "promise", "unknown"]) {
+      for (const get of [true, false]) await assert.rejects(
+        restricted.handle(actor, { action, id, student: "s5", service: "v5" }, get), { publicStatus: 403 });
+    }
+  }
+  assert((await restricted.handle(admin, { action: "list" }, true)).manager);
+  restricted.close();
   await act("promise", { id, source, value: true });
   await act("edit", { id, values: { keywords: "机器人、感知", status: "可联系" } });
   const rec = (student) => api.handle(admin, { action: "recommend", student, service: "v5" }, true);

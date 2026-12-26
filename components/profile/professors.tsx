@@ -13,6 +13,10 @@ type Source = {
   sheet: string;
   row: number;
   version: string;
+  historical?: boolean;
+  reviewKind?: string;
+  schoolAnchor?: [number, number, string];
+  appointmentReview?: boolean;
   student: string;
   service: string;
   school: string;
@@ -97,8 +101,11 @@ function Profile({ p, list, reload }: { p: Professor; list: List; reload: () => 
   const canSave = !!reason.trim() && !busy && !!info;
   const sourceInfo = (s: Source) =>
     [
-      w.students.find((t) => t.id === s.student)?.name || "历史学生",
-      s.school,
+      s.historical ? "历史来源 · 未绑定学生" : w.students.find((t) => t.id === s.student)?.name || "历史学生",
+      s.school || "原校名空白",
+      s.schoolAnchor && "原表合并区 " + s.schoolAnchor[0] + "–" + s.schoolAnchor[1] + " 行 · " + s.schoolAnchor[2],
+      s.reviewKind,
+      s.appointmentReview && "关注任职状态",
       s.name,
       s.email,
       s.contacted ? "有联系证据" : "仅名单",
@@ -327,7 +334,7 @@ export default function Professors() {
     <>
       <PageHead
         title="教授库"
-        count={people.length + " 位教授"}
+        count={people.length.toLocaleString("zh-CN") + " 份档案"}
         actions={
           list?.manager && (
             <button className="btn primary" onClick={() => showReport(!report)}>

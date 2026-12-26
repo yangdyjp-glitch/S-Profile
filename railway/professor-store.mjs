@@ -21,37 +21,36 @@ export async function snapshot(db) {
 
 // Use one journal sequence as a compare-and-swap guard. Every file, its new version,
 // and the exact before/after links are committed in the same business transaction.
-export async function change(db, state, { actor, action, reason, batch = randomUUID() }, edit) {
+export async function change(db, state, { actor, action, reason, batch = randomUUID(), extra = [] }, edit) {
   const before = Object.fromEntries(tables.map((k) => [k, new Map(state[k])]));
   const changes = [],
     upserts = [],
     deletes = [];
   edit(state);
   for (const k of tables) {
+    const rows = [], removed = [];
     for (const id of new Set([...before[k].keys(), ...state[k].keys()])) {
       const old = before[k].get(id) || null,
         row = state[k].get(id) || null;
       if (old === row || encode(old) === encode(row)) continue;
       changes.push({ k, id, old, row });
-      if (!row) deletes.unshift(db.prepare("DELETE FROM professor_" + k + " WHERE id=?").bind(id));
-      else if (k === "sources")
-        upserts.push(
-          db
-            .prepare(
-              "INSERT INTO professor_sources(id,professor,file_id,data) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET professor=excluded.professor,file_id=excluded.file_id,data=excluded.data",
-            )
-            .bind(id, row.professor, row.file, encode(row)),
-        );
-      else
-        upserts.push(
-          db
-            .prepare(
-              "INSERT INTO professor_" +
-                k +
-                "(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-            )
-            .bind(id, encode(row)),
-        );
+      if (!row) removed.push(id);
+      else rows.push(k === "sources" ? [id, row.professor, row.file, encode(row)] : [id, encode(row)]);
+    }
+    // Keep statements under 999 parameters and commit the entire journal atomically.
+    const source = k === "sources";
+    const columns = source ? "(id,professor,file_id,data)" : "(id,data)";
+    const update = source ? "professor=excluded.professor,file_id=excluded.file_id,data=excluded.data" : "data=excluded.data";
+    for (let i = 0; i < rows.length; i += 200) {
+      const chunk = rows.slice(i, i + 200);
+      const slots = chunk.map(() => source ? "(?,?,?,?)" : "(?,?)").join(",");
+      upserts.push(db.prepare("INSERT INTO professor_" + k + columns + " VALUES " + slots +
+        " ON CONFLICT(id) DO UPDATE SET " + update).bind(...chunk.flat()));
+    }
+    for (let i = 0; i < removed.length; i += 500) {
+      const chunk = removed.slice(i, i + 500);
+      deletes.unshift(db.prepare("DELETE FROM professor_" + k + " WHERE id IN (" +
+        chunk.map(() => "?").join(",") + ")").bind(...chunk));
     }
   }
   if (!changes.length) return;
@@ -59,7 +58,7 @@ export async function change(db, state, { actor, action, reason, batch = randomU
     .prepare("INSERT INTO professor_events(seq,batch,actor,at,action,reason,changes) VALUES(?,?,?,?,?,?,?)")
     .bind(state.seq + 1, batch, actor, Date.now(), action, reason, encode(changes));
   try {
-    await db.batch([log, ...upserts, ...deletes]);
+    await db.batch([log, ...upserts, ...deletes, ...extra]);
     state.seq++;
   } catch (e) {
     if (/unique|duplicate/i.test(e.message)) requireValue(false, "资料已变化，请刷新核对", 409);
@@ -123,16 +122,20 @@ export function importBook(state, file, book, binding) {
     if (src.file === file.id) previous.push(src);
     else if (!src.removed && !state.files.get(src.file)?.issue) known.push(src);
   }
-  const rows = associate(book.records, previous, known, randomUUID);
+  const current = state.files.get(file.id);
+  const held = new Set((current?.held || []).map(r => compact(r.name)));
+  const records = book.records.filter(r => !held.has(compact(r.name)));
+  const rows = associate(records, previous, known, randomUUID);
   const changed = new Set(rows.map((s) => s.id));
   for (const old of previous)
     if (!changed.has(old.id) && !old.removed) state.sources.set(old.id, { ...old, removed: true });
-  const current = state.files.get(file.id);
   requireValue(
     !current?.student || (current.student === binding.student && current.service === binding.service),
     "文件原有归属不一致，需核实",
   );
-  state.files.set(file.id, { ...file, ...binding, issue: "" });
+  state.files.set(file.id, { ...file, ...binding, issue: "", ...(held.size && {
+    held: book.records.filter(r => held.has(compact(r.name))).map(r => ({ ...r, sheet: book.sheet, reviewKind: "姓名非个人" })),
+  }) });
   for (const row of rows) {
     const person = state.people.get(row.professor) || { id: row.professor };
     const old = state.sources.get(row.id);
@@ -143,6 +146,8 @@ export function importBook(state, file, book, binding) {
       state.people.set(row.professor, { ...person, edits, verified: false });
     } else state.people.set(row.professor, person);
     state.sources.set(row.id, {
+      ...(old?.reviewKind && {reviewKind: old.reviewKind, appointmentReview: old.appointmentReview}),
+      ...(old?.schoolAnchor && old.version === file.version && old.row === row.row && {schoolAnchor: old.schoolAnchor}),
       ...row,
       ...binding,
       file: file.id,
@@ -162,6 +167,7 @@ export function directory(state, store) {
     byPerson.get(s.professor).push({ ...s, unavailable: !!state.files.get(s.file)?.issue });
     if (
       s.removed ||
+      s.historical ||
       !s.email ||
       shared(s.email) ||
       s.invalidEmail ||

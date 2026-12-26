@@ -304,7 +304,7 @@ export function associate(rows, previous, known, createId) {
       ...row,
       professor,
       id: old?.id || createId(),
-      ambiguous: old?.ambiguous ?? !!match.ambiguous,
+      ambiguous: !!row.ambiguous || (old?.ambiguous ?? !!match.ambiguous),
       promise: old?.promise ?? null,
     };
     result.push(s);
@@ -318,6 +318,7 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
   const active = sources.filter((s) => !s.removed);
   const profile = { id: person.id };
   for (const k of fields) profile[k] = edits[k] ?? active.find((s) => s[k])?.[k] ?? "";
+  if (!profile.school) profile.school = active.find(s => s.schoolAnchor)?.schoolAnchor[2] || "";
   const evidence = new Set(),
     replies = new Set(),
     offers = new Set(),
@@ -331,6 +332,11 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
     first = Math.min(first || time, time);
   };
   for (const s of active) {
+    if (s.historical) {
+      // The source preserves the evidence, but no identified student can be counted yet.
+      at(s.last);
+      continue;
+    }
     if (s.contacted) evidence.add(s.student);
     if (s.replied) replies.add(s.student);
     if (s.promise != null) reviewed = true;

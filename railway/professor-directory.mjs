@@ -70,16 +70,14 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
   const scan = scanner(db, store, env, adapters);
   const recommend = env.PROFESSOR_RECOMMEND === "1",
     ai = env.PROFESSOR_RESEARCH_AI === "1";
-  const delegated = (env.PROFESSOR_REVIEWERS || "").split(",").filter(Boolean);
   async function handle(actor, input, get) {
-    const manager = delegated.length
-      ? delegated.includes(actor.id)
-      : actor.role === "admin" || actor.isAcademicSupervisor === true;
+    const manager = actor.role === "admin";
     const action = input.action || "list",
       actorId = actor.id;
-    const admin = () => check(manager, "需要教授库管理权限", 403);
+    const admin = () => check(manager, "需要系统管理员权限", 403);
+    if (!get || !["list", "detail", "capabilities"].includes(action)) admin();
     if (get && action === "capabilities") {
-      if (!recommend || !input.student) return { recommend: false };
+      if (!manager || !recommend || !input.student) return { recommend: false };
       const { list } = await scope(actor, input.student);
       return { recommend: list.some((s) => s.id === input.service) };
     }
@@ -119,7 +117,7 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
     const list = directory(state, store);
     const item = list.find((p) => p.profile.id === input.id);
     if (get && action === "list")
-      return { manager, ai, recommend, seq: state.seq, people: list.map((p) => p.profile) };
+      return { manager, ai: manager && ai, recommend: manager && recommend, seq: state.seq, people: list.map((p) => p.profile) };
     if (get && action === "detail") {
       check(item, "档案不存在", 404);
       return {
@@ -185,19 +183,24 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
         latest?.done &&
           file &&
           service &&
-          !state.files.has(input.file) &&
+          (!state.files.has(input.file) || state.files.get(input.file).historical) &&
           !store.one("SELECT 1 FROM professor_targets WHERE file=?", input.file),
         "请核实文件与申请服务",
       );
-      await change(db, state, { actor: actorId, action: "只读绑定", reason }, (s) =>
+      await change(db, state, { actor: actorId, action: "只读绑定", reason }, (s) => {
+        const prior = s.files.get(file.id);
+        check(!prior || (prior.version === file.version && !prior.issue), "文件已变化，请重新核对");
+        const binding = { student: service.student, service: service.id, historical: false };
         s.files.set(file.id, {
+          ...prior,
           id: file.id,
           title: file.title,
-          student: service.student,
-          service: service.id,
-          version: "",
-        }),
-      );
+          ...binding,
+          version: prior?.version || "",
+        });
+        if (prior) for (const [key, source] of s.sources)
+          if (source.file === file.id) s.sources.set(key, { ...source, ...binding });
+      });
       return { ok: true };
     }
     check(item, "档案不存在", 404);
