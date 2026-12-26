@@ -88,8 +88,7 @@ const api = archiveDrive({}, async (uri, params) => {
   }
   const item = nodes.get(url.pathname.split("/").at(-1));
   assert(item);
-  if (params.method || url.searchParams.get("alt") === "media")
-    assert.equal(params.headers["If-Match"], item.etag);
+  if (params.method) assert.equal(params.headers["If-Match"], item.etag);
   if (params.method === "PATCH" || params.method === "PUT") {
     assert.notEqual(item.id, root);
     item.version = String(Number(item.version) + 1);
@@ -106,9 +105,17 @@ const api = archiveDrive({}, async (uri, params) => {
     }
     return Response.json({ id: item.id });
   }
-  if (url.searchParams.get("alt") === "media") return new Response(content.get(item.id));
+  if (url.searchParams.get("alt") === "media") {
+    if (params.headers["If-Match"]) return new Response(null, { status: 412 });
+    return new Response(content.get(item.id), { headers: { ETag: "media-" + item.etag } });
+  }
   return Response.json({ ...item, fileSize: content.get(item.id)?.length });
 });
+const original = await api.meta(first.file);
+assert.deepEqual(await api.read(original), content.get(first.file));
+for (const change of [{ version: "stale" }, { etag: "stale" }, { fileSize: original.fileSize + 1 }])
+  await assert.rejects(api.read({ ...original, ...change }), /读取期间发生变化/);
+assert.equal(writes, 0);
 const adapters = {
   archive: api,
   manual: true,

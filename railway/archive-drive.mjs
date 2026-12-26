@@ -95,9 +95,19 @@ export function archiveDrive(headers, http = fetch) {
   }
   async function read(info) {
     ensure(+info.fileSize > 0 && +info.fileSize < 16 * 1024 * 1024, "工作簿大小异常");
-    const data = await call(path(info.id) + "?alt=media", { headers: { "If-Match": info.etag } });
+    // Compare two metadata representations. A media download can have a
+    // different ETag. Mutations still require the verified metadata ETag.
+    const data = await call(path(info.id) + "?alt=media");
     const bytes = Buffer.from(await data.arrayBuffer());
-    ensure(bytes.length === +info.fileSize, "工作簿内容发生变化");
+    const after = await meta(info.id);
+    ensure(
+      info.version &&
+        after.version === info.version &&
+        after.etag === info.etag &&
+        bytes.length === +info.fileSize &&
+        bytes.length === +after.fileSize,
+      "工作簿读取期间发生变化，请重试",
+    );
     return bytes;
   }
   async function rename(info, title) {
