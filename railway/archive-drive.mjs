@@ -175,6 +175,5 @@ export async function findSlot(api, root, entries) {
   );
   const ids = { parent, child, file: books[0].id };
   const { book } = await inspectTree(api, root, ids);
-  ensure((await api.read(book)).equals(Buffer.from(marker(parent, child))), "待初始化文件内容不符");
-  return ids;
+  return { ids, book, bytes: await api.read(book) };
 }

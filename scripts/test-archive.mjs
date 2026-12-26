@@ -228,8 +228,37 @@ assert.equal((await call("archive", { scope, action: "check" })).max, 318);
 assert.equal(writes, 0);
 nodes.get(first.child).permissions.push({ id: "extra", type: "user" });
 await call("archive", { scope, action: "check" }, "admin", 422);
+await call("archive", { scope, action: "on", confirm: true }, "admin", 422);
+assert(!(await call("archive")).active);
 nodes.get(first.child).permissions.pop();
-await call("archive", { scope, action: "on", confirm: true });
+const markerBytes = content.get(first.file);
+content.set(first.file, Buffer.from("not a placeholder"));
+await call("archive", { scope, action: "on", confirm: true }, "admin", 422);
+assert.equal(writes, 0);
+content.set(first.file, markerBytes);
+interrupt = true;
+await call("archive", { scope, action: "on", confirm: true }, "admin", 422);
+assert(!(await call("archive")).active);
+assert.equal(writes, 1);
+const blank = new ExcelJS.Workbook();
+await blank.xlsx.load(content.get(first.file));
+assert.deepEqual(
+  blank.worksheets.map((s) => s.name),
+  ["学生信息", "邮件发送情况", "邮箱"],
+);
+assert(!blank.getWorksheet("学生信息").getCell("B3").text);
+assert(!blank.getWorksheet("学生信息").getCell("D3").text);
+const preflight = content.get(first.file);
+content.set(first.file, Buffer.from("manual edit during preflight"));
+await call("archive", { scope, action: "on", confirm: true }, "admin", 422);
+assert(!(await call("archive")).active);
+content.set(first.file, preflight);
+assert.equal((await call("archive", { scope, action: "on", confirm: true })).max, 318);
+assert.equal(writes, 1);
+assert.equal((await call("archive", { scope, action: "check" })).ready, true);
+assert((await call("archive")).active);
+// Count actual student-file writes separately from the first, blank-only check.
+writes = 0;
 for (let i = 0; i < 20 && (await call("archive")).busy; i++) await wait(10);
 assert.equal((await call("archive")).pending, 0);
 app.close();
@@ -285,13 +314,26 @@ try {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(bytes);
   const info = workbook.getWorksheet("学生信息");
+  assert.deepEqual(
+    workbook.worksheets.map((s) => s.name),
+    ["学生信息", "邮件发送情况", "邮箱"],
+  );
+  assert(!JSON.stringify(workbook.model).includes("申请学校出愿情况"));
   assert.equal(info.getCell("B3").value, "319");
   assert.equal(info.getCell("D3").value, "新生样例");
   assert.equal(info.getCell("B5").value, "=test");
   assert(!info.getCell("B5").formula);
   assert(!JSON.stringify(workbook.model).includes("not-for-export"));
-  const patched = await patchBook(bytes, { name: "例示教授", school: "例示大学", replies: [] });
+  const patched = await patchBook(bytes, {
+    name: "例示教授",
+    school: "例示大学",
+    email: "demo@example.invalid",
+    replies: [],
+  });
   assert.equal(patched.row, 3);
+  assert.equal(patched.emailColumn, "H");
+  const emailSheet = await openTable(patched.output);
+  assert.equal(emailSheet.rows.get(3).cells.H.value, "demo@example.invalid");
   await worker.tick();
   assert.equal(writes, 1);
   assert.throws(() => archiveIdentity({ history: 2, name: "同名学生", targets: ["2027-04"] }), /同名/);

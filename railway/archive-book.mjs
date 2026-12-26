@@ -65,16 +65,9 @@ function template() {
     });
   }
   s.mergeCells("A9:D9");
-  s.getCell("A9").value = "请在“申请学校出愿情况”登记申请安排，在“邮件发送情况”查看教授联络记录。";
+  s.getCell("A9").value = "请在 S-Profile 登记学校申请，在“邮件发送情况”查看教授联络记录。";
   style(s.getCell("A9"), "F5F6F4", muted);
   s.getRow(9).height = 32;
-  table(
-    book,
-    "申请学校出愿情况",
-    "申请学校的出愿情况",
-    [24, 27, 27, 47, 39],
-    ["合同校", "研究科", "出愿截止日期", "出愿要项链接", "备注"],
-  );
   table(
     book,
     "邮件发送情况",

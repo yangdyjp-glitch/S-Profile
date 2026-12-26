@@ -77,6 +77,11 @@ export function archiveWorker({
   run(
     "CREATE TABLE IF NOT EXISTS archive_settings(root TEXT PRIMARY KEY, active INTEGER, first_seq INTEGER, issue TEXT, checked INTEGER)",
   );
+  // Remember the exact empty workbook written on first activation. A network
+  // interruption may leave either this version or the original owner marker.
+  run(
+    "CREATE TABLE IF NOT EXISTS archive_preflight(root TEXT PRIMARY KEY, parent TEXT, child TEXT, file TEXT, expected TEXT)",
+  );
   run(`CREATE TABLE IF NOT EXISTS archive_tasks(service TEXT PRIMARY KEY, student TEXT NOT NULL, root TEXT NOT NULL,
     seq INTEGER, state TEXT, issue TEXT, at INTEGER, number INTEGER, parent TEXT UNIQUE, child TEXT UNIQUE,
     file TEXT UNIQUE, fingerprint TEXT, expected TEXT, UNIQUE(root,number))`);
@@ -100,6 +105,68 @@ export function archiveWorker({
   const check = adapters.inspect || checkWorkbook;
   const list = adapters.list || listWorkbooks;
   const scope = digest(["archive-v1", root]);
+  const isMarker = (ids, bytes) => bytes.equals(Buffer.from(marker(ids.parent, ids.child)));
+  function isBlank(ids, bytes) {
+    if (isMarker(ids, bytes)) return true;
+    const probe = one(
+      "SELECT expected FROM archive_preflight WHERE root=? AND parent=? AND child=? AND file=?",
+      root,
+      ids.parent,
+      ids.child,
+      ids.file,
+    );
+    return !!probe && probe.expected === hash(bytes);
+  }
+  async function freeSlot(api, entries) {
+    const slot = await findSlot(api, root, entries);
+    const { ids, bytes } = slot;
+    ensure(isBlank(ids, bytes), "待初始化文件内容不符");
+    ensure(
+      !one("SELECT 1 FROM archive_tasks WHERE parent=? OR file=?", ids.parent, ids.file) &&
+        !one("SELECT 1 FROM professor_targets WHERE file=?", ids.file),
+      "已有任务使用准备目录",
+    );
+    return slot;
+  }
+  async function activationCheck() {
+    const headers = await auth(account, fetch, false);
+    const api = adapters.archive || archiveDrive(headers);
+    const entries = await api.children(root);
+    const max = checkDirectory(entries, "", null);
+    const { ids, book, bytes } = await freeSlot(api, entries);
+    if (isMarker(ids, bytes)) {
+      const empty = await archiveBook({});
+      ensure(!(await adapters.directoryFiles()).some((f) => f.id === ids.file), "准备文件已有归属");
+      ensure(
+        !closed &&
+          !enabled() &&
+          writeDefault() &&
+          !one("SELECT 1 FROM professor_targets WHERE file=?", ids.file),
+        "请刷新建档状态",
+      );
+      run(
+        "INSERT OR REPLACE INTO archive_preflight(root,parent,child,file,expected) VALUES(?,?,?,?,?)",
+        root,
+        ids.parent,
+        ids.child,
+        ids.file,
+        hash(empty),
+      );
+      await api.write(book, empty);
+    }
+    const info = await check(ids.file, headers, fetch, await auth(account, fetch, true));
+    const after = await freeSlot(api, await api.children(root));
+    ensure(
+      after.ids.file === ids.file &&
+        !isMarker(after.ids, after.bytes) &&
+        info.title === placeholder &&
+        info.editable &&
+        !info.blankTitle &&
+        String(info.version) === String(after.book.version),
+      "空白模板回读不一致，请复核",
+    );
+    return max;
+  }
   async function personFor(t) {
     const row = (await roster()).find((p) => p.service === t.service && p.student === t.student);
     ensure(row, "申请已结束、已合格或不在办理范围内");
@@ -179,7 +246,7 @@ export function archiveWorker({
     )[0];
     ensure(existing && !existing.candidates.length, "已找到候选工作簿，等待原有匹配流程或人工确认");
     if (!t.file) {
-      const ids = await findSlot(api, root, entries);
+      const { ids } = await freeSlot(api, entries);
       await recheck();
       tx(() => {
         const last = one("SELECT MAX(number) AS n FROM archive_tasks WHERE root=?", root).n || 0;
@@ -225,7 +292,7 @@ export function archiveWorker({
     const before = await api.read(book);
     // A lost network response must never cause a second write to a workbook
     // that has already been handed over, even if someone has edited it.
-    if (before.equals(Buffer.from(marker(t.parent, t.child)))) {
+    if (isBlank(t, before)) {
       ensure(book.title === placeholder, "原表已被改名");
       const bytes = await archiveBook(data);
       await recheck();
@@ -388,11 +455,7 @@ export function archiveWorker({
     if (input.action === "check") {
       const api = adapters.archive || archiveDrive(await auth(account, fetch, false));
       const entries = await api.children(root);
-      const ids = await findSlot(api, root, entries);
-      ensure(
-        !one("SELECT 1 FROM archive_tasks WHERE parent=? OR file=?", ids.parent, ids.file),
-        "已有任务使用准备目录",
-      );
+      await freeSlot(api, entries);
       return { ready: true, max: checkDirectory(entries, "", null) };
     }
     if (input.action === "retry") {
@@ -412,6 +475,16 @@ export function archiveWorker({
     }
     ensure(["on", "off"].includes(input.action) && input.confirm === true, "请先确认建档范围");
     const on = input.action === "on";
+    let max;
+    if (on && !settings()) {
+      ensure(!busy && writeDefault(), "请先开启默认自动写入，或等待当前检查完成");
+      busy = true;
+      try {
+        max = await activationCheck();
+      } finally {
+        busy = false;
+      }
+    }
     const head = on ? (await query("SELECT COALESCE(MAX(seq),0) AS seq FROM revisions"))[0].seq : 0;
     ensure(
       !closed && enabled() !== on && (!on || (writeDefault() && Number.isSafeInteger(head))),
@@ -421,10 +494,10 @@ export function archiveWorker({
     tx(() => {
       if (on) run("INSERT OR REPLACE INTO archive_settings(root,active,first_seq) VALUES(?,1,?)", root, head);
       else run("UPDATE archive_settings SET active=0 WHERE root=?", root);
-      audit(actor, on ? "archive-on" : "archive-off", { scope, head });
+      audit(actor, on ? "archive-on" : "archive-off", { scope, head, max });
     });
     if (on) void tick();
-    return { ok: true };
+    return { ok: true, max };
   }
   if (available && !adapters.manual) {
     timer = setInterval(tick, 60000);

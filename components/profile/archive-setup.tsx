@@ -44,6 +44,8 @@ export function ArchiveSetup({ initial, writeDefault }: { initial: ArchiveStatus
       else {
         setConfirm(false);
         setState(await request<ArchiveStatus>("mail/archive"));
+        if (action === "on" && result.max != null)
+          setNote("空白工作簿写入及回读通过，现有最大编号为 " + result.max + "。新生自动建档已开启。");
         if (action === "retry") setNote("已安排重试，稍后刷新查看结果。");
       }
     } catch (e) {
@@ -88,7 +90,7 @@ export function ArchiveSetup({ initial, writeDefault }: { initial: ArchiveStatus
           <small>
             {state.active
               ? "暂停后不处理新申请，保留已经创建的文件。恢复时继续未完成的任务，暂停期间新建的服务不补建。"
-              : "只对开启后新建的在办申请生效。需要所有者账号提供空白档案，未准备好时先排队。已有同名目录或多份服务时转人工核对。"}
+              : "首次开启会在专用准备目录写入并回读空白模板，检查通过后只处理新建的在办申请。已有同名目录或多份服务时转人工核对。"}
           </small>
           <button className="btn primary" disabled={working} onClick={() => act(state.active ? "off" : "on")}>
             {state.active ? "确认暂停建档" : "确认开启新生建档"}
