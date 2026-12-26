@@ -7,7 +7,7 @@ import { driveCredential, mailCredential } from "../railway/professor-credential
 import { extractProfessor, newText, evidence } from "../railway/professor-ai.mjs";
 import { professorSync } from "../railway/professor-sync.mjs";
 import { patchBook } from "../railway/professor-sheet.mjs";
-import { writeContact } from "../railway/professor-drive.mjs";
+import { checkWorkbook, writeContact } from "../railway/professor-drive.mjs";
 
 const sample = {
   school: "例示大学",
@@ -141,6 +141,27 @@ assert.equal(writes, 0);
 await writeContact(target, row, {}, async () => true, mockDrive);
 await writeContact(target, row, {}, async () => true, mockDrive);
 assert.equal(writes, 1);
+meta.title = "更名后的工作簿.xlsx";
+await assert.rejects(writeContact(target, next, {}, async () => true, mockDrive), /身份/);
+const approved = { ...target, confirmed: true };
+await writeContact(approved, next, {}, async () => true, mockDrive);
+assert.equal(writes, 2);
+assert.equal((await checkWorkbook(target.file, {}, mockDrive)).blankTitle, false);
+meta.capabilities = { canEdit: false };
+await assert.rejects(writeContact(approved, row, {}, async () => true, mockDrive), /编辑权限/);
+meta.capabilities.canEdit = true;
+meta.id = "anotherfile000000000000000";
+await assert.rejects(writeContact(approved, row, {}, async () => true, mockDrive), /身份/);
+meta.id = target.file;
+remote = await build((s) => { s.getCell("A1").value = "  "; });
+assert.equal((await checkWorkbook(target.file, {}, mockDrive)).blankTitle, true);
+await assert.rejects(writeContact(approved, row, {}, async () => true, mockDrive), /结构/);
+await writeContact({ ...approved, allowBlankTitle: true }, row, {}, async () => true, mockDrive);
+assert.equal(writes, 3);
+remote = await build((s) => { s.getCell("G2").value = "其他"; });
+await assert.rejects(checkWorkbook(target.file, {}, mockDrive), /结构/);
+remote = await build((s) => { s.getCell("A1").value = "其他"; });
+await assert.rejects(patchBook(remote, { ...row, allowBlankTitle: true }), /结构/);
 const store = mailStore(":memory:", randomBytes(32));
 const jwk = mailCredential(store, { MAIL_AI_PROVISION: "1" }).publicKey;
 const encrypted = publicEncrypt(

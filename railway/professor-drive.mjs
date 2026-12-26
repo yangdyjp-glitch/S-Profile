@@ -1,5 +1,6 @@
 import { sign } from "node:crypto";
-import { patchBook } from "./professor-sheet.mjs";
+import { inspectBook, patchBook } from "./professor-sheet.mjs";
+import { legacyMatch, validId } from "./professor-match.mjs";
 
 const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const endpoint = "https://oauth2.googleapis.com/token";
@@ -37,8 +38,8 @@ export async function driveSession(credentials, http = fetch) {
 }
 
 // The original is an Office workbook on Drive. Keep the file ID and all other XML parts intact.
-export async function writeContact(target, item, headers, active, http = fetch) {
-  if (!/^[\w-]{20,120}$/.test(target.file)) throw new Error("Excel 文件标识无效");
+function workbook(target, headers, http) {
+  if (!validId(target.file)) throw new Error("Excel 文件标识无效");
   const path = "/drive/v2/files/" + target.file;
   const fileUrl = "https://www.googleapis.com" + path;
   const meta = async () =>
@@ -46,26 +47,46 @@ export async function writeContact(target, item, headers, active, http = fetch) 
       await request(
         http,
         fileUrl +
-          "?supportsAllDrives=true&fields=id,title,etag,version,mimeType,editable,fileSize,labels(trashed)",
+          "?supportsAllDrives=true&fields=id,title,etag,version,mimeType,capabilities(canEdit),fileSize,labels(trashed)",
         { headers },
       )
     ).json();
-  const info = await meta();
-  if (
-    info.id !== target.file ||
-    info.title !== target.title ||
-    info.mimeType !== mime ||
-    !info.editable ||
-    info.labels?.trashed ||
-    !info.etag ||
-    !info.version ||
-    !(+info.fileSize < 16777216)
-  )
-    throw new Error("Excel 文件身份、版本或编辑权限异常");
+  const guarded = async () => {
+    const info = await meta();
+    if (
+      info.id !== target.file ||
+      (!target.confirmed && !legacyMatch(info.title, target.title)) ||
+      info.mimeType !== mime ||
+      !(info.capabilities?.canEdit ?? info.editable) ||
+      info.labels?.trashed ||
+      !info.etag ||
+      !info.version ||
+      !(+info.fileSize < 16777216)
+    )
+      throw new Error("Excel 文件身份、版本或编辑权限异常");
+    return info;
+  };
   const read = async () =>
     Buffer.from(
       await (await request(http, fileUrl + "?alt=media&supportsAllDrives=true", { headers })).arrayBuffer(),
     );
+  return { path, meta: guarded, read };
+}
+
+export async function checkWorkbook(file, headers, http = fetch) {
+  const { meta, read } = workbook({ file, confirmed: true }, headers, http);
+  const before = await meta();
+  const { blankTitle } = await inspectBook(await read());
+  const after = await meta();
+  if (after.version !== before.version || after.etag !== before.etag)
+    throw new Error("Excel 检查期间已变更，请重试");
+  return { title: after.title, version: after.version, blankTitle };
+}
+
+export async function writeContact(target, item, headers, active, http = fetch) {
+  const { path, meta, read } = workbook(target, headers, http);
+  const info = await meta();
+  item = { ...item, allowBlankTitle: !!target.confirmed && !!target.allowBlankTitle };
   const change = await patchBook(await read(), item);
   const after = await meta();
   if (after.etag !== info.etag || after.version !== info.version || !(await active()))
@@ -87,4 +108,44 @@ export async function writeContact(target, item, headers, active, http = fetch) 
       throw new Error("Excel 回读不一致，请核对");
   }
   return { row: change.row, hash: change.hash };
+}
+
+// Only list metadata already visible to the dedicated service account.
+// Direct file shares may hide parents. Do not guess a folder from a filename.
+export async function listWorkbooks(headers, http = fetch) {
+  const folder = "application/vnd.google-apps.folder";
+  const all = new Map(),
+    tokens = new Set();
+  let token;
+  do {
+    const query = new URLSearchParams({
+      q: "trashed=false and (mimeType='" + mime + "' or mimeType='" + folder + "')",
+      fields: "nextPageToken,incompleteSearch,files(id,name,parents,mimeType,capabilities(canEdit))",
+      spaces: "drive",
+      pageSize: "1000",
+      supportsAllDrives: "true",
+      includeItemsFromAllDrives: "true",
+    });
+    if (token) query.set("pageToken", token);
+    const res = await (
+      await request(http, "https://www.googleapis.com/drive/v3/files?" + query, { headers })
+    ).json();
+    if (res.incompleteSearch || !Array.isArray(res.files)) throw new Error("Google Drive 搜索不完整，请重试");
+    for (const f of res.files) if (validId(f.id) && typeof f.name === "string") all.set(f.id, f);
+    token = res.nextPageToken;
+    if (token && (tokens.has(token) || tokens.size >= 99))
+      throw new Error("Google Drive 目录分页异常，请分批检查");
+    tokens.add(token);
+  } while (token);
+  return [...all.values()]
+    .filter((f) => f.mimeType === mime)
+    .map((f) => {
+      const path = [];
+      let parent = all.get(f.parents?.[0]);
+      while (parent?.mimeType === folder && path.length < 6) {
+        path.push(parent.name);
+        parent = all.get(parent.parents?.[0]);
+      }
+      return { id: f.id, name: f.name, path, editable: f.capabilities?.canEdit === true };
+    });
 }

@@ -203,6 +203,48 @@
 .mail-block .btn {
   justify-self: start;
 }
+.mail-pane .drive-consent,
+.drive-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.drive-option {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.drive-option small {
+  display: block;
+  margin-top: 4px;
+}
+.drive-row summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--primary);
+  width: fit-content;
+}
+.drive-row form { margin-top: 10px; }
+.drive-filters input {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 5px;
+}
+.drive-row form input,
+.drive-filters input { flex: 1 1 205px; }
+.drive-back { justify-self: start; }
+.drive-state {
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--primary);
+}
+.drive-state.missing { color: var(--muted); }
+.drive-state.review,
+.mail-pane .drive-note { color: var(--yellow-ink); }
+.drive-row a,
+.drive-option a { overflow-wrap: anywhere; }
 .mail-block :is(input:not([type="checkbox"]), select) {
   width: 100%;
   min-width: 0;

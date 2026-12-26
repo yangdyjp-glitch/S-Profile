@@ -1,0 +1,161 @@
+import { randomUUID } from "node:crypto";
+import { checkWorkbook, driveSession, listWorkbooks } from "./professor-drive.mjs";
+import { fileId, matchBooks, unnamedWorkbook } from "./professor-match.mjs";
+
+const requireMatch = (v, message) => {
+  if (!v) throw new Error(message);
+};
+const publicBinding = (t) => ({
+  service: t.service,
+  student: t.student,
+  file: t.file,
+  enabled: t.enabled,
+  issue: t.issue,
+});
+const snapshot = (row, c, info) =>
+  JSON.stringify([row.student, row.service, row.name, row.targets, row.phase, c, info]);
+
+// The admin first inspects a candidate. A short-lived server-side ticket ties
+// confirmation to that actor, student, service, Drive ID, version and warnings.
+export function bindingManager(store, account, roster, adapters = {}, scan) {
+  const { all, one, run, tx } = store;
+  const authorize = adapters.auth || driveSession;
+  const list = adapters.list || listWorkbooks;
+  const inspect = adapters.inspect || checkWorkbook;
+  const tickets = new Map();
+  const targets = () => all("SELECT * FROM professor_targets").map(publicBinding);
+  async function review(actor, input) {
+    const action = input.action;
+    requireMatch(["list", "preview", "confirm"].includes(action), "Excel 匹配操作无效");
+    const now = Date.now();
+    for (const [id, e] of tickets) if (e.until <= now) tickets.delete(id);
+    let ticket;
+    if (action === "confirm") {
+      ticket = tickets.get(input.ticket);
+      requireMatch(
+        ticket &&
+          ticket.actor === actor &&
+          ticket.student === input.student &&
+          ticket.service === input.service,
+        "Excel 检查已过期，请重新检查",
+      );
+      tickets.delete(input.ticket);
+    }
+    const rows = await roster();
+    const target = rows.find((r) => r.service === input.service && r.student === input.student);
+    if (action !== "list") {
+      requireMatch(target, "申请服务不可用或已结束");
+      requireMatch(!one("SELECT 1 FROM professor_targets WHERE service=?", target.service), "申请服务已绑定");
+    }
+    const email =
+      account &&
+      (() => {
+        try {
+          return JSON.parse(account).client_email;
+        } catch {
+          return "";
+        }
+      })();
+    if (!account) {
+      if (action === "list")
+        return { rows: matchBooks(rows, [], targets()), email: "", issue: "Google Drive 尚未配置服务账号" };
+      throw new Error("Google Drive 尚未配置服务账号");
+    }
+    const headers = await authorize(account);
+    const files = await list(headers);
+    const matched = matchBooks(rows, files, targets());
+    if (action === "list") return { rows: matched, email: email || "", issue: "" };
+    const file = ticket?.file || fileId(input.url);
+    requireMatch(file, "Excel 链接无效，请使用 Google 表格或 Drive 原文件链接");
+    requireMatch(!one("SELECT 1 FROM professor_targets WHERE file=?", file), "Excel 已绑定其他申请服务");
+    const entry = files.find((f) => f.id === file);
+    requireMatch(entry, "Google Drive 未找到此表，请单独共享工作簿给服务账号");
+    const row = matched.find((r) => r.service === target.service && r.student === target.student);
+    // A direct share can hide every parent. An explicitly pasted, nameless template
+    // needs manual verification and must never be suggested to the entire roster.
+    const candidate =
+      row?.candidates.find((c) => c.file === file) ||
+      (row &&
+        unnamedWorkbook(entry) && {
+          file,
+          title: entry.name,
+          path: [],
+          dates: [],
+          issues: ["无学生姓名或可见目录，请打开原表核对归属与批次"],
+          blocked: !entry.editable,
+        });
+    requireMatch(candidate, "Excel 缺少匹配的学生姓名或目录，请核对原表");
+    requireMatch(!candidate.blocked, "Excel 归属冲突或缺少服务账号编辑权限");
+    const info = await inspect(file, headers);
+    requireMatch(info.title === candidate.title, "Excel 名称已改变，请重新检查");
+    if (info.blankTitle) candidate.issues.push("首行标题为空，已核对邮件页及六列表头");
+    const fingerprint = snapshot(row, candidate, info);
+    if (action === "preview") {
+      const key = randomUUID();
+      if (tickets.size >= 200) tickets.delete(tickets.keys().next().value);
+      tickets.set(key, {
+        actor,
+        student: row.student,
+        service: row.service,
+        file,
+        fingerprint,
+        until: Date.now() + 600000,
+      });
+      return {
+        ticket: key,
+        ...candidate,
+        student: row.student,
+        name: row.name,
+        service: row.service,
+        targets: row.targets,
+        mail: row.mail,
+      };
+    }
+    requireMatch(
+      ticket.until > Date.now() && ticket.fingerprint === fingerprint,
+      "Excel 或申请信息已改变，请重新检查",
+    );
+    requireMatch(
+      input.confirm === true && (!candidate.issues.length || input.identity === row.name),
+      "Excel 请核实姓名、文件和申请批次",
+    );
+    const latest = (await roster()).find((r) => r.student === row.student && r.service === row.service);
+    requireMatch(
+      latest &&
+        latest.name === row.name &&
+        JSON.stringify(latest.targets) === JSON.stringify(row.targets) &&
+        latest.phase === row.phase,
+      "申请服务已变更，请重新检查",
+    );
+    tx(() => {
+      requireMatch(
+        !one("SELECT 1 FROM professor_targets WHERE service=? OR file=?", row.service, file),
+        "Excel 或申请服务已绑定",
+      );
+      run(
+        "INSERT INTO professor_targets(service,student,file) VALUES(?,?,?)",
+        row.service,
+        row.student,
+        file,
+      );
+      run(
+        "INSERT INTO professor_confirmations(service,student,file,blank,approved) VALUES(?,?,?,?,?)",
+        row.service,
+        row.student,
+        file,
+        +info.blankTitle,
+        Date.now(),
+      );
+      run(
+        "INSERT INTO audit(actor,at,action,detail) VALUES(?,?,?,?)",
+        actor,
+        Date.now(),
+        "professor-bind",
+        JSON.stringify({ service: row.service, student: row.student, warnings: candidate.issues }),
+      );
+    });
+    void scan();
+    return { ok: true };
+  }
+  return review;
+}

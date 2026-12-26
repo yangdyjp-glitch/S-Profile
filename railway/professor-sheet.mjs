@@ -17,7 +17,7 @@ function parse(text, callbacks) {
   p.write(text).close();
 }
 
-async function openTable(buffer) {
+async function openTable(buffer, allowBlankTitle = false) {
   ensure(buffer.length < 16 * 1024 * 1024);
   const zip = await JSZip.loadAsync(buffer);
   const entries = Object.values(zip.files);
@@ -115,9 +115,16 @@ async function openTable(buffer) {
       }
     },
   });
-  ensure(compact(rows.get(1)?.cells.A?.value) === "邮件发送情况一览");
-  ensure(columns.every((c, i) => compact(rows.get(2)?.cells[c]?.value) === headers[i]));
-  return { zip, rows, merges, src, file };
+  const first = rows.get(1)?.cells.A;
+  const blankTitle = !compact(first?.value) && !first?.formula;
+  ensure((blankTitle && allowBlankTitle) || (!first?.formula && compact(first?.value) === "邮件发送情况一览"));
+  ensure(columns.every((c, i) => !rows.get(2)?.cells[c]?.formula && compact(rows.get(2)?.cells[c]?.value) === headers[i]));
+  return { zip, rows, merges, src, file, blankTitle };
+}
+
+export async function inspectBook(buffer) {
+  const { blankTitle } = await openTable(buffer,true);
+  return { blankTitle };
 }
 
 function rowPatch(sheet, item) {
@@ -235,7 +242,7 @@ function rowPatch(sheet, item) {
 }
 
 export async function patchBook(buffer, item) {
-  const sheet = await openTable(buffer);
+  const sheet = await openTable(buffer,item.allowBlankTitle === true);
   const update = rowPatch(sheet, item);
   const status = { row: update.number, hash: digest(update.reply) };
   if (!update.patch) return status;
@@ -247,7 +254,7 @@ export async function patchBook(buffer, item) {
   );
   sheet.zip.file(sheet.file, result);
   const output = await sheet.zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
-  const check = await openTable(output);
+  const check = await openTable(output,item.allowBlankTitle === true);
   ensure(
     Object.entries(update.changes).every(
       ([col, val]) => check.rows.get(update.number)?.cells[col]?.value === val,

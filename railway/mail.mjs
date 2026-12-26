@@ -16,7 +16,7 @@ const unpack = (row) => JSON.parse(row.data);
 const servicesSQL = `SELECT s.id,s.student_id,s.data FROM services s
   WHERE NOT EXISTS (SELECT 1 FROM deleted_services d WHERE d.service_id=s.id)
     AND NOT EXISTS (SELECT 1 FROM deleted_students d WHERE d.student_id=s.student_id)`;
-export function createMail(directory, secret, db, client) {
+export function createMail(directory, secret, db, client, matchOptions = {}) {
   const store = mailStore(join(directory, "application-mail.sqlite"), secret);
   const { one, all, run, tx } = store;
   const query = async (q, ...args) =>
@@ -36,12 +36,27 @@ export function createMail(directory, secret, db, client) {
       .map((r) => ({ ...unpack(r), id: r.id, student: r.student_id }))
       .filter((s) => s.serviceType !== "teaching");
   }
+  async function roster(){
+    const [available,students,applications]=await Promise.all([
+      query(servicesSQL),
+      query("SELECT id,data FROM students WHERE NOT EXISTS (SELECT 1 FROM deleted_students d WHERE d.student_id=students.id)"),
+      query("SELECT service_id,data FROM applications")
+    ]);
+    const names=new Map(students.map(s=>[s.id,unpack(s).name?.trim()]));
+    const admitted=new Set(applications.filter(r=>{const a=unpack(r);return a.admitted&&!a.voided}).map(r=>r.service_id));
+    const mailboxes=new Set(all("SELECT DISTINCT student FROM boxes WHERE enabled=1").map(b=>b.student));
+    return available.flatMap(s=>{
+      const a=unpack(s),name=names.get(s.student_id);
+      if(!name||a.serviceType==="teaching"||!["progress","paused","applying"].includes(a.phase)||admitted.has(s.id))return [];
+      return [{student:s.student_id,service:s.id,name,phase:a.phase,targets:Array.isArray(a.targets)?a.targets.filter(v=>typeof v==="string"):[],mail:mailboxes.has(s.student_id)}];
+    }).sort((a,b)=>a.name.localeCompare(b.name,"zh-CN")||a.service.localeCompare(b.service));
+  }
   const professors = professorSync(store, async (target) => {
     if (!(await services([target.student])).some((s) => s.id === target.service)) return null;
     const [student] = await query("SELECT data FROM students WHERE id=?", target.student);
     const name = student && unpack(student).name?.trim();
     return name ? name + " 进学部工作进程表.xlsx" : null;
-  });
+  }, matchOptions.env ?? process.env, { ...matchOptions.adapters, roster });
   const sync = synchronizer(
     store,
     directory,
@@ -71,6 +86,16 @@ export function createMail(directory, secret, db, client) {
     if (!get && request.method !== "POST") fail("不支持的请求", 405);
     const input = get ? Object.fromEntries(url.searchParams) : await body();
     const student = String(input.student || "");
+    if(op==="drive"){
+      if(actor.role !== "admin")fail();
+      if(!get&&!["preview","confirm"].includes(input.action))fail("操作无效",422);
+      try{
+        return json(await professors.matches(actor.id,get?{action:"list"}:input));
+      }catch(e){
+        const msg=/^(Excel |Google |申请服务)/.test(e.message)&&e.message.length<=85?e.message:"Drive 检查失败，请稍后重试";
+        fail(msg,422);
+      }
+    }
     const { manager, list, total } = await scope(actor, student);
     const ids = list.map((s) => s.id);
     const valid = (s) => ids.includes(s);

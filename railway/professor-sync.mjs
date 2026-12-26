@@ -1,3 +1,4 @@
+import { bindingManager } from "./professor-bindings.mjs";
 import { decode } from "./mail-analysis.mjs";
 import { compact, digest, evidence, extractProfessor, model, newText } from "./professor-ai.mjs";
 import { driveCredential, mailCredential } from "./professor-credential.mjs";
@@ -30,6 +31,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
   for (const sql of [
     "CREATE TABLE IF NOT EXISTS professor_targets (service TEXT PRIMARY KEY,student TEXT NOT NULL,file TEXT UNIQUE NOT NULL, enabled INTEGER DEFAULT 1, test INTEGER DEFAULT 0, issue TEXT, checked INTEGER)",
     "CREATE TABLE IF NOT EXISTS professor_profiles (contact INTEGER PRIMARY KEY, fingerprint TEXT, fields TEXT, processed INTEGER, exported TEXT, reply_hash TEXT, row_number INTEGER, issue TEXT, retry INTEGER DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS professor_confirmations (service TEXT PRIMARY KEY,student TEXT NOT NULL,file TEXT UNIQUE NOT NULL,blank INTEGER NOT NULL,approved INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS mail_contact_links ON links(contact,msg)",
   ])
     run(sql);
@@ -66,6 +68,13 @@ export function professorSync(store, validate, env = process.env, adapters = {})
       console.warn("Mail professor target invalid");
     }
   }
+  // A legacy target that has already exported a contact has passed the
+  // previous strict identity check. Preserve that proven association.
+  run(`INSERT OR IGNORE INTO professor_confirmations(service,student,file,blank,approved)
+    SELECT t.service,t.student,t.file,0,? FROM professor_targets t
+    WHERE EXISTS (SELECT 1 FROM professor_profiles p JOIN contacts c ON c.id=p.contact
+      WHERE c.student=t.student AND c.service=t.service AND p.exported IS NOT NULL)`,Date.now());
+  const matches=bindingManager(store,drive.account,adapters.roster,adapters,()=>scan());
   let closed = false,
     running = false,
     timer;
@@ -167,6 +176,9 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     const headers = await getHeaders();
     const active = async () => same(t, c, fp) && (await validate(t)) === t.title;
     if (!(await active())) return;
+    const proof=one("SELECT blank FROM professor_confirmations WHERE service=? AND student=? AND file=?",t.service,t.student,t.file);
+    t.confirmed=!!proof;
+    t.allowBlankTitle=!!proof?.blank;
     const result = await send(
       t,
       {
@@ -184,6 +196,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     );
     if (!same(t, c, fp)) return;
     tx(() => {
+      if(!proof)run("INSERT OR IGNORE INTO professor_confirmations(service,student,file,blank,approved) VALUES(?,?,?,0,?)",t.service,t.student,t.file,Date.now());
       run(
         "UPDATE professor_profiles SET exported=?,reply_hash=?,row_number=?,issue=NULL,retry=0 WHERE contact=?",
         fp,
@@ -286,6 +299,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
           enabled: !!t.enabled,
           file: t.file,
           checked: t.checked,
+          confirmed: !!one("SELECT 1 FROM professor_confirmations WHERE service=? AND student=? AND file=?",t.service,t.student,t.file),
           extracted: totals.extracted,
           written: totals.written,
           status: !t.enabled
@@ -316,7 +330,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
       )?.[1];
       check(id, "Excel 链接无效");
       check(!one("SELECT 1 FROM professor_targets WHERE file=?", id), "Excel 已绑定其他申请服务");
-      run("INSERT INTO professor_targets(student,service,file) VALUES(?,?,?)", student, service, id);
+      throw new Error("Excel 绑定前请先检查文件并确认归属");
     } else {
       check(t?.student === student && ["pause", "resume", "retry"].includes(action), "申请服务绑定无效");
       run("UPDATE professor_targets SET enabled=? WHERE service=?", +(action !== "pause"), service);
@@ -336,6 +350,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
   }
   return {
     scan,
+    matches,
     configure,
     settings,
     details,
