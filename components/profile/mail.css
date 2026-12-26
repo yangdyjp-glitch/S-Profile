@@ -64,8 +64,13 @@
   padding-inline: 4px;
   background: #ffffff30;
 }
+@container service-overview (width < 28rem) {
+  .student-mail-counts { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .student-mail-counts button { grid-column: span 2; }
+  .student-mail-counts button:nth-child(-n + 2) { grid-column: span 3; }
+}
 @container service-overview (min-width: 28rem) {
-  .student-mail-counts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .student-mail-counts { grid-template-columns: repeat(5, minmax(0, 1fr)); column-gap: 4px; }
 }
 @container service-overview (min-width: 36rem) and (width < 60rem) {
   .service-summary-row.student-mail { grid-template-columns: minmax(0, 1fr) 16rem; }
@@ -77,8 +82,7 @@
   .student-mail-account { grid-area: 1 / 2 / auto / 4; }
   .student-mail-counts {
     grid-area: 1 / 4 / auto / -2;
-    grid-template-columns: subgrid;
-    column-gap: inherit;
+    column-gap: clamp(4px, 1cqi, 16px);
   }
   .student-mail-tools {
     grid-area: 1 / -2 / auto / -1;

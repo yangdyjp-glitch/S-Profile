@@ -160,6 +160,7 @@ async function checkCard(actor, student = "s1") {
   assert.equal(card.manager, manager);
   assert.deepEqual(card.boxes.map((b) => b.address), boxes.map((b) => b.address));
   assert.equal(card.professors, contacts.filter((p) => p.sent).length);
+  assert.equal(card.repliedProfessors, contacts.filter((p) => p.sent && p.replies).length);
   assert.equal(card.messages, rows.length);
   assert.equal(card.replies, rows.filter((m) => m.kind === "reply").length);
   assert.equal(card.review, rows.filter((m) => ["pending", "review"].includes(m.kind)).length);
@@ -194,7 +195,8 @@ assert.equal((await api("summary", teacher)).unread, 5);
 assert.equal((await api("summary", other)).unread, 0);
 assert.equal((await api("list", other)).rows.length, 0);
 assert.equal((await checkCard(other)).boxes.length, 0);
-assert.equal((await checkCard(teacher)).professors, 1);
+const firstCard = await checkCard(teacher);
+assert.deepEqual([firstCard.professors, firstCard.repliedProfessors, firstCard.replies], [1, 1, 2]);
 const msg = data.rows.find((m) => m.kind === "reply" && m.unread);
 await api("open", other, "s1", { id: msg.id }, 403);
 await api("file?id=" + msg.id + "&part=0", other, "s1", null, 403);
@@ -274,6 +276,53 @@ await checkCard(other);
 await checkCard(other, "s2");
 app.close();
 storage.close();
+
+async function testNotices() {
+  // Notice classification must preserve the original and each user's unread state.
+  const noticePath = join(dir, "notices.sqlite");
+  const notices = mailStore(noticePath, secret);
+  const box = { id: 1, address, student: "s1", preferred: "a", created: 0 };
+  notices.run("INSERT INTO boxes(id,student,address,created) VALUES(1,'s1',?,0)", address);
+  await notices.ingest(box, "out", "Sent", "1", 1, sent[0], Date.now(), ["a"]);
+  let uid = 0;
+  async function notice(from, subject, expected, header = "", threaded = false) {
+    const mail = incoming(++uid, from, subject, header);
+    const raw = threaded ? mail : Buffer.from(mail.toString().replace("In-Reply-To: <1@test.invalid>\r\n", ""));
+    const id = await notices.ingest(box, "in", "INBOX", "1", uid, raw, Date.now(), ["a"]);
+    const m = notices.one("SELECT kind,notice FROM messages WHERE id=?", id);
+    assert.deepEqual([m.kind, m.notice], [expected, 1], subject);
+    return id;
+  }
+  const system = "security@163.com";
+  const login = await notice(system, "新设备登录提醒", "other");
+  const manual = await notice(system, "【网易邮箱】异地登录通知", "other");
+  const partial = await notice(system, "网易邮箱安全提醒", "other");
+  await notice("no-reply@163.com", "登录验证码：123456", "other");
+  await notice("promo@test.invalid", "【广告】本周优惠", "other");
+  await notice("admissions@test.invalid", "入学申请验证码", "office");
+  await notice("unknown@test.invalid", "广告设计研究科 面试安排", "review");
+  await notice(system, "Re: 新设备登录提醒", "review");
+  await notice(system, "新设备登录提醒", "auto", "Auto-Submitted: auto-replied\r\n");
+  await notice(system, "新设备登录提醒", "review", "", true);
+  await notice(prof, "新设备登录提醒", "reply");
+  notices.run("UPDATE messages SET kind='review',reason='尚未确认来信身份',manual=(id=?),partial=(id=?) WHERE id IN (?,?,?)",
+    manual, partial, login, manual, partial);
+  notices.run("INSERT INTO views VALUES(?, 'A', 1)", login);
+  const original = notices.one("SELECT raw FROM messages WHERE id=?", login).raw;
+  notices.run("PRAGMA user_version=0");
+  notices.close();
+  for (let i = 0; i < 2; i++) {
+    const upgraded = mailStore(noticePath, secret);
+    const m = upgraded.one("SELECT * FROM messages WHERE id=?", login);
+    assert.deepEqual([m.kind, m.notice, m.raw], ["other", 1, original]);
+    assert.equal(upgraded.one("SELECT actor FROM views WHERE msg=?", login).actor, "A");
+    assert.equal(upgraded.one("SELECT COUNT(*) n FROM audit WHERE action='classify-notice'").n, 1);
+    assert.equal(upgraded.one("SELECT COUNT(*) n FROM messages WHERE id IN (?,?) AND kind='review'", manual, partial).n, 2);
+    upgraded.close();
+  }
+}
+await testNotices();
+
 console.log(
   "Mail integration OK: read-only IMAP, multipart, recipients, threading, corrections, retries, handoff, reboot, isolation",
 );

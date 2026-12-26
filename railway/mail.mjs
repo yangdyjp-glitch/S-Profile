@@ -120,16 +120,20 @@ export function createMail(directory, secret, db, client) {
          WHERE b.student=? AND (m.service IN (${placeholders})${manager ? " OR COALESCE(m.service,'')=''" : ""})`,
         actor.id, student, ...ids,
       );
-      const { professors } = one(
-        `SELECT COUNT(DISTINCT c.id) AS professors FROM contacts c
-         JOIN links l ON l.contact=c.id JOIN messages m ON m.id=l.msg
-         WHERE c.student=? AND c.service IN (${placeholders}) AND m.kind='sent'`,
+      const { professors, repliedProfessors } = one(
+        `SELECT COUNT(*) AS professors, COUNT(*) FILTER (WHERE replied) AS repliedProfessors
+         FROM (
+           SELECT c.id, MAX(m.kind='reply') AS replied FROM contacts c
+           JOIN links l ON l.contact=c.id JOIN messages m ON m.id=l.msg AND m.service=c.service
+           WHERE c.student=? AND c.service IN (${placeholders}) AND m.kind IN ('sent','reply')
+           GROUP BY c.id HAVING MAX(m.kind='sent')=1
+         )`,
         student, ...ids,
       );
       const boxes = all("SELECT id,address,preferred,enabled,last,issue FROM boxes WHERE student=? ORDER BY id", student)
         .filter(visibleBox)
         .map((b) => ({ address: b.address, enabled: !!b.enabled, last: b.last, issue: !!b.issue, busy: sync.busy(b.id) }));
-      return json({ allowed: true, manager, boxes, professors, ...counts });
+      return json({ allowed: true, manager, boxes, professors, repliedProfessors, ...counts });
     }
     if (get && op === "list") {
       const boxes = all(
@@ -148,7 +152,7 @@ export function createMail(directory, secret, db, client) {
         COUNT(DISTINCT CASE WHEN m.kind='reply' THEN m.id END) replies,
         MAX(CASE WHEN m.kind='reply' THEN m.at END) lastReply,
         COUNT(DISTINCT CASE WHEN m.kind='bounce' THEN m.parent END) failures
-        FROM contacts c LEFT JOIN links l ON c.id=l.contact LEFT JOIN messages m ON l.msg=m.id
+        FROM contacts c LEFT JOIN links l ON c.id=l.contact LEFT JOIN messages m ON l.msg=m.id AND m.service=c.service
         WHERE c.student=? GROUP BY c.id ORDER BY lastSent DESC`,
         student,
       ).filter((c) => valid(c.service) && (c.sent || c.replies));

@@ -1,6 +1,23 @@
 import { simpleParser } from "mailparser";
 import { createHash } from "node:crypto";
 
+// Only standalone notices with explicit subjects. A no-reply address alone is not enough.
+export function ordinaryNotice(from, subject) {
+  if (!from || !subject) return "";
+  const title = subject.normalize("NFKC").trim();
+  const plain = title.replace(/^(?:【(?:网易|163|网易163)(?:免费)?(?:邮箱|帐号|账号|安全中心)?】|(?:网易|163|网易163)(?:免费)?邮箱)\s*[:·-]?\s*/, "");
+  if (/^(?:新设备|异地|异常|陌生设备)登录(?:提醒|通知|警报)[!。]?$/.test(plain))
+    return "系统通知 · 登录提醒";
+  if (/^(?:(?:账号|帐号|邮箱|登录|安全|身份|注册)验证码|验证码)(?:\s*(?:为|是|:)?\s*\d{4,8})?[!。]?$/.test(plain))
+    return "系统通知 · 验证码";
+  if (/^(?:【广告】|\[广告\]|\[AD\]|【広告】|【未承諾広告※】)/i.test(title))
+    return "广告标识";
+  if (/@(?:[\w-]+\.)*(?:163\.com|126\.com|netease\.com|yeah\.net)$/i.test(from) &&
+      /^(?:帐号|账号|邮箱)?(?:安全提醒|安全通知|登录提醒|登录通知|密码修改提醒|授权码开启提醒|客户端授权码提醒)[!。]?$/.test(plain))
+    return "系统通知 · 邮箱安全";
+  return "";
+}
+
 const emails = (field) => [
   ...new Set(
     [field]

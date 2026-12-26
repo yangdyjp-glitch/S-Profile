@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, hkdfSync, createCipheriv, createDecipheriv } from "node:crypto";
-import { decode, office } from "./mail-analysis.mjs";
+import { decode, office, ordinaryNotice } from "./mail-analysis.mjs";
 
 export function mailStore(path, secret) {
   const db = new DatabaseSync(path);
@@ -41,6 +41,26 @@ export function mailStore(path, secret) {
       throw e;
     }
   };
+  // Backfill only unassigned notices from the original classifier, once per mail database.
+  if (one("PRAGMA user_version").user_version === 0) tx(() => {
+    const candidates = all(
+      `SELECT m.id,m.sender,m.subject,m.reason FROM messages m JOIN boxes b ON b.id=m.box
+       WHERE m.dir='in' AND m.kind='review' AND m.manual=0 AND m.partial=0 AND m.parent IS NULL
+         AND m.reason='尚未确认来信身份'
+         AND NOT EXISTS (SELECT 1 FROM links l WHERE l.msg=m.id)
+         AND NOT EXISTS (SELECT 1 FROM contacts c WHERE c.student=b.student AND c.address=m.sender)`,
+    );
+    for (const m of candidates) {
+      const reason = ordinaryNotice(m.sender, m.subject);
+      if (!reason) continue;
+      run("UPDATE messages SET kind='other',reason=? WHERE id=?", reason, m.id);
+      run(
+        "INSERT INTO audit(actor,at,action,detail) VALUES('system',?,'classify-notice',?)",
+        Date.now(), JSON.stringify({ id: m.id, before: ["review", m.reason], after: ["other", reason] }),
+      );
+    }
+    db.exec("PRAGMA user_version=1");
+  });
   function key(purpose) {
     return hkdfSync("sha256", secret, "s-profile/mail/v1", purpose, 32);
   }
@@ -109,6 +129,12 @@ export function mailStore(path, secret) {
       if (m.flags === "bounce") {
         const failed = pool.filter((c) => (m.failed ? c.address === m.failed : pool.length === 1));
         return finish("bounce", "投递失败", parent && failed.length === 1 ? [failed[0].id] : []);
+      }
+      const systemSender = m.flags === "office" && /^(?:no-?reply|support)[-_.@]/i.test(m.from);
+      if (!m.refs.length && (!m.flags || systemSender)) {
+        const reason = ordinaryNotice(m.from, m.subject);
+        if (reason && !one("SELECT 1 FROM contacts WHERE student=? AND address=?", box.student, m.from))
+          return finish("other", reason);
       }
       if (m.flags) return finish(m.flags, m.flags === "auto" ? "自动应答" : "事务或秘书来信");
       const found = pool.filter((c) => c.address === m.from);

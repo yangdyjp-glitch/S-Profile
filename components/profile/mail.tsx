@@ -116,13 +116,14 @@ function useMailUpdates<T>(url: string) {
   }, [url, attempt]);
   return { summary, error, retry: () => { setError(""); reload((n) => n + 1); } };
 }
-const tabs = ["已发教授", "全部邮件", "教授回信", "未读来信", "待确认", "邮箱设置"] as const;
+const tabs = ["已发教授", "回复教授", "全部邮件", "教授回信", "未读来信", "待确认", "邮箱设置"] as const;
 type MailTab = (typeof tabs)[number];
 type CardData = {
   allowed: true;
   manager: boolean;
   boxes: { address: string; enabled: boolean; last: number | null; issue: boolean; busy: boolean }[];
   professors: number;
+  repliedProfessors: number;
   replies: number;
   unread: number;
   review: number;
@@ -165,6 +166,7 @@ export function StudentMailCard({ student, name }: { student: string; name: stri
           <div className="student-mail-counts">
             {([
               ["已发教授", data.professors, "位"],
+              ["回复教授", data.repliedProfessors, "位"],
               ["教授回信", data.replies, "封"],
               ["未读来信", data.unread, "封"],
               ["待确认", data.review, "封"],
@@ -311,6 +313,8 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
     </option>
   ));
   const contacts = data?.contacts.filter((c) => c.sent) || [];
+  const responders = contacts.filter((c) => c.replies > 0);
+  const people = tab === "回复教授" ? responders : contacts;
   const rows = data?.rows || [],
     review = rows.filter((m) => ["pending", "review"].includes(m.kind));
   const shown = filter ? rows.filter((m) => m.links.includes(filter))
@@ -560,13 +564,13 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                 </form>
               )}
             </>
-          ) : tab === "已发教授" && !filter ? (
+          ) : (tab === "已发教授" || tab === "回复教授") && !filter ? (
             <>
               <div className="mail-metrics">
                 {[
                   ["联系教授", contacts.length],
                   ["教授发件", rows.filter((m) => m.kind === "sent").length],
-                  ["回复教授", contacts.filter((c) => c.replies).length],
+                  ["回复教授", responders.length],
                   ["有效回信", incoming],
                 ].map(([k, v]) => (
                   <div key={k}>
@@ -575,7 +579,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                   </div>
                 ))}
               </div>
-              {contacts.map((c) => (
+              {people.map((c) => (
                 <button
                   className="mail-line"
                   key={c.id}
@@ -599,6 +603,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                   </small>
                 </button>
               ))}
+              {tab === "回复教授" && contacts.length > 0 && !responders.length && <small>暂无已回复的教授</small>}
               {!contacts.length && (
                 <div className="mail-block">
                   <b>{data.boxes.length ? "尚无已确认的教授联系记录" : "尚未建立邮件统计"}</b>
@@ -623,7 +628,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                 </div>
               )}
               <small>
-                统计当前可见的申请服务，按服务区分同一教授。发件含投递尝试，退信另计。时间均为日本时间。
+                同一申请服务中，教授多次回信只计 1 位，回信按封统计。不同服务分别计数。发件含投递尝试，退信另计。时间均为日本时间。
               </small>
             </>
           ) : (
