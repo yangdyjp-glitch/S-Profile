@@ -119,10 +119,10 @@ export function NewStudentService({ studentId }: { studentId: string }) {
     <button type="button" className="btn primary" aria-haspopup="dialog"
       onClick={event => open("新建服务", (
         <div className="dialog-body student-service-choices">
-          <button type="button" className="btn" onClick={() => open("新建授课服务", <TeachingEditor studentId={studentId} />)}>
+          <button type="button" className="btn teaching-choice" onClick={() => open("新建授课服务", <TeachingEditor studentId={studentId} />)}>
             <BookOpen size={18} aria-hidden />授课
           </button>
-          <button type="button" className="btn" onClick={() => open("新建申请服务", <ServiceEditor studentId={studentId} />, true)}>
+          <button type="button" className="btn application-choice" onClick={() => open("新建申请服务", <ServiceEditor studentId={studentId} />, true)}>
             <GraduationCap size={19} aria-hidden />申请
           </button>
         </div>

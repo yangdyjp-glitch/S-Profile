@@ -1688,6 +1688,24 @@ select[name="progress"] option {
 .student-service-choices .btn {
   justify-content: center;
   min-height: 52px;
+  font-weight: 600;
+}
+.student-service-choices .teaching-choice {
+  color: #734900;
+  background-color: #ffedaa;
+  border-color: #e9c24e;
+  --choice-hover: #ffe27a;
+}
+.student-service-choices .application-choice {
+  color: #174f89;
+  background-color: #d8ebff;
+  border-color: #8abbed;
+  --choice-hover: #bfddff;
+}
+.student-service-choices .btn:is(:hover, :focus-visible):not(:disabled) {
+  background-color: var(--choice-hover);
+  border-color: currentColor;
+  outline-color: currentColor;
 }
 .detail-field-value:is(:hover, :focus-visible),
 .detail-field-choice:has(:focus-visible),
