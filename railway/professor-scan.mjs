@@ -5,7 +5,7 @@ import { driveSession, listProgressBooks, readProgressBook } from "./professor-d
 import { matchBooks } from "./professor-match.mjs";
 import { parseProgressBook, shared } from "./professor-records.mjs";
 import { reviewNames } from "./professor-names.mjs";
-import { approval, commitInitial, verifyInitial } from "./professor-initial.mjs";
+import { approval, commitInitial, comparePreview, verifyInitial } from "./professor-initial.mjs";
 import { change, importBook, snapshot, requireValue } from "./professor-store.mjs";
 
 const safeIssue = (error) =>
@@ -122,14 +122,21 @@ export function scanner(db, store, env = process.env, adapters = {}) {
       const account = adapters.account || driveCredential(store, env).account;
       if (!account) throw new Error("Google 服务账号未配置");
       const headers = await (adapters.auth || driveSession)(account, fetch, true);
-      const books = await (adapters.list || listProgressBooks)(roots, headers);
+      const inventory = () => (adapters.list || listProgressBooks)(roots, headers);
+      let books = await inventory();
+      const refresh = plan?.rescan === true;
       log("inventory", { files: books.length });
       const reviewed = new Map(review?.files?.map(f => [f.id, f]));
       if (plan) {
-        const inventory = new Map(books.map(f => [f.id, f]));
-        const drift = review.files.filter(f => !inventory.has(f.id) || inventory.get(f.id).version !== f.version);
-        log("initial-inventory", { changed: drift.length, reviewed: reviewed.size });
-        requireValue(!drift.length && inventory.size === reviewed.size && books.length === reviewed.size, "核对目录发生变化");
+        const index = new Map(books.map(f => [f.id, f]));
+        const missing = review.files.filter(f => !index.has(f.id)).length;
+        const changed = review.files.filter(f => index.get(f.id)?.version !== f.version).length;
+        const modified = books.filter(f => Date.parse(f.modifiedTime) > review.started).length;
+        log("initial-inventory", { changed, missing, modified, reviewed: reviewed.size, refresh });
+        requireValue(!missing && (refresh || !changed) && index.size === reviewed.size &&
+          books.length === reviewed.size, "核对目录发生变化");
+        // Parallel folder listing does not guarantee a stable ordering.
+        books = review.files.map(f => index.get(f.id));
       }
       const services = (
         await db
@@ -204,11 +211,11 @@ export function scanner(db, store, env = process.env, adapters = {}) {
           suggestions: matches.map((s) => s.id),
         };
         if (t?.test && !t.enabled) return { report: { ...report, error: "停用的测试文件" } };
-        if (plan && reviewed.get(f.id)?.error) return { report: { ...report, error: reviewed.get(f.id).error } };
+        if (plan && !refresh && reviewed.get(f.id)?.error) return { report: { ...report, error: reviewed.get(f.id).error } };
         if (t && old?.student && (old.student !== t.student || old.service !== t.service))
           report.error = "文件原有归属冲突";
         if (
-          mode === "import" &&
+          mode === "import" && !refresh &&
           !review.files.some((r) => r.id === f.id && r.version === f.version && !r.error)
         )
           report.error = "版本或文件清单变化，需重新试扫描";
@@ -218,7 +225,7 @@ export function scanner(db, store, env = process.env, adapters = {}) {
           return { report: { ...report, ...old.counts, unchanged: true } };
         try {
           const book = await parseProgressBook(await (adapters.read || readProgressBook)(f, headers), {
-            reviewContext: !importing,
+            reviewContext: !importing || refresh,
           });
           const rows = book.records;
           const counts = {
@@ -325,7 +332,25 @@ export function scanner(db, store, env = process.env, adapters = {}) {
       if (plan) {
         log("initial-read", { readable: batch.totals.readable, rows: batch.totals.rows, errors: batch.totals.errors });
         requireValue(!closed && (await latest())?.id === review.id, "核对基准已变化");
-        await commitInitial(db, state, review, batch, entries, flags);
+        let basis = review;
+        if (refresh) {
+          const fresh = reviewNames(records, batch.files, review);
+          const delta = comparePreview(review, batch, fresh);
+          log("initial-comparison", delta);
+          requireValue(delta.matches, "核对新扫描不符");
+          const versions = new Map(books.map(f => [f.id, f]));
+          const final = await inventory();
+          const stable = final.length === versions.size && new Set(final.map(f => f.id)).size === versions.size &&
+            final.every(f => {
+              const prior = versions.get(f.id);
+              return prior && prior.version === f.version && prior.parent === f.parent && prior.name === f.name;
+            });
+          log("initial-versions", { stable, files: final.length });
+          requireValue(stable && !closed && (await latest())?.id === review.id, "核对期间文件已变化");
+          basis = { ...review, files: structuredClone(batch.files) };
+          batch.recheck = { ...delta, stable, checked: Date.now() };
+        }
+        await commitInitial(db, state, basis, batch, entries, flags);
         log("initial-committed", batch.totals.initial);
         log("initial-verified", await verifyInitial(db, batch.id));
         return batch;

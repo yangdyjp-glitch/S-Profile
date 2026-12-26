@@ -127,7 +127,7 @@ export async function writeContact(target, item, headers, active, http = fetch) 
 
 const filesUrl = "https://www.googleapis.com/drive/v3/files";
 const folderType = "application/vnd.google-apps.folder";
-const fileFields = "id,name,version,mimeType,parents,size,trashed,capabilities(canEdit,canDownload)";
+const fileFields = "id,name,version,modifiedTime,mimeType,parents,size,trashed,capabilities(canEdit,canDownload)";
 export const validDriveId = id => typeof id === "string" && /^[\w-]{10,120}$/.test(id);
 
 // Retry transient reads only. An upload is never replayed by this helper.

@@ -67,14 +67,20 @@ try {
   assert.equal((await apply({ ...plan, review: "0".repeat(64) })).people.size, 0);
   books[1].version = "2";
   assert.equal((await apply()).people.size, 0);
+  const prior = payloads.get(books[1].id);
+  payloads.set(books[1].id, payloads.get(books[0].id));
+  assert.equal((await apply({ ...plan, rescan: true })).people.size, 0);
+  payloads.set(books[1].id, prior);
   books[1].version = "1";
   // Failure after the inserts must roll back the entire journal and leave the preview usable.
   const fail = { ...db, batch: statements => db.batch(statements.length > 5
     ? [...statements, db.prepare("INSERT INTO professor_events(seq) VALUES(1)")] : statements) };
   assert.equal((await apply(plan, fail)).people.size, 0);
   assert.equal((await scan.latest()).id, preview.id);
+  for (const f of books) f.version = "3";
   books.reverse();
-  const state = await apply(), receipt = await scan.latest();
+  const state = await apply({ ...plan, rescan: true }), receipt = await scan.latest();
+  assert(receipt.recheck.stable && receipt.recheck.matches);
   assert.equal(receipt.mode, "import");
   assert.equal(receipt.totals.initial.historical, 1);
   assert.equal(receipt.totals.initial.held, 2);

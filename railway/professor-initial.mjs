@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { digest } from "./professor-ai.mjs";
+import { compact, digest } from "./professor-ai.mjs";
 import { associate, summarize } from "./professor-records.mjs";
 import { change, requireValue as check, snapshot } from "./professor-store.mjs";
 
@@ -45,6 +45,39 @@ export function approval(plan, review, scope) {
 }
 
 const stamp = (r) => [r.id, r.version, r.rows, r.invalid, r.excluded, r.emails, r.labs, r.replies];
+// Drive version numbers can advance for metadata. Always parse a fresh read-only
+// snapshot before deciding whether the previous review can be reused.
+function evidence(review) {
+  const rows = new Map();
+  for (const group of review.groups) for (const school of group.schools) {
+    for (const [i, ctx] of school.context.entries()) {
+      const [id, row, page, email] = school.sources[i];
+      const key = id + ":" + row;
+      const peers = (col, value) => value ? group.schools.flatMap(s =>
+        s.sources.filter(src => src[col] === value).map(src => src[0] + ":" + src[1])).sort() : [];
+      rows.set(key, digest([compact(group.name), compact(school.label), ctx.book, ctx.row, ctx.faculty,
+        ctx.domain, ctx.merge, ctx.above, ctx.below, ctx.blocked, peers(2, page), peers(3, email)]));
+    }
+  }
+  return rows;
+}
+export function comparePreview(review, batch, fresh) {
+  const before = evidence(review.nameReview), after = evidence(fresh);
+  const files = new Map(batch.files.map(f => [f.id, f]));
+  const changes = review.files.filter(old => {
+    const r = files.get(old.id);
+    return !r || !r.version || old.title !== r.title || old.error !== r.error ||
+      old.student !== r.student || old.service !== r.service || digest(old.missing || []) !== digest(r.missing || []) ||
+      digest(stamp({...old, version:r.version})) !== digest(stamp(r));
+  });
+  const diff = [...new Set([...before.keys(), ...after.keys()])].filter(k => before.get(k) !== after.get(k));
+  const differentTotals = ["rows", "readable", "failed", "invalid", "excluded", "emails", "labs", "replyRows",
+    "ambiguousRows", "sameNameDifferentSchool", "addressConflicts", "sharedEmails", "distinctSchoolNames"]
+    .filter(k => review.totals[k] !== batch.totals[k]);
+  return { files: changes.length, rows: diff.length, differentTotals, groups: fresh.groups.length,
+    reviewedRows: after.size, matches: !changes.length && !diff.length && !differentTotals.length };
+}
+
 export async function commitInitial(db, state, review, batch, entries, flags) {
   check(!state.seq && !state.people.size && !state.files.size && !state.sources.size && !state.choices.size,
     "核对时发现教授库已有数据");
