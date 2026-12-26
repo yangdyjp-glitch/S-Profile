@@ -141,6 +141,9 @@ try {
       });
       await checkRecentFeedback(url("sprofile_test_app", db));
       if (mode === "fresh") await checkCrmOrderAccess(url("sprofile_test_owner", db), url("sprofile_test_app", db), scratch.path);
+      if (mode === "fresh") command(process.execPath, ["scripts/test-professor-directory.mjs"], {
+        env: { ...process.env, PROFESSOR_TEST_PG_URL: url("sprofile_test_app", db) },
+      });
     }
   } finally {
     await admin.end();

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { mailStore } from "./mail-store.mjs";
 import { synchronizer } from "./mail-sync.mjs";
 import { professorSync } from "./professor-sync.mjs";
+import { createDirectory } from "./professor-directory.mjs";
 import { decode } from "./mail-analysis.mjs";
 
 const fail = (message = "没有邮件访问权限", status = 403) => {
@@ -52,7 +53,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     }).sort((a,b)=>a.name.localeCompare(b.name,"zh-CN")||a.service.localeCompare(b.service));
   }
   const professors = professorSync(store, async (target) => {
-    if (!(await services([target.student])).some((s) => s.id === target.service)) return null;
+    if (!(await services([target.student])).some((s) => s.id === target.service && s.phase !== "completed")) return null;
     const [student] = await query("SELECT data FROM students WHERE id=?", target.student);
     const name = student && unpack(student).name?.trim();
     return name ? name + " 进学部工作进程表.xlsx" : null;
@@ -79,12 +80,14 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
         : null;
     return { manager, total: list.length, list: list.filter((s) => id && s.teacher === id) };
   }
+  const directoryService=createDirectory(db,store,scope);
   async function handle(request, actor, body) {
     const url = new URL(request.url);
     const op = url.pathname.split("/")[3] || "summary";
     const get = request.method === "GET";
     if (!get && request.method !== "POST") fail("不支持的请求", 405);
     const input = get ? Object.fromEntries(url.searchParams) : await body();
+    if (op === "directory") return json(await directoryService.handle(actor,input,get));
     const student = String(input.student || "");
     if(op==="drive"){
       if(actor.role !== "admin")fail();
@@ -407,6 +410,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       }
     },
     close() {
+      directoryService.close();
       professors.close();
       sync.close();
       store.close();

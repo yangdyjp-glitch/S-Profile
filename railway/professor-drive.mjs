@@ -12,7 +12,7 @@ async function request(http, url, options) {
   return response;
 }
 
-export async function driveSession(credentials, http = fetch) {
+export async function driveSession(credentials, http = fetch, readOnly = false) {
   const { client_email, private_key } = JSON.parse(credentials);
   if (!client_email?.endsWith(".iam.gserviceaccount.com") || !private_key)
     throw new Error("Google 服务账号配置无效");
@@ -22,7 +22,7 @@ export async function driveSession(credentials, http = fetch) {
     "." +
     encode({
       iss: client_email,
-      scope: "https://www.googleapis.com/auth/drive",
+      scope: "https://www.googleapis.com/auth/drive" + (readOnly ? ".readonly" : ""),
       aud: endpoint,
       iat,
       exp: iat + 900,
@@ -104,10 +104,84 @@ export async function writeContact(target, item, headers, active, http = fetch) 
       },
     );
     const check = await patchBook(await read(), { ...item, previousReply: change.hash });
-    if (check.output || check.hash !== change.hash || check.row !== change.row)
+    if (check.output || check.hash !== change.hash || check.row !== change.row ||
+      check.emailColumn !== change.emailColumn || check.emailIssue !== change.emailIssue)
       throw new Error("Excel 回读不一致，请核对");
   }
-  return { row: change.row, hash: change.hash };
+  return { row: change.row, hash: change.hash, ...(change.emailIssue && { emailIssue: change.emailIssue }) };
+}
+
+const filesUrl = "https://www.googleapis.com/drive/v3/files";
+const folderType = "application/vnd.google-apps.folder";
+const fileFields = "id,name,version,mimeType,parents,size,trashed,capabilities(canEdit,canDownload)";
+export const validDriveId = id => typeof id === "string" && /^[\w-]{10,120}$/.test(id);
+
+// Retry transient reads only. An upload is never replayed by this helper.
+async function readOnly(http,url,headers) {
+  for(let attempt=0;;attempt++) {
+    try { return await request(http,url,{headers}); }
+    catch(e) {
+      if (attempt>=3 || !(/ (429|5\d\d)$/.test(e.message) || e.name==="TimeoutError" || e.name==="TypeError")) throw e;
+      await new Promise(resolve=>setTimeout(resolve,1000 * (2**attempt)));
+    }
+  }
+}
+
+export async function listProgressBooks(roots, headers, http = fetch) {
+  const files = new Map(), seen = new Set(), queue = [...roots];
+  const paths = new Map(roots.map(id => [id, []]));
+  if (!queue.length || !queue.every(validDriveId)) throw new Error("Google Drive 根目录无效");
+  for (const id of roots) {
+      const root = await (await readOnly(http, filesUrl + "/" + id + "?supportsAllDrives=true&fields=id,mimeType,trashed", headers)).json();
+      if (root.id !== id || root.trashed || root.mimeType !== folderType) throw new Error("Google Drive 根目录不可用");
+  }
+  async function visit(ids) {
+    const params = new URLSearchParams({
+      q: "(" + ids.map(id=> "'" + id + "' in parents").join(" or ") + ") and trashed=false",
+      fields: "nextPageToken,incompleteSearch,files(" + fileFields + ")",
+      pageSize: "1000", supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+    });
+    const tokens = new Set();
+    for (;;) {
+      const page = await (await readOnly(http, filesUrl + "?" + params, headers)).json();
+      if (page.incompleteSearch || !Array.isArray(page.files)) throw new Error("Google Drive 目录读取不完整");
+      for (const f of page.files) {
+        const id=ids.find(parent=>f.parents?.includes(parent));
+        if (!validDriveId(f.id) || f.trashed || !id) continue;
+        if (f.mimeType === folderType) {
+          if (!paths.has(f.id)) paths.set(f.id, [f.name, ...paths.get(id)].slice(0,6));
+          queue.push(f.id);
+        } else if (/(?:工作[进進][程度]表|[进進][学學]部工作表)/.test(f.name.replace(/\s/g,"")) && !/^~\$/.test(f.name) && !/(?:测试|\bTEST\b)/i.test(f.name))
+          files.set(f.id, {...f, parent:id, path: paths.get(id)});
+      }
+      if (!page.nextPageToken) break;
+      if (tokens.has(page.nextPageToken)) throw new Error("Google Drive 目录分页异常");
+      tokens.add(page.nextPageToken);
+      params.set("pageToken",page.nextPageToken);
+    }
+  }
+  for(let offset=0; offset<queue.length;) {
+    const group = queue.slice(offset,offset+60);
+    offset += group.length;
+    const pending = [...new Set(group.filter(id=>!seen.has(id)))];
+    pending.forEach(id=>seen.add(id));
+    const chunks=[];
+    for(let i=0;i<pending.length;i+=15) chunks.push(pending.slice(i,i+15));
+    await Promise.all(chunks.map(visit));
+  }
+  return [...files.values()];
+}
+
+export async function readProgressBook(file, headers, http = fetch) {
+  if (!validDriveId(file.id) || file.mimeType !== mime || !file.version || file.capabilities?.canDownload === false ||
+      !(+file.size > 0 && +file.size < 16777216)) throw new Error("Excel 格式、文件大小或读取权限异常");
+  const url = filesUrl + "/" + file.id + "?supportsAllDrives=true";
+  const response = await readOnly(http,url + "&alt=media",headers);
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const after = await (await readOnly(http,url + "&fields=" + fileFields,headers)).json();
+  if (after.version !== file.version || after.trashed || after.id !== file.id || !after.parents?.includes(file.parent) ||
+      after.name !== file.name || buffer.length !== +file.size) throw new Error("Excel 位置或版本已变化，请重试");
+  return buffer;
 }
 
 // Only list metadata already visible to the dedicated service account.

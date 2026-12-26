@@ -33,6 +33,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     "CREATE TABLE IF NOT EXISTS professor_profiles (contact INTEGER PRIMARY KEY, fingerprint TEXT, fields TEXT, processed INTEGER, exported TEXT, reply_hash TEXT, row_number INTEGER, issue TEXT, retry INTEGER DEFAULT 0)",
     "CREATE TABLE IF NOT EXISTS professor_confirmations (service TEXT PRIMARY KEY,student TEXT NOT NULL,file TEXT UNIQUE NOT NULL,blank INTEGER NOT NULL,approved INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS mail_contact_links ON links(contact,msg)",
+    "CREATE TABLE IF NOT EXISTS professor_email_exports(contact INTEGER PRIMARY KEY, stamp TEXT, issue TEXT)",
   ])
     run(sql);
   let credential = {};
@@ -52,6 +53,10 @@ export function professorSync(store, validate, env = process.env, adapters = {})
   const auth = adapters.auth || driveSession;
   const getTarget = (service) => one("SELECT * FROM professor_targets WHERE service=?", service);
   const profile = (id) => one("SELECT * FROM professor_profiles WHERE contact=?", id);
+  const emailFiles = new Set((env.PROFESSOR_EMAIL_FILES || "").split(",").map(x => x.trim()).filter(Boolean));
+  const emailStamp = (t,c) => digest(["email-v1",t.file,c.address]);
+  const needsEmail = (t,c) => emailFiles.has(t.file) && !t.test &&
+    one("SELECT stamp FROM professor_email_exports WHERE contact=?",c.id)?.stamp !== emailStamp(t,c);
   // A deployment may seed one existing application. Never retarget a saved binding.
   if (env.MAIL_PROFESSOR_TARGET) {
     try {
@@ -133,7 +138,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
   async function processOne(t, c, rows, getHeaders) {
     let fp = signature(c, rows);
     let cache = profile(c.id);
-    if (cache?.exported === fp && cache.fingerprint === fp && !cache.issue) return;
+    if (cache?.exported === fp && cache.fingerprint === fp && !cache.issue && !needsEmail(t,c)) return;
     if (cache?.retry > Date.now() && cache.fingerprint === fp) return;
     const test = rows.some((r) => testSubject.test(r.subject));
     if (test && !t.test) return;
@@ -187,6 +192,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
         faculty: c.faculty,
         lab: c.lab,
         name: c.name,
+        email: emailFiles.has(t.file) && !test && !t.test ? c.address : undefined,
         test,
         replies,
         previousReply: cache?.reply_hash,
@@ -196,6 +202,9 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     );
     if (!same(t, c, fp)) return;
     tx(() => {
+      if (emailFiles.has(t.file) && !test && !t.test)
+        run("INSERT INTO professor_email_exports(contact,stamp,issue) VALUES(?,?,?) ON CONFLICT(contact) DO UPDATE SET stamp=excluded.stamp,issue=excluded.issue",
+          c.id,emailStamp(t,c),result.emailIssue || null);
       if(!proof)run("INSERT OR IGNORE INTO professor_confirmations(service,student,file,blank,approved) VALUES(?,?,?,0,?)",t.service,t.student,t.file,Date.now());
       run(
         "UPDATE professor_profiles SET exported=?,reply_hash=?,row_number=?,issue=NULL,retry=0 WHERE contact=?",
@@ -207,7 +216,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
       run(
         "INSERT INTO audit(actor,at,action,detail) VALUES('system',?,'professor-excel',?)",
         Date.now(),
-        JSON.stringify({ contact: c.id, row: result.row }),
+        JSON.stringify({ contact: c.id, row: result.row, emailIssue: result.emailIssue }),
       );
     });
   }
@@ -238,7 +247,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
             const fp = signature(c, rows);
             if (
               old?.fingerprint === fp &&
-              (old.retry > Date.now() || old.exported === fp || (old.fields && !drive.account))
+              (old.retry > Date.now() || (old.exported === fp && !needsEmail(t,c)) || (old.fields && !drive.account))
             )
               continue;
             if (!rows.every((m) => m.enabled) || (!t.test && rows.some((r) => testSubject.test(r.subject))))
@@ -288,7 +297,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
       .filter((t) => ids.includes(t.service))
       .map((t) => {
         const totals = one(
-          "SELECT COUNT(p.fields) AS extracted, COUNT(CASE WHEN p.exported=p.fingerprint THEN 1 END) AS written, MAX(p.issue) AS issue " +
+          "SELECT COUNT(p.fields) AS extracted, COUNT(CASE WHEN p.exported=p.fingerprint THEN 1 END) AS written, MAX(coalesce(p.issue,(SELECT e.issue FROM professor_email_exports e WHERE e.contact=c.id))) AS issue " +
             "FROM professor_profiles p JOIN contacts c ON c.id=p.contact WHERE c.student=? AND c.service=? " +
             "AND EXISTS (SELECT 1 FROM links l JOIN messages m ON m.id=l.msg WHERE l.contact=c.id AND m.kind='sent')",
           student,
@@ -318,7 +327,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     return {
       info: p.fields ? JSON.parse(p.fields) : undefined,
       excelRow: p.exported === p.fingerprint ? p.row_number : null,
-      profileIssue: p.issue,
+      profileIssue: p.issue || one("SELECT issue FROM professor_email_exports WHERE contact=?",c.id)?.issue,
     };
   }
   function configure(student, service, action, url) {
@@ -334,12 +343,14 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     } else {
       check(t?.student === student && ["pause", "resume", "retry"].includes(action), "申请服务绑定无效");
       run("UPDATE professor_targets SET enabled=? WHERE service=?", +(action !== "pause"), service);
-      if (action === "retry")
+      if (action === "retry") {
+        run("DELETE FROM professor_email_exports WHERE issue IS NOT NULL AND contact IN (SELECT id FROM contacts WHERE service=? AND student=?)",service,student);
         run(
           "UPDATE professor_profiles SET retry=0 WHERE contact IN (SELECT id FROM contacts WHERE service=? AND student=?)",
           service,
           student,
         );
+      }
     }
     if (action !== "pause") void scan();
   }

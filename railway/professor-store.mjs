@@ -1,0 +1,200 @@
+import { randomUUID } from "node:crypto";
+import { compact } from "./professor-ai.mjs";
+import { associate, shared, emailOf, summarize } from "./professor-records.mjs";
+
+const tables = ["people", "files", "sources", "choices"];
+const encode = JSON.stringify;
+export function requireValue(ok, message, status = 422) {
+  if (!ok) throw Object.assign(new Error(message), { publicStatus: status });
+}
+export async function snapshot(db) {
+  const [rev, ...rows] = await db.batch([
+    db.prepare("SELECT max(seq) AS seq FROM professor_events"),
+    ...tables.map((name) => db.prepare("SELECT id,data FROM professor_" + name)),
+  ]);
+  const state = { seq: rev.results[0].seq || 0 };
+  tables.forEach((name, i) => {
+    state[name] = new Map(rows[i].results.map((r) => [r.id, JSON.parse(r.data)]));
+  });
+  return state;
+}
+
+// Use one journal sequence as a compare-and-swap guard. Every file, its new version,
+// and the exact before/after links are committed in the same business transaction.
+export async function change(db, state, { actor, action, reason, batch = randomUUID() }, edit) {
+  const before = Object.fromEntries(tables.map((k) => [k, new Map(state[k])]));
+  const changes = [],
+    upserts = [],
+    deletes = [];
+  edit(state);
+  for (const k of tables) {
+    for (const id of new Set([...before[k].keys(), ...state[k].keys()])) {
+      const old = before[k].get(id) || null,
+        row = state[k].get(id) || null;
+      if (old === row || encode(old) === encode(row)) continue;
+      changes.push({ k, id, old, row });
+      if (!row) deletes.unshift(db.prepare("DELETE FROM professor_" + k + " WHERE id=?").bind(id));
+      else if (k === "sources")
+        upserts.push(
+          db
+            .prepare(
+              "INSERT INTO professor_sources(id,professor,file_id,data) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET professor=excluded.professor,file_id=excluded.file_id,data=excluded.data",
+            )
+            .bind(id, row.professor, row.file, encode(row)),
+        );
+      else
+        upserts.push(
+          db
+            .prepare(
+              "INSERT INTO professor_" +
+                k +
+                "(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+            )
+            .bind(id, encode(row)),
+        );
+    }
+  }
+  if (!changes.length) return;
+  const log = db
+    .prepare("INSERT INTO professor_events(seq,batch,actor,at,action,reason,changes) VALUES(?,?,?,?,?,?,?)")
+    .bind(state.seq + 1, batch, actor, Date.now(), action, reason, encode(changes));
+  try {
+    await db.batch([log, ...upserts, ...deletes]);
+    state.seq++;
+  } catch (e) {
+    if (/unique|duplicate/i.test(e.message)) requireValue(false, "资料已变化，请刷新核对", 409);
+    throw e;
+  }
+}
+
+export async function rollback(db, state, actor, batch, reason) {
+  const rows = (
+    await db.prepare("SELECT changes FROM professor_events WHERE batch=? ORDER BY seq DESC").bind(batch).all()
+  ).results;
+  requireValue(rows.length, "未找到批次");
+  await change(db, state, { actor, action: "撤销批次", reason: batch + " · " + reason }, (s) => {
+    for (const event of rows)
+      for (const { k, id, old, row } of JSON.parse(event.changes)) {
+        requireValue(encode(s[k].get(id) || null) === encode(row), "关联已有后续修改，请核对后再操作", 409);
+        if (old) s[k].set(id, old);
+        else s[k].delete(id);
+      }
+    for (const src of s.sources.values())
+      requireValue(s.people.has(src.professor), "该档案已有其他来源，需先拆分", 409);
+    for (const list of s.choices.values())
+      for (const id of list.ids) requireValue(s.people.has(id), "该档案已被收藏，请先核对", 409);
+  });
+}
+
+export function merge(state, id, from) {
+  const p = state.people.get(id),
+    other = state.people.get(from);
+  requireValue(p && other && id !== from && !p.merged && !other.merged, "请选择两份有效档案");
+  state.people.set(from, { ...other, merged: id });
+  const edits = { ...other.edits, ...p.edits };
+  const prior = [p.edits?.status, other.edits?.status];
+  edits.status = prior.includes("停止联系") ? "停止联系" : "待核实";
+  state.people.set(id, { ...p, edits, verified: false });
+  for (const [key, s] of state.sources)
+    if (s.professor === from) state.sources.set(key, { ...s, professor: id });
+  for (const [key, c] of state.choices)
+    if (c.ids.includes(from))
+      state.choices.set(key, { ...c, ids: [...new Set(c.ids.map((x) => (x === from ? id : x)))] });
+}
+
+export function split(state, id, source) {
+  const src = state.sources.get(source);
+  requireValue(
+    src?.professor === id &&
+      !src.removed &&
+      [...state.sources.values()].some((s) => s.professor === id && !s.removed && s.id !== source),
+    "请选择需要拆出的来源",
+  );
+  const next = randomUUID();
+  state.people.set(next, { id: next });
+  state.sources.set(source, { ...src, professor: next, ambiguous: true });
+  return next;
+}
+
+export function importBook(state, file, book, binding) {
+  const previous = [],
+    known = [];
+  for (const src of state.sources.values()) {
+    if (src.file === file.id) previous.push(src);
+    else if (!src.removed && !state.files.get(src.file)?.issue) known.push(src);
+  }
+  const rows = associate(book.records, previous, known, randomUUID);
+  const changed = new Set(rows.map((s) => s.id));
+  for (const old of previous)
+    if (!changed.has(old.id) && !old.removed) state.sources.set(old.id, { ...old, removed: true });
+  const current = state.files.get(file.id);
+  requireValue(
+    !current?.student || (current.student === binding.student && current.service === binding.service),
+    "文件原有归属不一致，需核实",
+  );
+  state.files.set(file.id, { ...file, ...binding, issue: "" });
+  for (const row of rows) {
+    const person = state.people.get(row.professor) || { id: row.professor };
+    const old = state.sources.get(row.id);
+    const restricted = row.restriction && row.restriction !== old?.restriction;
+    if (restricted || (old && (row.email !== old.email || row.lab !== old.lab))) {
+      const edits = { ...person.edits };
+      if (edits.status === "可联系") delete edits.status;
+      state.people.set(row.professor, { ...person, edits, verified: false });
+    } else state.people.set(row.professor, person);
+    state.sources.set(row.id, {
+      ...row,
+      ...binding,
+      file: file.id,
+      sheet: book.sheet,
+      version: file.version,
+    });
+  }
+}
+
+export function directory(state, store) {
+  const byPerson = new Map(),
+    mail = new Map(),
+    index = new Map();
+  const contactKey = (x) => encode([x.student, x.service, emailOf(x.email || x.address)]);
+  for (const s of state.sources.values()) {
+    if (!byPerson.has(s.professor)) byPerson.set(s.professor, []);
+    byPerson.get(s.professor).push({ ...s, unavailable: !!state.files.get(s.file)?.issue });
+    if (
+      s.removed ||
+      !s.email ||
+      shared(s.email) ||
+      s.invalidEmail ||
+      (s.ambiguous && !state.people.get(s.professor)?.verified)
+    )
+      continue;
+    const key = contactKey(s);
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push(s);
+  }
+  if (index.size)
+    for (const m of store.professorEvidence()) {
+      const sources = index.get(contactKey(m));
+      if (!sources || new Set(sources.map((s) => s.professor)).size !== 1) continue;
+      for (const s of sources) {
+        if (
+          !m.name ||
+          compact(m.name) !== compact(s.name) ||
+          (m.school && compact(s.school) !== compact(m.school))
+        )
+          continue;
+        if (!mail.has(s.id)) mail.set(s.id, []);
+        mail.get(s.id).push({ id: m.id, at: m.at, kind: m.kind });
+      }
+    }
+  const list = [];
+  for (const p of state.people.values())
+    if (!p.merged) {
+      const sources = byPerson.get(p.id) || [];
+      list.push({
+        ...summarize(p, sources, mail),
+        sources: sources.map((s) => ({ ...s, mail: mail.get(s.id) || [] })),
+      });
+    }
+  return list;
+}

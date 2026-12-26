@@ -1,0 +1,373 @@
+import { compact, digest } from "./professor-ai.mjs";
+import { openTable } from "./professor-sheet.mjs";
+
+export const states = ["可联系", "待核实", "暂停联系", "停止联系"];
+export const fields = [
+  "school",
+  "faculty",
+  "major",
+  "name",
+  "title",
+  "email",
+  "labName",
+  "lab",
+  "field",
+  "keywords",
+  "intro",
+  "note",
+  "status",
+  "batch",
+  "until",
+  "reference",
+];
+const alias = {
+  school: ["学校", "学校名称", "大学名", "大学名称"],
+  faculty: ["所属学院", "所属研究科", "研究科", "研究科/学部"],
+  name: ["教授姓名", "教授名", "导师姓名"],
+  lab: ["研究室官网", "研究室网址", "研究室主页"],
+  reply: ["教授回信", "教授回复", "回信内容"],
+  note: ["备注", "备注说明"],
+  email: ["教授邮箱", "教授邮件地址", "教授email"],
+};
+const automatic =
+  /自动(回[复覆信]|应答)|自動(返信|応答)|不在通知|退信|投递失败|delivery (?:status|failed)|out of (?:the )?office|auto(?:matic)?[- ]?reply|事务室|事務局|回复人不明|身份不明|待确认/i;
+const noReply =
+  /^(?:无|暂无|未|还未|尚未|没有|無|なし|等待|待|暂未|未收到|未有|尚无|已发|已联系|已送信|送信済み|[\/—–-]+)(?:教授)?(?:回[复覆信]|返信|邮件|发出|送)?[。！.! ]*$/;
+const test = /(?:^|[\s【[(（:：])test(?:$|[\s】\])）:：])|测试(?:数据|记录|邮件|专用|用例)|^测试$/i;
+export function emailOf(raw) {
+  const a = String(raw || "").trim();
+  return a.length <= 254 && /^[^\s@<>,;:]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(a)
+    ? a.replace(/@.+$/, (x) => x.toLowerCase())
+    : "";
+}
+export const shared = (email) =>
+  /^(?:info|office|lab|contact|admin|support|admissions?|secretar\w*|inquiry|group|staff|team|research|mail|www|webmaster|no-?reply|kyomu|jimu|apply|[a-z0-9._-]+[-_.]lab)(?:[+._-].*)?@/i.test(
+    email,
+  );
+export function web(raw) {
+  try {
+    const u = new URL(raw);
+    if (
+      !["https:", "http:"].includes(u.protocol) ||
+      u.username ||
+      u.password ||
+      !u.hostname.includes(".") ||
+      u.port
+    )
+      return "";
+    u.search = "";
+    u.hash = "";
+    return u.href;
+  } catch {
+    return "";
+  }
+}
+const labKey = (s) =>
+  web(s)
+    .replace(/^https?:\/\//, "")
+    .replace(/\/$/, "");
+const same = (a, b) => compact(a) === compact(b);
+const key = (v) => [compact(v.school), compact(v.name)].join("|");
+
+function history(reply, note, retirement) {
+  // Persist only the evidence flags and the timestamp of a known export marker, never the text.
+  const parts = reply.split(/(?=【回信 [^】]+】)/);
+  let last = null,
+    replied = false;
+  for (const part of parts) {
+    const text = part.replace(/^【回信 [^】]+】/, "").trim();
+    if (
+      !text ||
+      automatic.test(text) ||
+      noReply.test(compact(text)) ||
+      /^(?:已发送|已发邮件|未回复|暂无回复|没有回信|未回信|未收到|未联系|催信|已催|已读未回|未回|待回复|未发|无回复|未回覆|回复待确认)/.test(
+        text,
+      )
+    )
+      continue;
+    replied = true;
+    const m = /^【回信 (\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) #\d+】/.exec(part);
+    if (m) {
+      const at = Date.parse(m[1] + "T" + m[2] + "+09:00");
+      if (Number.isFinite(at) && at <= Date.now()) last = Math.max(last || 0, at);
+    }
+  }
+  const sent =
+    /(?:^|[，、。；\s])(?:已联系(?:教授)?|已(?:经)?发(?:送)?(?:邮件|套磁信|催信)|已发信|送信済み)(?:$|[，、。；\s])/.test(
+      note + " " + reply,
+    );
+  const state = [retirement, note, reply].join("\n");
+  let restriction = "";
+  if (
+    /即将退休|将退休|拟退休|快退休|退休予定|退職予定|退官予定|退休时间|将于.{0,15}退休|未确认退休/.test(state)
+  )
+    restriction = "待核实";
+  else if (
+    /已(?:经)?退休|已退职|已退官|永久停招|长期不再接收|今後.{0,10}受け入れません|退職しました|退官しました/.test(
+      state,
+    ) ||
+    /^退休$/.test(retirement)
+  )
+    restriction = "停止联系";
+  else if (/名额已满|暂停招生|本期停招|本年度不招生|定員に達/.test(state)) restriction = "暂停联系";
+  return { contacted: sent || replied, replied, last, restriction };
+}
+
+export async function parseProgressBook(buffer) {
+  const sheet = await openTable(buffer, true);
+  const mapping = {};
+  for (const [col, c] of Object.entries(sheet.rows.get(2)?.cells || {})) {
+    const field = Object.keys(alias).find((k) => alias[k].includes(compact(c.value)));
+    if (!field) continue;
+    if (mapping[field] || c.formula) throw new Error("Excel 表头冲突或公式未核实");
+    mapping[field] = col;
+  }
+  const missing = Object.keys(alias)
+    .filter((k) => !mapping[k])
+    .map((k) => alias[k][0]);
+  if (!mapping.name || !mapping.school || (!mapping.reply && !mapping.lab && !mapping.faculty))
+    throw new Error("Excel 缺少必要表头");
+  const records = [];
+  let excluded = 0,
+    invalid = 0;
+  for (const { n, cells } of sheet.rows.values()) {
+    if (n < 3) continue;
+    const value = (col) => (cells[col]?.formula ? "" : String(cells[col]?.value || "").trim());
+    const get = (k) => value(mapping[k]);
+    const name = get("name"),
+      school = get("school"),
+      note = get("note"),
+      reply = get("reply");
+    if (test.test(note) || test.test(name) || test.test(school)) {
+      excluded++;
+      continue;
+    }
+    if (
+      !name ||
+      name.length > 150 ||
+      /[<>@\r\n]/.test(name) ||
+      /^(?:教授姓名|未定|待定|无|暂无|[-—/]+)$/.test(name)
+    ) {
+      if (name || school || reply || get("email")) invalid++;
+      continue;
+    }
+    const email = emailOf(get("email"));
+    const lab = web(sheet.hyperlink(mapping.lab + n) || get("lab"));
+    const faculty = get("faculty").slice(0, 400);
+    const retirement = /退[休职職官]/.test(sheet.rows.get(2)?.cells.A?.value || "") ? value("A") : "";
+    const flags = history(reply, note, retirement);
+    const hash = digest([name, school, faculty, get("email"), get("lab"), lab, retirement, reply, note]);
+    records.push({
+      row: n,
+      hash,
+      name,
+      school: school.slice(0, 300),
+      faculty,
+      email,
+      lab,
+      invalidEmail: !!get("email") && !email,
+      ...flags,
+    });
+  }
+  return { sheet: sheet.sheetName, records, missing, excluded, invalid };
+}
+
+// An address never overrides conflicting names or appointments. A lab URL only
+// identifies a person in combination with school and name.
+export function identify(row, candidates) {
+  const names = candidates.filter((p) => same(row.name, p.name));
+  const nonPersonal = shared(row.email) || row.invalidEmail;
+  const byEmail = row.email ? candidates.filter((p) => p.email === row.email && !p.invalidEmail) : [];
+  const school = names.filter((p) => row.school && same(row.school, p.school));
+  const conflict =
+    nonPersonal ||
+    !row.school ||
+    byEmail.some((p) => key(p) !== key(row)) ||
+    school.some((p) => p.email && row.email && p.email !== row.email);
+  if (!conflict) {
+    const match = school.filter(
+      (p) =>
+        !shared(p.email) &&
+        !p.invalidEmail &&
+        ((row.email && p.email === row.email) ||
+          (row.lab && labKey(p.lab) === labKey(row.lab) && (!p.email || !row.email))),
+    );
+    const ids = [...new Set(match.map((p) => p.professor))];
+    if (ids.length === 1) return { id: ids[0] };
+  }
+  return { ambiguous: !!(conflict || names.length || byEmail.length || (!row.lab && !row.email)) };
+}
+
+export function associate(rows, previous, known, createId) {
+  const unused = new Set(previous);
+  const result = [];
+  // Match exact content first, then only an unambiguous, stable identity in the same file.
+  const matched = new Map();
+  for (const row of rows) {
+    const old = [...unused].find((s) => s.hash === row.hash);
+    if (old) {
+      matched.set(row, old);
+      unused.delete(old);
+    }
+  }
+  for (const row of rows) {
+    if (matched.has(row)) continue;
+    const possible = [...unused].filter(
+      (s) =>
+        key(s) === key(row) &&
+        (!s.email || !row.email || s.email === row.email) &&
+        (!s.lab || !row.lab || labKey(s.lab) === labKey(row.lab)),
+    );
+    if (possible.length === 1 && rows.filter((r) => key(r) === key(row) && !matched.has(r)).length === 1) {
+      matched.set(row, possible[0]);
+      unused.delete(possible[0]);
+    }
+  }
+  const byName = new Map(),
+    byAddress = new Map();
+  function index(s) {
+    const name = compact(s.name);
+    if (!byName.has(name)) byName.set(name, []);
+    byName.get(name).push(s);
+    if (s.email) {
+      if (!byAddress.has(s.email)) byAddress.set(s.email, []);
+      byAddress.get(s.email).push(s);
+    }
+  }
+  known.forEach(index);
+  matched.forEach(index);
+  for (const row of rows) {
+    const old = matched.get(row);
+    const relevant = new Set([...(byName.get(compact(row.name)) || []), ...(byAddress.get(row.email) || [])]);
+    const match = identify(
+      row,
+      [...relevant].filter((s) => s.id !== old?.id),
+    );
+    const professor = old?.professor || match.id || createId();
+    const s = {
+      ...row,
+      professor,
+      id: old?.id || createId(),
+      ambiguous: old?.ambiguous ?? !!match.ambiguous,
+      promise: old?.promise ?? null,
+    };
+    result.push(s);
+    index(s);
+  }
+  return result;
+}
+
+export function summarize(person, sources, mail, today = new Date().toISOString().slice(0, 10)) {
+  const edits = person.edits || {};
+  const active = sources.filter((s) => !s.removed);
+  const profile = { id: person.id };
+  for (const k of fields) profile[k] = edits[k] ?? active.find((s) => s[k])?.[k] ?? "";
+  const evidence = new Set(),
+    replies = new Set(),
+    offers = new Set(),
+    messages = new Map();
+  let reviewed = false,
+    last = null,
+    first = null;
+  const at = (time) => {
+    if (!time) return;
+    last = Math.max(last || time, time);
+    first = Math.min(first || time, time);
+  };
+  for (const s of active) {
+    if (s.contacted) evidence.add(s.student);
+    if (s.replied) replies.add(s.student);
+    if (s.promise != null) reviewed = true;
+    if (s.promise) offers.add(s.student);
+    at(s.last);
+    for (const m of mail.get(s.id) || []) {
+      evidence.add(s.student);
+      if (m.kind === "reply") replies.add(s.student);
+      messages.set(m.id, m.kind);
+      at(m.at);
+    }
+  }
+  const restrictions = active.map((s) => s.restriction).filter(Boolean);
+  const verified = person.verified === true;
+  const blocked =
+    active.length === 0 || !profile.name || !profile.school || active.every((s) => s.unavailable);
+  const auto = restrictions.includes("停止联系")
+    ? "停止联系"
+    : restrictions.includes("待核实") ||
+        (!verified &&
+          (active.some((s) => s.ambiguous || s.invalidEmail || shared(s.email)) ||
+            (!profile.email && !profile.lab)))
+      ? "待核实"
+      : restrictions.includes("暂停联系")
+        ? "暂停联系"
+        : "可联系";
+  profile.status = edits.status || auto;
+  if (
+    blocked ||
+    (profile.status === "暂停联系" && profile.until && profile.until <= today) ||
+    (profile.status === "可联系" && !verified && auto !== "可联系")
+  )
+    profile.status = "待核实";
+  const counts = [...messages.values()];
+  return {
+    profile: {
+      ...profile,
+      contacts: evidence.size,
+      replies: replies.size,
+      rate: evidence.size ? replies.size / evidence.size : null,
+      offers: reviewed ? offers.size : null,
+      last,
+      first,
+      sentCount: counts.filter((x) => x === "sent").length || null,
+      replyCount: counts.filter((x) => x === "reply").length || null,
+      sourceCount: active.length,
+      verifiedAt: person.verifiedAt || null,
+      researchAt: person.researchAt || null,
+    },
+    contacted: evidence,
+  };
+}
+
+export function rank(list, service, words, saved) {
+  const terms = [
+    ...new Set(
+      [service.major, service.keywords, service.researchKeywords, words]
+        .flat()
+        .filter((x) => typeof x === "string")
+        .flatMap((x) => x.split(/[\s,，、;；|/·]+/))
+        .map(compact)
+        .filter(Boolean),
+    ),
+  ].slice(0, 32);
+  const batch = (service.targets || []).join("、") || "目标";
+  const candidates = [],
+    contacted = [],
+    favorites = [];
+  for (const { profile: p, contacted: students } of list) {
+    const picked = saved.includes(p.id),
+      prior = students.has(service.student);
+    const strong = compact([p.keywords, p.field, p.major].join(" "));
+    const weak = compact([p.intro, p.labName].join(" "));
+    const hits = terms.filter((t) => strong.includes(t) || weak.includes(t));
+    const score = hits.reduce((n, t) => n + (strong.includes(t) ? 2 : 1), 0);
+    const reason = [
+      hits.length ? "方向匹配 · " + hits.join("、") : "研究方向需人工核对",
+      p.contacts ? "联系 " + p.contacts + " 人，回复 " + p.replies + " 人" : "历史资料不足",
+      p.offers === null ? "内诺未知" : "已确认内诺 " + p.offers + " 人",
+      prior ? "该生已联系" : p.status === "可联系" ? batch + "批次招生情况待确认" : p.status,
+    ].join("。");
+    const row = { ...p, score, reason, picked, prior };
+    if (picked) favorites.push(row);
+    if (prior) contacted.push(row);
+    else if (p.status === "可联系" && (!terms.length || score)) candidates.push(row);
+  }
+  candidates.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.replies - a.replies ||
+      (b.offers ?? -1) - (a.offers ?? -1) ||
+      b.contacts - a.contacts ||
+      a.name.localeCompare(b.name, "zh"),
+  );
+  return { candidates, contacted, favorites, terms };
+}

@@ -228,5 +228,15 @@ export function mailStore(path, secret) {
         tx(() => classify(box, row.id, row.dir, m, services));
     }
   }
-  return { one, all, run, tx, seal, read, contact, ingest, retry, close: () => db.close() };
+  // Never read raw mail, addresses of students, attachments or private notes for the directory.
+  function professorEvidence() {
+    return all(`SELECT DISTINCT c.student,c.service,c.address,c.school,c.name,m.id,m.at,m.kind
+      FROM contacts c JOIN links l ON l.contact=c.id JOIN messages m ON m.id=l.msg
+      JOIN boxes b ON b.id=m.box AND b.student=c.student
+      WHERE m.service=c.service AND m.partial=0 AND m.kind IN ('sent','reply')
+        AND ((m.kind='sent' AND m.dir='out') OR (m.kind='reply' AND m.dir='in' AND m.sender=c.address))
+        AND upper(coalesce(m.subject,'')) NOT LIKE '%TEST%' AND coalesce(m.subject,'') NOT LIKE '%测试%'
+        AND NOT EXISTS (SELECT 1 FROM links x WHERE x.msg=m.id AND x.contact<>c.id)`);
+  }
+  return { one, all, run, tx, seal, read, contact, ingest, retry, professorEvidence, close: () => db.close() };
 }

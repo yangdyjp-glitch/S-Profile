@@ -17,7 +17,7 @@ function parse(text, callbacks) {
   p.write(text).close();
 }
 
-async function openTable(buffer, allowBlankTitle = false) {
+export async function openTable(buffer, readOnly = false, allowBlankTitle = false) {
   ensure(buffer.length < 16 * 1024 * 1024);
   const zip = await JSZip.loadAsync(buffer);
   const entries = Object.values(zip.files);
@@ -30,16 +30,19 @@ async function openTable(buffer, allowBlankTitle = false) {
     ensure(entry);
     return entry.async("string");
   };
-  let sheetId, file;
+  let sheetId, file, sheetName;
   parse(await get("xl/workbook.xml"), {
     opentag({ name, attributes: a }) {
-      if (name === "sheet" && a.name === "邮件发送情况") {
+      if (name === "sheet" && (a.name === "邮件发送情况" ||
+        (readOnly && ["邮件发送情况一览", "邮件发送记录"].includes(a.name.trim())))) {
+        if (sheetId) throw new Error("Excel 有多个候选工作表");
         ensure(!sheetId && (!a.state || a.state === "visible"));
+        sheetName = a.name;
         sheetId = a["r:id"];
       }
     },
   });
-  ensure(sheetId);
+  if (!sheetId) throw new Error("Excel 缺少邮件发送情况工作表");
   parse(await get("xl/_rels/workbook.xml.rels"), {
     opentag({ name, attributes: a }) {
       if (name === "Relationship" && a.Id === sheetId) {
@@ -67,14 +70,15 @@ async function openTable(buffer, allowBlankTitle = false) {
     });
   }
   const src = await get(file);
-  const rows = new Map(),
+  const links = new Map(), rows = new Map(),
     merges = [];
   let row,
     cell,
     reading = false;
   parse(src, {
     opentag({ name, attributes: a, isSelfClosing }, pos) {
-      if (name === "sheetProtection") ensure(false);
+      if (name === "sheetProtection" && !readOnly) ensure(false);
+      if (name === "hyperlink") links.set(a.ref, a["r:id"]);
       if (name === "mergeCell") merges.push(a.ref);
       if (name === "row") {
         ensure(+a.r > 0 && !rows.has(+a.r));
@@ -117,18 +121,51 @@ async function openTable(buffer, allowBlankTitle = false) {
   });
   const first = rows.get(1)?.cells.A;
   const blankTitle = !compact(first?.value) && !first?.formula;
-  ensure((blankTitle && allowBlankTitle) || (!first?.formula && compact(first?.value) === "邮件发送情况一览"));
-  ensure(columns.every((c, i) => !rows.get(2)?.cells[c]?.formula && compact(rows.get(2)?.cells[c]?.value) === headers[i]));
-  return { zip, rows, merges, src, file, blankTitle };
+  if (!readOnly) {
+    ensure((blankTitle && allowBlankTitle) || (!first?.formula && compact(first?.value) === "邮件发送情况一览"));
+    ensure(columns.every((c, i) => !rows.get(2)?.cells[c]?.formula && compact(rows.get(2)?.cells[c]?.value) === headers[i]));
+  }
+  const urls = new Map();
+  const rels = file.replace(/(sheet\d+\.xml)$/, "_rels/$1.rels");
+  if (readOnly && links.size && zip.file(rels)) parse(await get(rels), {
+    opentag({name, attributes: a}) {
+      if (name === "Relationship" && a.Type?.endsWith("/hyperlink") && a.TargetMode === "External")
+        urls.set(a.Id, a.Target);
+    },
+  });
+  return { zip, rows, merges, src, file, sheetName, blankTitle, hyperlink: ref => urls.get(links.get(ref)) };
 }
 
 export async function inspectBook(buffer) {
-  const { blankTitle } = await openTable(buffer,true);
+  const { blankTitle } = await openTable(buffer,false,true);
   return { blankTitle };
 }
 
+const order = (a, b) => a.length - b.length || a.localeCompare(b);
+function emailPlan({rows, merges}, number, email) {
+  if (!email) return {};
+  if (!/^[^\s@=+\-][^\s@]*@[^\s@]+\.[^\s@]+$/.test(email)) return { issue: "教授邮箱格式需核实" };
+  const head = rows.get(2);
+  const matches = Object.keys(head.cells).filter(c => compact(head.cells[c].value) === "教授邮箱");
+  const col = matches[0] || "H";
+  if (matches.length > 1 || order(col, "H") < 0 || head.cells[col]?.formula || head.hidden)
+    return { issue: "教授邮箱表头冲突" };
+  const occupied = c => c?.formula || c?.value;
+  const merged = merges.some(range => {
+    const [from, to = from] = range.split(":");
+    const lo = from.replace(/\d/g, ""), hi = to.replace(/\d/g, "");
+    return order(lo,col) <= 0 && order(col,hi) <= 0;
+  });
+  if (merged) return { issue: "教授邮箱列存在合并单元格" };
+  if (!matches.length && [...rows.values()].some(r => occupied(r.cells.H)))
+    return { issue: "教授邮箱 H 列已占用" };
+  const current = rows.get(number)?.cells[col];
+  if (current?.formula || (current?.value && current.value !== email)) return { issue: "教授邮箱已有不同内容或公式" };
+  return { col, addHeader: !matches.length, write: !current?.value };
+}
+
 function rowPatch(sheet, item) {
-  const { rows, merges, src } = sheet;
+  const { rows, merges } = sheet;
   const filled = [...rows.values()]
     .sort((a, b) => a.n - b.n)
     .filter((r) => r.n >= 3 && Object.values(r.cells).some((c) => c.value || c.formula));
@@ -149,6 +186,7 @@ function rowPatch(sheet, item) {
   if (
     row?.hidden ||
     merges.some((range) => {
+      if (order(range.split(":")[0].replace(/\d/g, ""), "G") > 0) return false;
       const [lo, hi] = range.split(":").map((a) => Number(a.replace(/[A-Z]/g, "")));
       return lo <= number && (hi || lo) >= number;
     })
@@ -189,7 +227,16 @@ function rowPatch(sheet, item) {
     reply += (reply ? "\n\n" : "") + label + "\n" + body;
   }
   if (reply !== old) changes.F = reply;
-  if (!Object.keys(changes).length) return { number, reply };
+  const plan = emailPlan(sheet, number, item.email);
+  if (plan.write) changes[plan.col] = item.email;
+  if (!Object.keys(changes).length) return { number, reply, plan };
+  const patch = editRow(sheet, number, changes);
+  return { number, reply, patch, changes, plan };
+}
+
+function editRow({ rows, src }, number, changes) {
+  const row = rows.get(number), cells = row?.cells || {};
+  const columns = Object.keys(changes).sort(order);
   const safeValue = (val) => {
     if (val.length > 32767 || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(val))
       throw new Error("单元格内容超出 Excel 限制");
@@ -229,7 +276,7 @@ function rowPatch(sheet, item) {
     let content = src.slice(row.start, row.end);
     const edits = [];
     for (const col of columns.filter((c) => changes[c])) {
-      const next = Object.keys(cells).find((k) => k.length > 1 || k > col);
+      const next = Object.keys(cells).sort(order).find((k) => order(k, col) > 0);
       const start = cells[col]?.start ?? cells[next]?.start ?? src.lastIndexOf("</row>", row.end);
       ensure(start >= row.start && start < row.end);
       edits.push([start - row.start, (cells[col]?.end ?? start) - row.start, makeCell(col)]);
@@ -238,23 +285,30 @@ function rowPatch(sheet, item) {
       content = content.slice(0, start) + text + content.slice(end);
     patch = [row.start, row.end, content];
   }
-  return { number, reply, patch, changes };
+  return patch;
 }
 
 export async function patchBook(buffer, item) {
-  const sheet = await openTable(buffer,item.allowBlankTitle === true);
+  const sheet = await openTable(buffer,false,item.allowBlankTitle === true);
   const update = rowPatch(sheet, item);
   const status = { row: update.number, hash: digest(update.reply) };
+  const { issue, addHeader, col: emailColumn } = update.plan;
+  if (issue) status.emailIssue = issue;
+  if (emailColumn) status.emailColumn = emailColumn;
   if (!update.patch) return status;
-  const [start, end, chunk] = update.patch;
-  const result = (sheet.src.slice(0, start) + chunk + sheet.src.slice(end)).replace(
+  const patches = [update.patch];
+  if (addHeader) patches.push(editRow(sheet, 2, { H: "教授邮箱" }));
+  const right = emailColumn || "G";
+  const result = patches.sort((a,b) => b[0]-a[0]).reduce((src, [start, end, chunk]) =>
+    src.slice(0,start) + chunk + src.slice(end), sheet.src).replace(
     /(<dimension ref="[A-Z]+\d+:)([A-Z]+)(\d+)"/,
     (_, prefix, col, last) =>
-      prefix + (col.length === 1 && col < "G" ? "G" : col) + Math.max(+last, update.number) + '"',
+      prefix + (order(col,right) < 0 ? right : col) + Math.max(+last, update.number) + '"',
   );
   sheet.zip.file(sheet.file, result);
   const output = await sheet.zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
-  const check = await openTable(output,item.allowBlankTitle === true);
+  const check = await openTable(output,false,item.allowBlankTitle === true);
+  if (addHeader) ensure(check.rows.get(2).cells.H.value === "教授邮箱");
   ensure(
     Object.entries(update.changes).every(
       ([col, val]) => check.rows.get(update.number)?.cells[col]?.value === val,

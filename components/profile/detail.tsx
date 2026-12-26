@@ -1,6 +1,7 @@
 "use client";
 import { TailField } from "./tail-payments";
 import { StudentMailCard } from "./mail";
+import { RecommendButton } from "./professor-recommend";
 import { DeleteServiceButton, DeleteStudentButton } from "./student-recycle";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { archiveServiceOrder } from "../../lib/profile/student-list";
@@ -534,6 +535,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
         actions={
           <>
             <DeleteStudentButton student={st} />
+            {s && <RecommendButton key={s.id} service={s} />}
             <NewStudentService studentId={id} />
           </>
         }

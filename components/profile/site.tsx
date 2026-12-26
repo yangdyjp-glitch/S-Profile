@@ -10,6 +10,7 @@ import {
   CalendarDays,
   ChevronRight,
   ContactRound,
+  GraduationCap,
   Download,
   FolderInput,
   LayoutDashboard,
@@ -54,6 +55,7 @@ const adminImportsRoute = "admin/imports";
 const ImportPage = lazy(() => import("./import-page"));
 const RewardsPage = lazy(() => import("./rewards-page"));
 const StatisticsPage = lazy(() => import("./statistics-page"));
+const Professors = lazy(() => import("./professors"));
 const servicePages = ["services", "teaching", "crm-orders"];
 const detailSources = [...servicePages, "students", "statistics", "rewards"];
 type CrmAccess = "none" | "import" | "orders";
@@ -65,6 +67,7 @@ function crmAccessFor(a: SiteAccess): CrmAccess {
 const businessNav = [
   { key: "services", name: "服务工作台", en: "Services", icon: LayoutDashboard },
   { key: "students", name: "学生档案", en: "Students", icon: UsersRound },
+  { key: "professors", name: "教授库", en: "Professors", icon: GraduationCap },
   { key: "statistics", name: "数据统计", en: "Statistics", icon: ChartColumn },
   { key: "rewards", name: "奖励结算", en: "Rewards", icon: Wallet },
 ];
@@ -546,6 +549,10 @@ export default function Site() {
                 serviceId={legacyService?.id || (child === "service" ? selectedServiceId : undefined)}
                 legacy={page === "service"}
               />
+            ) : page === "professors" ? (
+              <Suspense fallback={<div role="status" className="desk-loading">正在读取教授库</div>}>
+                <Professors key={user.id} />
+              </Suspense>
             ) : page === "statistics" ? (
               <Suspense fallback={<div role="status" className="desk-loading">正在打开数据统计</div>}>
                 <StatisticsPage route={route} />
