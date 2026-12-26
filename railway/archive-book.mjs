@@ -98,7 +98,7 @@ export async function archiveBook(data) {
   inputs.forEach((value, i) => {
     const text = String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
     const row = 3 + Math.floor(i / 2);
-    s.getCell(row, i % 2 ? 4 : 2).value = text;
+    if (text) s.getCell(row, i % 2 ? 4 : 2).value = text;
     s.getRow(row).height = Math.max(s.getRow(row).height, Math.min(395, 20 * Math.ceil(text.length / 15)));
   });
   const bytes = Buffer.from(await book.xlsx.writeBuffer());

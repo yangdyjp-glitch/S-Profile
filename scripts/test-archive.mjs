@@ -246,8 +246,9 @@ assert.deepEqual(
   blank.worksheets.map((s) => s.name),
   ["学生信息", "邮件发送情况", "邮箱"],
 );
-assert(!blank.getWorksheet("学生信息").getCell("B3").text);
-assert(!blank.getWorksheet("学生信息").getCell("D3").text);
+for (const row of [3, 4, 5, 6, 7]) {
+  for (const col of ["B", "D"]) assert.equal(blank.getWorksheet("学生信息").getCell(col + row).value, null);
+}
 const preflight = content.get(first.file);
 content.set(first.file, Buffer.from("manual edit during preflight"));
 await call("archive", { scope, action: "on", confirm: true }, "admin", 422);
