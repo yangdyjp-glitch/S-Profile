@@ -1690,6 +1690,12 @@ select[name="progress"] option {
   overflow-wrap: anywhere;
   cursor: pointer;
 }
+.detail-field-value[data-field-tone] {
+  margin-inline-start: 0;
+  padding: 3px 8px;
+  border-radius: 5px;
+  line-height: 1.55;
+}
 .detail-field-value:is(:hover, :focus-visible),
 .detail-field-choice:has(:focus-visible),
 .facts > div:has(> dt label:hover) .detail-field-value {
