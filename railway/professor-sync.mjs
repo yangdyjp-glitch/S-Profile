@@ -1,6 +1,6 @@
 import { decode } from "./mail-analysis.mjs";
 import { compact, digest, evidence, extractProfessor, model, newText } from "./professor-ai.mjs";
-import { mailCredential } from "./professor-credential.mjs";
+import { driveCredential, mailCredential } from "./professor-credential.mjs";
 import { driveSession, writeContact } from "./professor-drive.mjs";
 
 const testSubject = /(?:【|\[|^|\s)TEST(?:】|\]|$|\s)/i;
@@ -38,6 +38,12 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     credential = mailCredential(store, env);
   } catch {
     console.warn("Mail AI credential unavailable");
+  }
+  let drive = {};
+  try {
+    drive = driveCredential(store, env);
+  } catch {
+    console.warn("Mail Drive credential unavailable");
   }
   const ai = adapters.ai || extractProfessor;
   const send = adapters.write || writeContact;
@@ -124,7 +130,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     if (test && !t.test) return;
     check(!test || rows.every((r) => testSubject.test(r.subject)), "测试与正式邮件混合，请核对");
     if (!rows.every((m) => m.enabled) || !rows.some((m) => m.kind === "sent")) return;
-    if (cache?.fingerprint === fp && cache.fields && !env.MAIL_GOOGLE_SERVICE_ACCOUNT) return;
+    if (cache?.fingerprint === fp && cache.fields && !drive.account) return;
     const { snippets, replies } = await collect(c, rows);
     if (!same(t, c, fp)) return;
     let fields;
@@ -157,7 +163,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
         );
       });
     } else fields = JSON.parse(cache.fields);
-    if (!env.MAIL_GOOGLE_SERVICE_ACCOUNT || !same(t, c, fp)) return;
+    if (!drive.account || !same(t, c, fp)) return;
     const headers = await getHeaders();
     const active = async () => same(t, c, fp) && (await validate(t)) === t.title;
     if (!(await active())) return;
@@ -196,7 +202,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     if (closed || running || !credential.key) return;
     running = true;
     let headers;
-    const getHeaders = () => (headers ??= auth(env.MAIL_GOOGLE_SERVICE_ACCOUNT));
+    const getHeaders = () => (headers ??= auth(drive.account));
     try {
       for (const t of all("SELECT * FROM professor_targets WHERE enabled=1 ORDER BY checked LIMIT 30")) {
         if (closed) return;
@@ -219,9 +225,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
             const fp = signature(c, rows);
             if (
               old?.fingerprint === fp &&
-              (old.retry > Date.now() ||
-                old.exported === fp ||
-                (old.fields && !env.MAIL_GOOGLE_SERVICE_ACCOUNT))
+              (old.retry > Date.now() || old.exported === fp || (old.fields && !drive.account))
             )
               continue;
             if (!rows.every((m) => m.enabled) || (!t.test && rows.some((r) => testSubject.test(r.subject))))
@@ -290,11 +294,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
               ? "等待 OpenAI 授权"
               : t.issue ||
                 totals.issue ||
-                (!env.MAIL_GOOGLE_SERVICE_ACCOUNT
-                  ? "等待 Google Drive 授权"
-                  : !t.checked
-                    ? "等待处理"
-                    : "已启用"),
+                (!drive.account ? "等待 Google Drive 授权" : !t.checked ? "等待处理" : "已启用"),
         };
       });
   }
@@ -339,7 +339,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     configure,
     settings,
     details,
-    publicKey: credential.publicKey,
+    publicKey: drive.publicKey || credential.publicKey,
     close() {
       closed = true;
       clearInterval(timer);

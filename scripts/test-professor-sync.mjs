@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { randomBytes, publicEncrypt, createPublicKey } from "node:crypto";
+import { createCipheriv, randomBytes, publicEncrypt, createPublicKey } from "node:crypto";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { mailStore } from "../railway/mail-store.mjs";
-import { mailCredential } from "../railway/professor-credential.mjs";
+import { driveCredential, mailCredential } from "../railway/professor-credential.mjs";
 import { extractProfessor, newText, evidence } from "../railway/professor-ai.mjs";
 import { professorSync } from "../railway/professor-sync.mjs";
 import { patchBook } from "../railway/professor-sheet.mjs";
@@ -152,6 +152,33 @@ const encrypted = publicEncrypt(
   Buffer.from("fake"),
 ).toString("base64");
 assert.deepEqual(mailCredential(store, { MAIL_AI_CIPHERTEXT: encrypted }), { key: "fake" });
+const driveJwk = driveCredential(store, { MAIL_DRIVE_PROVISION: "1" }).publicKey;
+assert.equal(driveJwk.kid, "professor-drive-deployment-v1");
+assert.notEqual(jwk.n, driveJwk.n);
+assert.equal(driveJwk.d, undefined);
+const wrappingKey = randomBytes(32);
+const nonce = randomBytes(12);
+const wrapped = publicEncrypt(
+  {
+    key: createPublicKey({ key: driveJwk, format: "jwk" }),
+    oaepHash: "sha256",
+    oaepLabel: Buffer.from(driveJwk.kid),
+  },
+  wrappingKey,
+);
+const cipher = createCipheriv("aes-256-gcm", wrappingKey, nonce);
+const fakeAccount = JSON.stringify({ client_email: "test@example.invalid", private_key: "fake".repeat(500) });
+const ciphertext = Buffer.concat([cipher.update(fakeAccount), cipher.final()]);
+const wrappedAccount = Buffer.concat([wrapped, nonce, cipher.getAuthTag(), ciphertext]);
+const sealedDrive = { MAIL_DRIVE_CIPHERTEXT: wrappedAccount.toString("base64") };
+assert.deepEqual(driveCredential(store, { ...sealedDrive, MAIL_DRIVE_PROVISION: "1" }), {
+  account: fakeAccount,
+});
+assert.deepEqual(driveCredential(store, { MAIL_DRIVE_PROVISION: "0" }), {});
+assert.deepEqual(driveCredential(store, { MAIL_GOOGLE_SERVICE_ACCOUNT: "test" }), { account: "test" });
+wrappedAccount[400] ^= 1;
+assert.throws(() => driveCredential(store, { MAIL_DRIVE_CIPHERTEXT: wrappedAccount.toString("base64") }));
+assert.deepEqual(mailCredential(store, { MAIL_AI_CIPHERTEXT: encrypted }), { key: "fake" });
 const box = { id: 1, address: "applicant@example.invalid", student: "s", preferred: "apply", created: 0 };
 store.run(
   "INSERT INTO boxes(id,address,student,preferred,created) VALUES(1,?,?,?,0)",
@@ -180,7 +207,10 @@ let calls = 0,
   exports = 0;
 const adapters = {
   manual: true,
-  auth: async () => ({}),
+  auth: async (account) => {
+    assert.equal(account, fakeAccount);
+    return {};
+  },
   ai: async (fragments) => {
     assert(!JSON.stringify(fragments).includes("private"));
     calls++;
@@ -197,7 +227,7 @@ const adapters = {
 const config = {
   OPENAI_API_KEY: "fake",
   MAIL_PROFESSOR_TARGET: JSON.stringify(target),
-  MAIL_GOOGLE_SERVICE_ACCOUNT: "fake",
+  ...sealedDrive,
 };
 const worker = professorSync(store, async () => target.title, config, adapters);
 await worker.scan();
