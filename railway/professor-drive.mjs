@@ -38,7 +38,7 @@ export async function driveSession(credentials, http = fetch, readOnly = false) 
 }
 
 // The original is an Office workbook on Drive. Keep the file ID and all other XML parts intact.
-function workbook(target, headers, http, readHeaders = headers) {
+function workbook(target, headers, http, readHeaders = headers, requireEdit = true) {
   if (!validId(target.file)) throw new Error("Excel 文件标识无效");
   const path = "/drive/v2/files/" + target.file;
   const fileUrl = "https://www.googleapis.com" + path;
@@ -53,11 +53,11 @@ function workbook(target, headers, http, readHeaders = headers) {
     ).json();
   const guarded = async () => {
     const info = await meta();
+    if (requireEdit && !(info.capabilities?.canEdit ?? info.editable)) throw new Error("Excel 缺少编辑权限");
     if (
       info.id !== target.file ||
       (!target.confirmed && !legacyMatch(info.title, target.title)) ||
       info.mimeType !== mime ||
-      !(info.capabilities?.canEdit ?? info.editable) ||
       info.labels?.trashed ||
       !info.etag ||
       !info.version ||
@@ -75,13 +75,13 @@ function workbook(target, headers, http, readHeaders = headers) {
 
 // Query canEdit with the existing sync scope. Use the read-only token for file contents.
 export async function checkWorkbook(file, headers, http = fetch, readHeaders = headers) {
-  const { meta, read } = workbook({ file, confirmed: true }, headers, http, readHeaders);
+  const { meta, read } = workbook({ file, confirmed: true }, headers, http, readHeaders, false);
   const before = await meta();
   const { blankTitle } = await inspectBook(await read());
   const after = await meta();
   if (after.version !== before.version || after.etag !== before.etag)
     throw new Error("Excel 检查期间已变更，请重试");
-  return { title: after.title, version: after.version, blankTitle };
+  return { title: after.title, version: after.version, blankTitle, editable: (after.capabilities?.canEdit ?? after.editable) === true };
 }
 
 export async function writeContact(target, item, headers, active, http = fetch) {

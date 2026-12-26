@@ -7,6 +7,7 @@ const statuses = { review: "待核对", matched: "可确认", missing: "未找�
 const phases: Record<string, string> = { progress: "进行中", paused: "暂停中", applying: "出愿中" };
 type State = keyof typeof statuses;
 type Candidate = {
+  readonly?: boolean;
   file: string;
   title: string;
   path: string[];
@@ -233,7 +234,8 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
           <small>
             {preview.path.slice().reverse().join(" / ") || "服务账号无法查看父目录"}
             <br />
-            已验证编辑权限和“邮件发送情况”表头。此步骤未写入数据。
+            已验证“邮件发送情况”表头。{preview.readonly ? "当前仅可查看，支持关联。" : "服务账号可编辑。"}
+            此步骤未写入数据。
           </small>
           {preview.issues.length > 0 && (
             <>
@@ -248,7 +250,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
             按文件 ID 关联，更名或移动后仍指向原表。仅绑定不会读取邮箱或修改
             Excel。后续可在学生邮箱设置中单独启用提取与写入。
           </small>
-          {preview.mail && (
+          {preview.mail && !preview.readonly && (
             <label className="drive-consent">
               <input type="checkbox" checked={!only} onChange={(e) => keepOnly(!e.target.checked)} />
               同时启用同步，由 OpenAI 提取历史和新增邮件中的教授信息，并将教授资料与回信写入共享表
@@ -284,7 +286,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
         仅检查进行中、暂停中和出愿中的申请。“未找到”仅代表后台没有可见的匹配文件。检查原表不会写入数据，仅绑定工作簿不会开启邮件同步。
         {data?.email && (
           <>
-            服务账号为 <strong>{data.email}</strong>，仅需对目标 Excel 具备编辑权限。
+            服务账号为 <strong>{data.email}</strong>，查看权限可关联原表，启用写入时才需要编辑权限。
           </>
         )}
       </small>
@@ -420,7 +422,10 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
                       <div>
                         {bookLink(c.file, c.title)}
                         <small>{c.path.slice().reverse().join(" / ")}</small>
-                        {c.inspected && <small>原表结构已通过</small>}
+                        <small>
+                          {c.readonly ? "只读" : "可编辑"}
+                          {c.inspected && " · 原表结构已通过"}
+                        </small>
                         {c.issues.length > 0 && <small className="drive-note">{c.issues.join(" · ")}</small>}
                       </div>
                       <button

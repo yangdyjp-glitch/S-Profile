@@ -221,6 +221,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     if (!get && op === "professors") {
       if (actor.role !== "admin" || !valid(input.service)) fail();
       try {
+        if(input.action==="resume") await professors.matches.checkActivation(student,input.service);
         professors.configure(student, input.service, input.action, String(input.url || "").trim());
       } catch (e) {
         fail(/^(Excel|申请服务)/.test(e.message) ? e.message : "请核对申请服务和表格链接", 422);

@@ -153,6 +153,7 @@ const inspection = await checkWorkbook(target.file, { role:"metadata" }, async (
 }, { role:"readonly" });
 assert.equal(inspection.blankTitle, false);
 meta.capabilities = { canEdit: false };
+assert.equal((await checkWorkbook(target.file, {}, mockDrive)).editable, false);
 await assert.rejects(writeContact(approved, row, {}, async () => true, mockDrive), /编辑权限/);
 meta.capabilities.canEdit = true;
 meta.id = "anotherfile000000000000000";

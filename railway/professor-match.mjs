@@ -57,7 +57,7 @@ export function legacyMatch(title, expected) {
 // history, with three independent full-name matches in the configured tree.
 export function bindingChecks(row, book, root, history) {
   const c = row.candidates[0];
-  if (!c || c.blocked || row.candidates.length !== 1) return ["需要唯一可编辑的工作簿"];
+  if (!c || c.blocked || row.candidates.length !== 1) return ["需要唯一可读取的工作簿"];
   const notes = ["目录未标明申请批次", "目标年月待补", "姓名存在简繁体或写法差异"];
   const problems = c.issues.filter((issue) => !notes.includes(issue));
   const key = bare(row.name);
@@ -91,7 +91,7 @@ export function bindingChecks(row, book, root, history) {
 }
 
 // Titles and parent names generate suggestions only. A confirmed file ID is the sole write target.
-export function matchBooks(roster, files, bound = []) {
+export function matchBooks(roster, files, bound = [], { linkOnly = false } = {}) {
   const byId = new Map(bound.map((t) => [t.file, t]));
   const byService = new Map(bound.map((t) => [t.service, t]));
   const accessible = new Map(files.map((f) => [f.id, f]));
@@ -125,7 +125,13 @@ export function matchBooks(roster, files, bound = []) {
     };
     if (t && t.student === p.student) {
       const file = accessible.get(t.file);
-      const access = !file ? "服务账号未找到已绑定的工作簿" : file.editable ? "可编辑" : "已失去编辑权限";
+      const access = !file
+        ? "服务账号未找到已绑定的工作簿"
+        : file.editable
+          ? "可编辑"
+          : t.enabled
+            ? "只读，无法写入 Excel"
+            : "只读";
       return {
         ...base,
         state: "bound",
@@ -160,14 +166,15 @@ export function matchBooks(roster, files, bound = []) {
       if (fold(b.name).includes("模板")) issues.push("请确认不是空白模板");
       const occupied = byId.has(b.id);
       if (occupied) issues.push("已被其他服务绑定");
-      if (!b.editable) issues.push("需要编辑权限");
+      if (!linkOnly && !b.editable) issues.push("需要编辑权限");
       const candidate = {
         file: b.id,
         title: b.name,
         path: b.path || [],
         dates: b.dates,
         issues,
-        blocked: occupied || other || !b.editable,
+        readonly: !b.editable,
+        blocked: occupied || other || (!linkOnly && !b.editable),
       };
       candidates.push(candidate);
       if (!claims.has(b.id)) claims.set(b.id, []);

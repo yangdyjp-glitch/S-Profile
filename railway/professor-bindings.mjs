@@ -83,7 +83,7 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
     const files = await list(headers);
     const directory = (await adapters.directoryFiles?.()) || [];
     if (action === "list") return { ...auto.present(rows, files, directory), email: email || "", issue: "" };
-    const matched = matchBooks(rows, files, targets());
+    const matched = matchBooks(rows, files, targets(), { linkOnly: true });
     const file = ticket?.file || fileId(input.url);
     requireMatch(file, "Excel 链接无效，请使用 Google 表格或 Drive 原文件链接");
     requireMatch(!one("SELECT 1 FROM professor_targets WHERE file=?", file), "Excel 已绑定其他申请服务");
@@ -107,12 +107,14 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
           path: [],
           dates: [],
           issues: ["无学生姓名或可见目录，请打开原表核对归属与批次"],
-          blocked: !entry.editable,
+          readonly: !entry.editable,
+          blocked: false,
         });
     requireMatch(candidate, "Excel 缺少匹配的学生姓名或目录，请核对原表");
-    requireMatch(!candidate.blocked, "Excel 归属冲突或缺少服务账号编辑权限");
+    requireMatch(!candidate.blocked, "Excel 归属冲突，请核对学生和服务");
     const info = await inspect(file, headers, fetch, await authorize(account, fetch, true));
     requireMatch(info.title === candidate.title, "Excel 名称已改变，请重新检查");
+    candidate.readonly ||= info.editable !== true;
     if (info.blankTitle) candidate.issues.push("首行标题为空，已核对邮件页及六列表头");
     const fingerprint = snapshot(row, candidate, info);
     if (action === "preview") {
@@ -153,7 +155,8 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
         latest.mail === row.mail,
       "申请服务已变更，请重新检查",
     );
-    const driveOnly = input.driveOnly === true || !latest.mail;
+    const driveOnly = input.driveOnly !== false || !latest.mail;
+    requireMatch(driveOnly || !candidate.readonly, "Excel 仅可查看，需单独授权编辑后才能启用同步");
     tx(() => {
       requireMatch(
         !one("SELECT 1 FROM professor_targets WHERE service=? OR file=?", row.service, file),
@@ -185,6 +188,36 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
     if (!driveOnly) void scan();
     return { ok: true, driveOnly };
   }
+  review.checkActivation = async (student, service) => {
+    const hold = one("SELECT file FROM drive_holds WHERE student=? AND service=?", student, service);
+    if (!hold) return;
+    const current = (await roster()).find((p) => p.student === student && p.service === service);
+    requireMatch(current?.mail, "Excel 请先授权在办申请的邮箱");
+    const proof = one(
+      "SELECT blank FROM professor_confirmations WHERE student=? AND service=? AND file=?",
+      student,
+      service,
+      hold.file,
+    );
+    const info = await inspect(
+      hold.file,
+      await authorize(account, fetch, false),
+      fetch,
+      await authorize(account, fetch, true),
+    );
+    requireMatch(info.editable === true, "Excel 仅可查看，请先为该表单独授权编辑");
+    requireMatch(
+      proof &&
+        (!info.blankTitle || proof.blank) &&
+        one(
+          "SELECT 1 FROM drive_holds WHERE student=? AND service=? AND file=?",
+          student,
+          service,
+          hold.file,
+        ),
+      "Excel 关联或表头已变化，请重新核对",
+    );
+  };
   review.close = auto.close;
   return review;
 }

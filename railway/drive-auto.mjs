@@ -118,7 +118,7 @@ export function driveAutomation({
     const byFile = new Map(files.map((b) => [b.id, b]));
     const byService = new Map(people.map((p) => [p.service, p]));
     const excluded = new Set(all("SELECT service FROM drive_excluded").map((x) => x.service));
-    return matchBooks(people, files, targets()).map((row) => {
+    return matchBooks(people, files, targets(), { linkOnly: true }).map((row) => {
       const c = row.candidates[0],
         book = byFile.get(c?.file);
       if (!book || row.candidates.length !== 1) return { row };

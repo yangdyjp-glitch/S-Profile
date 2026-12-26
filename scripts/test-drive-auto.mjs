@@ -38,6 +38,7 @@ async function add(id, name, term = "28年4月", phase = "progress") {
   return file;
 }
 const f = await add(1, "甲示例");
+f.editable = false;
 await add(2, "乙示例", "", "paused");
 await add(3, "丙示例", "27年4月");
 const invalid = await add(4, "丁示例");
@@ -133,6 +134,7 @@ try {
   assert.equal(inspectCount, 8);
   const { rows } = await api();
   assert.equal(rows.length, 9);
+  assert.equal(rows.find((r) => r.service === "a1").access, "只读");
   assert.deepEqual(
     rows
       .filter((x) => x.bound)
