@@ -1,5 +1,24 @@
 import { digest } from "./professor-ai.mjs";
-import { bindingChecks, matchBooks, validId } from "./professor-match.mjs";
+import { bindingChecks, matchBooks, periods, validId } from "./professor-match.mjs";
+
+// This exception only applies to a read-only hold. A note mentioning a
+// possible extension, or a date in the future, is not proof of a deferral.
+export function deferredMatch(person, book, reasons) {
+  if (!person.deferred || person.history !== 1 || reasons.length !== 1 || reasons[0] !== "申请批次不符")
+    return false;
+  const targets = person.targets, contract = person.original || [];
+  const valid = s => typeof s === "string" && /^20\d\d-(04|10)$/.test(s);
+  if (!targets.length || !targets.every(valid) || !contract.every(valid)) return false;
+  const earliest = [...targets].sort()[0];
+  if (contract.some(t => t >= earliest)) return false;
+  const dated = [book.name, ...book.path.slice(0, 2)].map(periods).filter(v => v.length);
+  if (!dated.length) return false;
+  const old = new Set(dated.flat());
+  if ([...old].some(t=>t >= earliest)) return false;
+  if (contract.length) return [...old].every(t=>contract.includes(t));
+  // Without a recorded contract, require consistent labels and standard terms.
+  return [...old].every(valid) && dated.every(v=>v.length === old.size);
+}
 
 const interval = 3600000;
 const ensure = (ok, text) => {
@@ -122,7 +141,8 @@ export function driveAutomation({
       const c = row.candidates[0],
         book = byFile.get(c?.file);
       if (!book || row.candidates.length !== 1) return { row };
-      const history = byService.get(row.service).history;
+      const person = byService.get(row.service);
+      const history = person.history;
       const reasons = bindingChecks(row, book, root, history);
       if (excluded.has(row.service)) reasons.push("已撤销自动绑定，需手动确认");
       if (
@@ -132,7 +152,12 @@ export function driveAutomation({
       )
         reasons.push("教授库中已有其他归属");
       if (row.mail) reasons.push("邮箱已启用，需人工确认");
-      const stamp = digest([row, book.version, book.ancestors, history, reasons]);
+      if (deferredMatch(person, book, reasons)) {
+        reasons.length = 0;
+        c.issues = c.issues.filter(v=>v!=="申请批次不符");
+        c.issues.push("已核对延期记录，原批次早于现目标");
+      }
+      const stamp = digest([row, book.version, book.ancestors, history, person.original, person.deferred, reasons]);
       return { row, book, c, reasons, stamp };
     });
   }

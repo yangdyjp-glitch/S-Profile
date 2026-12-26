@@ -56,7 +56,11 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     return available.flatMap(s=>{
       const a=unpack(s),name=names.get(s.student_id);
       if(!name||a.serviceType==="teaching"||!["progress","paused","applying"].includes(a.phase)||admitted.has(s.id))return [];
-      return [{student:s.student_id,service:s.id,name,history:history.get(nameKey(name)),phase:a.phase,targets:Array.isArray(a.targets)?a.targets.filter(v=>typeof v==="string"):[],mail:mailboxes.has(s.student_id)}];
+      const paused = a.phase === "paused" && Array.isArray(a.pauses) && a.pauses.at(-1);
+      const deferred = a.phase === "paused" ? !!paused && !paused.end && paused.status === "延期" : a.status === "延期";
+      const original = Array.isArray(a.original) ? a.original : [];
+      return [{student:s.student_id,service:s.id,name,history:history.get(nameKey(name)),phase:a.phase,
+        deferred,original,targets:Array.isArray(a.targets)?a.targets.filter(v=>typeof v==="string"):[],mail:mailboxes.has(s.student_id)}];
     }).sort((a,b)=>a.name.localeCompare(b.name,"zh-CN")||a.service.localeCompare(b.service));
   }
   const professors = professorSync(store, async (target) => {
@@ -98,6 +102,11 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     const input = get ? Object.fromEntries(url.searchParams) : await body();
     if (op === "directory") return json(await directoryService.handle(actor,input,get));
     const student = String(input.student || "");
+    if(op==="readiness"){
+      if(actor.role !== "admin")fail();
+      if(!get && input.action!=="scan")fail("操作无效",422);
+      return json(await professors.matches.readiness(actor.id,!get));
+    }
     if(op==="drive"){
       if(actor.role !== "admin")fail();
       if(!get&&!["preview","confirm","auto-on","auto-off","auto-run","release"].includes(input.action))fail("操作无效",422);

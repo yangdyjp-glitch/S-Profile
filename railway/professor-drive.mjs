@@ -84,6 +84,19 @@ export async function checkWorkbook(file, headers, http = fetch, readHeaders = h
   return { title: after.title, version: after.version, blankTitle, editable: (after.capabilities?.canEdit ?? after.editable) === true };
 }
 
+// An audit is scoped to a saved ID. Metadata uses the normal capability query,
+// workbook bytes use the read-only credential. No output or upload is produced.
+export async function readBoundBook(file, headers, readHeaders, http = fetch) {
+  if (!readHeaders) throw new Error("Excel 缺少只读授权");
+  const { meta, read } = workbook({ file, confirmed: true }, headers, http, readHeaders, false);
+  const before = await meta();
+  const bytes = await read();
+  const after = await meta();
+  if (before.etag !== after.etag || before.version !== after.version || bytes.length !== +after.fileSize)
+    throw new Error("Excel 检查期间已变更，请重试");
+  return { bytes, editable: (after.capabilities?.canEdit ?? after.editable) === true };
+}
+
 export async function writeContact(target, item, headers, active, http = fetch) {
   const { path, meta, read } = workbook(target, headers, http);
   const info = await meta();

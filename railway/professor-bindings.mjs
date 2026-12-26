@@ -1,4 +1,5 @@
 import { driveAutomation, holdBook } from "./drive-auto.mjs";
+import { readiness } from "./mail-readiness.mjs";
 import { randomUUID } from "node:crypto";
 import { checkWorkbook, driveSession, listWorkbooks } from "./professor-drive.mjs";
 import { fileId, matchBooks, unnamedWorkbook } from "./professor-match.mjs";
@@ -218,6 +219,11 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
       "Excel 关联或表头已变化，请重新核对",
     );
   };
-  review.close = auto.close;
+  const board = readiness({ store, roster, account, authorize, adapters });
+  review.readiness = board.view;
+  review.close = () => {
+    board.close();
+    auto.close();
+  };
   return review;
 }

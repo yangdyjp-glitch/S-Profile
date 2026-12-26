@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { FolderSearch, RefreshCw } from "lucide-react";
 import { request, useSite } from "./ui";
+import { MailReadiness } from "./mail-readiness";
 
 const statuses = { review: "待核对", matched: "可确认", missing: "未找到", bound: "已绑定" };
 const phases: Record<string, string> = { progress: "进行中", paused: "暂停中", applying: "出愿中" };
@@ -67,6 +68,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
   const [confirmed, agree] = useState(false);
   const [identity, typeName] = useState("");
   const [preview, show] = useState<Preview>();
+  const [board, showBoard] = useState(false);
   const [working, select] = useState("");
   const load = useCallback(async () => {
     wait(true);
@@ -83,7 +85,9 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
     }
   }, []);
   useEffect(() => {
-    void load();
+    let live = true;
+    queueMicrotask(() => { if (live) void load(); });
+    return () => { live = false; };
   }, [load]);
   const auto = data?.auto;
   const report = auto?.report;
@@ -210,6 +214,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
       {error}
     </div>
   ) : null;
+  if (!student && board) return <MailReadiness back={() => showBoard(false)} />;
   if (preview)
     return (
       <div className="dialog-body mail-pane">
@@ -277,6 +282,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
         <strong>
           {student ? "当前学生的在办申请" : "在办申请服务"} {data ? rows.length : ""}
         </strong>
+        {!student && <button className="btn primary" onClick={() => showBoard(true)}>邮件准备看板</button>}
         <button className="btn" disabled={busy} onClick={load}>
           <RefreshCw size={14} />
           重新匹配
@@ -314,7 +320,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
             )}
           </div>
           <small>
-            开启后立即检查，之后每小时检查已配置的档案目录。全名、两级目录、申请记录和表头核对通过后自动关联。有批次冲突、多个候选或已启用邮箱的申请留给人工确认。不会修改
+            每小时核对全名、两级目录、申请记录和表头。已登记延期且旧批次符合条件的唯一工作簿可只读关联。其他批次冲突、多个候选或已启用邮箱的申请需人工确认。不会修改
             Excel、启用邮箱或导入教授库。
           </small>
           {auto.running ? (

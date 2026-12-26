@@ -1,0 +1,128 @@
+.mr-board {
+  grid-template-columns: minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+}
+.mr-board .mail-tools h3 {
+  margin-right: auto;
+}
+.mr-board progress {
+  width: 100%;
+  accent-color: var(--primary);
+}
+.mr-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+.mr-metrics div {
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 13px;
+}
+.mr-metrics strong {
+  display: block;
+  color: var(--ink);
+  font-size: 23px;
+  margin-top: 3px;
+}
+.mr-metrics div:last-child {
+  background: var(--tint);
+}
+.mr-metrics div:last-child strong,
+.mr-board summary,
+.mr-details a {
+  color: var(--primary);
+}
+.mr-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 20px;
+  font-size: 13px;
+}
+.mr-method summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.mr-method small {
+  margin-top: 7px;
+}
+.mr-board select {
+  padding: 7px 9px;
+  background: white;
+  color: var(--ink);
+  border: 1px solid var(--control-border);
+  border-radius: 5px;
+}
+.mr-scroll {
+  overflow: auto;
+  max-height: 50vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.mr-line {
+  display: grid;
+  align-items: center;
+  padding: 10px 12px;
+  grid-template-columns: minmax(150px, 1fr) 84px 96px 49px 49px 49px 75px 20px;
+  gap: 4px;
+  width: 100%;
+  min-width: 662px;
+  background: white;
+  color: var(--ink);
+  text-align: left;
+}
+.mr-line span:nth-child(n + 4) {
+  text-align: right;
+}
+.mr-line strong {
+  color: var(--primary);
+}
+.mr-line small {
+  font-size: 12px;
+  margin-top: 2px;
+}
+.mr-line.mr-label {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 13px;
+}
+.mr-entry {
+  min-width: 662px;
+  border-top: 1px solid var(--line);
+}
+.mr-entry button:hover,
+.mr-entry button[aria-expanded="true"] {
+  background: var(--tint);
+}
+.mr-details {
+  display: grid;
+  gap: 4px;
+  background: var(--paper);
+  font-size: 13px;
+  padding: 12px 15px;
+  line-height: 1.6;
+}
+.mr-check {
+  color: var(--yellow-ink);
+}
+@media (max-width: 640px) {
+  .mr-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mr-board .mail-tools h3 {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .mr-board .btn {
+    font-size: 13px;
+    padding: 6px 8px;
+  }
+  .mr-method summary {
+    line-height: 1.65;
+  }
+}
