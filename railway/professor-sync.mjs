@@ -57,12 +57,20 @@ export function professorSync(store, validate, env = process.env, adapters = {})
   const autoEmail = env.PROFESSOR_EMAIL_AUTO === "1";
   // Use the same confirmed, active binding as the mail exporter, including newly matched workbooks.
   // A filename match or a Drive folder permission never authorizes a write.
-  const automatic = (t) => autoEmail && !!one(
+  // The original pilot flag allowed TEST messages on a live application.
+  // Only an independently imported, matching production workbook may also
+  // receive real addresses. A test-only file has no such directory binding.
+  async function liveBinding(t) {
+    const f = await adapters.directoryFile?.(t.file);
+    return !!(f && f.id === t.file && f.student === t.student && f.service === t.service &&
+      !f.historical && !f.issue && f.version && f.title && !/测试|\btest\b/i.test(f.title));
+  }
+  const automatic = (t) => autoEmail && (!t.test || t.liveBinding) && !!one(
     "SELECT 1 FROM professor_targets t JOIN professor_confirmations p USING(service,student,file) " +
-    "WHERE t.service=? AND t.student=? AND t.file=? AND t.enabled=1 AND t.test=0 " +
+    "WHERE t.service=? AND t.student=? AND t.file=? AND t.enabled=1 AND t.test=? " +
     "AND NOT EXISTS(SELECT 1 FROM drive_holds h WHERE h.service=t.service)",
-    t.service, t.student, t.file);
-  const permitsEmail = (t) => !t.test && (emailFiles.has(t.file) || automatic(t));
+    t.service, t.student, t.file, Number(!!t.test));
+  const permitsEmail = (t) => (!t.test && emailFiles.has(t.file)) || automatic(t);
   const emailStamp = (t,c) => digest(["email-v1",t.file,c.address]);
   const needsEmail = (t,c) => permitsEmail(t) &&
     one("SELECT stamp FROM professor_email_exports WHERE contact=?",c.id)?.stamp !== emailStamp(t,c);
@@ -191,7 +199,8 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     const headers = await getHeaders();
     const includeEmail = !test && permitsEmail(t);
     if (emailOnly && !includeEmail) return;
-    const active = async () => (await validate(t)) === t.title && same(t, c, fp) &&
+    const active = async () => (await validate(t)) === t.title &&
+      (!includeEmail || !t.test || await liveBinding(t)) && same(t, c, fp) &&
       (!includeEmail || (permitsEmail(t) && (!autoEmail || source(c).every(r => r.last != null && !r.failedAt))));
     if (!(await active())) return;
     const proof=one("SELECT blank FROM professor_confirmations WHERE service=? AND student=? AND file=?",t.service,t.student,t.file);
@@ -235,19 +244,20 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     });
   }
   let lastSummary;
-  function reportEmail() {
+  function reportEmail(stats) {
     if (!autoEmail || adapters.manual) return;
     const summary = JSON.stringify({
       automatic: true, drive: !!drive.account, extraction: !!credential.key,
-      ...one("SELECT count(*) AS enabled, count(*) FILTER(WHERE test=1) AS testOnly " +
+      ...stats,
+      ...one("SELECT count(*) AS enabled, count(*) FILTER(WHERE test=1) AS allowsTests " +
         "FROM professor_targets WHERE enabled=1"),
       ...one("SELECT count(*) AS confirmed, count(*) FILTER(WHERE EXISTS (" +
         "SELECT 1 FROM boxes b WHERE b.student=t.student AND b.enabled=1 AND b.last IS NOT NULL AND b.failedAt IS NULL" +
         ")) AS mailboxReady FROM professor_targets t JOIN professor_confirmations p USING(service,student,file) " +
-        "WHERE t.test=0 AND t.enabled=1"),
+        "WHERE t.enabled=1"),
       ...one("SELECT count(*) FILTER(WHERE e.issue IS NULL) AS verified, count(*) FILTER(WHERE e.issue IS NOT NULL) AS conflicts " +
         "FROM professor_email_exports e JOIN contacts c ON c.id=e.contact JOIN professor_targets t " +
-        "ON t.student=c.student AND t.service=c.service WHERE t.enabled=1 AND t.test=0"),
+        "ON t.student=c.student AND t.service=c.service WHERE t.enabled=1"),
     });
     if (summary !== lastSummary) console.info("professor-email", summary);
     lastSummary = summary;
@@ -257,6 +267,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     running = true;
     let headers;
     const getHeaders = () => (headers ??= auth(drive.account));
+    const stats = { readyInBatch: 0, officialContacts: 0, excludedTests: 0 };
     try {
       // A pre-enabled workbook without a mailbox must not consume a worker slot.
       const eligible = `FROM professor_targets t LEFT JOIN drive_holds h ON h.service=t.service
@@ -276,6 +287,8 @@ export function professorSync(store, validate, env = process.env, adapters = {})
             await matches.activate(t, active);
             if (!active() || one("SELECT 1 FROM drive_holds WHERE service=?", t.service)) continue;
           }
+          if (autoEmail && t.test) t.liveBinding = await liveBinding(t);
+          if (automatic(t)) stats.readyInBatch++;
           const people = all(
             "SELECT c.* FROM contacts c WHERE c.student=? AND c.service=? AND EXISTS " +
               "(SELECT 1 FROM links l JOIN messages m ON m.id=l.msg WHERE l.contact=c.id AND m.kind='sent' AND m.service=c.service)",
@@ -286,11 +299,14 @@ export function professorSync(store, validate, env = process.env, adapters = {})
           for (const c of people) {
             if (closed) return;
             const rows = source(c);
+            const testing = rows.some(r => testSubject.test(r.subject));
+            if (testing) stats.excludedTests++;
+            else if (automatic(t) && rows.some(r => r.kind === "sent")) stats.officialContacts++;
             const old = profile(c.id);
             const fp = signature(c, rows);
             if (
               old?.fingerprint === fp &&
-              (old.retry > Date.now() || (old.exported === fp && !needsEmail(t,c)) || (old.fields && !drive.account))
+              (old.retry > Date.now() || (old.exported === fp && (testing || !needsEmail(t,c))) || (old.fields && !drive.account))
             )
               continue;
             if (!rows.every((m) => m.enabled) || (!t.test && rows.some((r) => testSubject.test(r.subject))))
@@ -330,7 +346,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
           run("UPDATE professor_targets SET issue=?,checked=? WHERE enabled=1 AND service=? AND student=? AND file=?",
             issue, Date.now(), t.service, t.student, t.file);
       }
-      reportEmail();
+      reportEmail(stats);
     } catch {
       if (!closed) console.warn("Professor synchronization unavailable");
     } finally {

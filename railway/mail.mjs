@@ -70,7 +70,14 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     const [student] = await query("SELECT data FROM students WHERE id=?", target.student);
     const name = student && unpack(student).name?.trim();
     return name ? name + " 进学部工作进程表.xlsx" : null;
-  }, matchOptions.env ?? process.env, { ...matchOptions.adapters, roster, archiveQuery: query, directoryFiles: async () => (await query("SELECT id,data FROM professor_files")).map(r=>({...unpack(r),id:r.id})) });
+  }, matchOptions.env ?? process.env, {
+    ...matchOptions.adapters, roster, archiveQuery: query,
+    directoryFiles: async () => (await query("SELECT id,data FROM professor_files")).map(r=>({...unpack(r),id:r.id})),
+    directoryFile: async (id) => {
+      const [row] = await query("SELECT data FROM professor_files WHERE id=?", id);
+      return row && unpack(row);
+    },
+  });
   const sync = synchronizer(
     store,
     directory,
