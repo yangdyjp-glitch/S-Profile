@@ -1,6 +1,6 @@
 "use client";
 import { TailField } from "./tail-payments";
-import { MailEntry } from "./mail";
+import { StudentMailCard } from "./mail";
 import { DeleteServiceButton, DeleteStudentButton } from "./student-recycle";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { archiveServiceOrder } from "../../lib/profile/student-list";
@@ -536,7 +536,6 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
         count={choices.length + " 份服务"} scope={s ? "申请服务" : "学生档案"}
         actions={
           <>
-            {s && <MailEntry key={st.id} student={st.id} service={s.id} />}
             <DeleteStudentButton student={st} />
             <button
               className="btn"
@@ -636,6 +635,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
             ]} />
           </section>
         )}
+        {s && <StudentMailCard key={st.id} student={st.id} name={st.name} />}
       </div>
       <div className="overview-records stack">
         {s && <ServiceHistoryPanels s={s} />}

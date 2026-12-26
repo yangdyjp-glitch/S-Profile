@@ -153,6 +153,21 @@ async function api(op, actor = admin, student = "s1", input, status = 200) {
   if (resp.status !== status) assert.fail(op + " " + resp.status + " " + (await resp.text()));
   return resp.headers.get("content-type").includes("json") ? resp.json() : resp.text();
 }
+async function checkCard(actor, student = "s1") {
+  const card = await api("card", actor, student);
+  const { rows, contacts, boxes, manager } = await api("list", actor, student);
+  assert.equal(card.allowed, true);
+  assert.equal(card.manager, manager);
+  assert.deepEqual(card.boxes.map((b) => b.address), boxes.map((b) => b.address));
+  assert.equal(card.professors, contacts.filter((p) => p.sent).length);
+  assert.equal(card.messages, rows.length);
+  assert.equal(card.replies, rows.filter((m) => m.kind === "reply").length);
+  assert.equal(card.review, rows.filter((m) => ["pending", "review"].includes(m.kind)).length);
+  assert.equal(card.unread, rows.filter((m) => m.unread).length);
+  return card;
+}
+assert.deepEqual(await api("card", teacher, "s2"), { allowed: false });
+assert.equal((await checkCard(admin)).boxes.length, 0);
 const bind = { address, token: "secretTest", since: "2026-01-01", preferred: "a" };
 await api("bind", teacher, "s1", bind, 403);
 const { id: box } = await api("bind", admin, "s1", bind);
@@ -178,6 +193,8 @@ assert.deepEqual(
 assert.equal((await api("summary", teacher)).unread, 5);
 assert.equal((await api("summary", other)).unread, 0);
 assert.equal((await api("list", other)).rows.length, 0);
+assert.equal((await checkCard(other)).boxes.length, 0);
+assert.equal((await checkCard(teacher)).professors, 1);
 const msg = data.rows.find((m) => m.kind === "reply" && m.unread);
 await api("open", other, "s1", { id: msg.id }, 403);
 await api("file?id=" + msg.id + "&part=0", other, "s1", null, 403);
@@ -185,6 +202,8 @@ assert.equal((await api("open", teacher, "s1", { id: msg.id })).body.trim(), "Re
 assert.equal((await api("file?id=" + msg.id + "&part=0", teacher)).trim(), "example");
 assert.equal((await api("summary", teacher)).unread, 4);
 assert.equal((await api("summary")).unread, 5);
+assert.equal((await checkCard(teacher)).unread, 4);
+assert.equal((await checkCard(admin)).unread, 5);
 const multi = data.rows.find((m) => m.subject === "Application 4");
 await api("assign", admin, "s1", {
   id: multi.id,
@@ -208,6 +227,7 @@ assert.equal(data.contacts.find((p) => p.id === who.id).name, "修订");
 assert.equal((await api("summary", teacher)).unread, 4);
 fail = true;
 assert.ok((await refresh()).boxes[0].issue);
+assert.equal((await checkCard(admin)).boxes[0].issue, true);
 inbox.push(incoming(6, prof));
 fail = false;
 assert.equal((await refresh()).rows.length, 11);
@@ -227,6 +247,8 @@ assert.deepEqual(await db.prepare("select * from services order by id").all(), b
 await write("UPDATE services SET data=? WHERE id='a'", JSON.stringify({ teacher: "O" }));
 await api("open", teacher, "s1", { id: msg.id }, 403);
 assert.equal((await api("list", other)).rows.length, 14);
+assert.deepEqual(await api("card", teacher), { allowed: false });
+assert.equal((await checkCard(other)).professors, 2);
 app.close();
 const store = mailStore(join(dir, "application-mail.sqlite"), secret);
 assert.ok(!Buffer.from(store.one("SELECT token FROM boxes").token).includes("secretTest"));
@@ -247,6 +269,9 @@ store.close();
 app = createMail(dir, secret, db, fake);
 await wait(60);
 assert.equal((await api("list")).rows.length, 15);
+await checkCard(admin);
+await checkCard(other);
+await checkCard(other, "s2");
 app.close();
 storage.close();
 console.log(

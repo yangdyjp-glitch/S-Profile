@@ -104,14 +104,40 @@ export function createMail(directory, secret, db, client) {
         issues: [...new Set(issues.map((b) => b.student))],
       });
     }
+    if (get && op === "card" && student && !ids.length) return json({ allowed: false });
     if (!student || !ids.length) fail();
+    const visibleBox = (b) => manager || valid(b.preferred) || (!b.preferred && total === 1);
+    if (get && op === "card") {
+      // Count only the records available in the student's mailbox. Do not poll message contents.
+      const placeholders = ids.map(() => "?").join(",");
+      const counts = one(
+        `SELECT COUNT(*) AS messages,
+           COUNT(*) FILTER (WHERE m.kind='reply') AS replies,
+           COUNT(*) FILTER (WHERE m.kind IN ('pending','review')) AS review,
+           COUNT(*) FILTER (WHERE m.notice=1 AND v.msg IS NULL) AS unread
+         FROM messages m JOIN boxes b ON b.id=m.box
+         LEFT JOIN views v ON v.msg=m.id AND v.actor=?
+         WHERE b.student=? AND (m.service IN (${placeholders})${manager ? " OR COALESCE(m.service,'')=''" : ""})`,
+        actor.id, student, ...ids,
+      );
+      const { professors } = one(
+        `SELECT COUNT(DISTINCT c.id) AS professors FROM contacts c
+         JOIN links l ON l.contact=c.id JOIN messages m ON m.id=l.msg
+         WHERE c.student=? AND c.service IN (${placeholders}) AND m.kind='sent'`,
+        student, ...ids,
+      );
+      const boxes = all("SELECT id,address,preferred,enabled,last,issue FROM boxes WHERE student=? ORDER BY id", student)
+        .filter(visibleBox)
+        .map((b) => ({ address: b.address, enabled: !!b.enabled, last: b.last, issue: !!b.issue, busy: sync.busy(b.id) }));
+      return json({ allowed: true, manager, boxes, professors, ...counts });
+    }
     if (get && op === "list") {
       const boxes = all(
         `SELECT id,address,preferred,since,enabled,last,issue,failedAt,sentFolder,
         (SELECT COUNT(*) FROM messages m WHERE m.box=b.id AND dir='out') AS sent FROM boxes b WHERE student=?`,
         student,
       )
-        .filter((b) => manager || valid(b.preferred) || (!b.preferred && total === 1))
+        .filter(visibleBox)
         .map((b) => ({ ...b, busy: sync.busy(b.id) }));
       const rows = all(brief + " WHERE b.student=? ORDER BY m.at DESC,m.id DESC", actor.id, student).filter(
         visible,

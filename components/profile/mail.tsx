@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback, useRef, type FormEvent } from "react";
-import { Mail, ArrowLeft, Paperclip, RefreshCw } from "lucide-react";
+import { Mail, ArrowLeft, Paperclip, RefreshCw, ChevronRight, Settings } from "lucide-react";
 import { profilePath } from "../../lib/profile/portal";
 import { serviceIdentity, tokyoDay } from "../../lib/profile/model";
 import { request, useSite, studentPath } from "./ui";
@@ -83,8 +83,9 @@ const time = (ms: number) =>
       })
     : "暂无";
 const changed = () => window.dispatchEvent(new Event("mail-updated"));
-function useSummary(student = "") {
-  const [summary, set] = useState<Summary>();
+function useMailUpdates<T>(url: string) {
+  const [summary, set] = useState<T>();
+  const [attempt, reload] = useState(0);
   const [error, setError] = useState("");
   useEffect(() => {
     let alive = true,
@@ -92,7 +93,7 @@ function useSummary(student = "") {
     const refresh = async () => {
       const stamp = ++version;
       try {
-        const res = await request<Summary>("mail/summary?student=" + encodeURIComponent(student));
+        const res = await request<T>(url);
         if (alive && stamp === version) {
           set(res);
           setError("");
@@ -112,40 +113,104 @@ function useSummary(student = "") {
       clearInterval(timer);
       window.removeEventListener("mail-updated", refresh);
     };
-  }, [student]);
-  return { summary, error };
+  }, [url, attempt]);
+  return { summary, error, retry: () => { setError(""); reload((n) => n + 1); } };
 }
-export function MailEntry({ student = "", service = "" }: { student?: string; service?: string }) {
-  const { open, w } = useSite(),
-    { summary: s, error } = useSummary(student);
-  if (!s?.allowed && !error) return null;
-  const name = w.students.find((a) => a.id === student)?.name;
+const tabs = ["已发教授", "全部邮件", "教授回信", "未读来信", "待确认", "邮箱设置"] as const;
+type MailTab = (typeof tabs)[number];
+type CardData = {
+  allowed: true;
+  manager: boolean;
+  boxes: { address: string; enabled: boolean; last: number | null; issue: boolean; busy: boolean }[];
+  professors: number;
+  replies: number;
+  unread: number;
+  review: number;
+  messages: number;
+};
+
+export function StudentMailCard({ student, name }: { student: string; name: string }) {
+  const { open } = useSite();
+  const { summary: data, error, retry } = useMailUpdates<CardData | { allowed: false }>(
+    "mail/card?student=" + encodeURIComponent(student),
+  );
+  if (data && !data.allowed) return null;
+  const show = (tab: MailTab) =>
+    open(name + " · 学生邮件", <Mailbox student={student} initialTab={tab} />, true);
+  const boxes = data?.boxes ?? [];
+  const last = Math.max(0, ...boxes.map((b) => b.last || 0));
+  const issue = boxes.some((b) => b.enabled && b.issue);
+  const status = !boxes.length ? (data?.manager ? "尚未绑定邮箱" : "暂无可见邮箱")
+    : issue ? "同步异常"
+    : boxes.some((b) => b.busy) ? "正在同步"
+    : boxes.every((b) => !b.enabled) ? "已暂停同步"
+    : boxes.some((b) => !b.enabled) ? "部分已暂停"
+    : boxes.some((b) => !b.last) ? "等待首次同步"
+    : "最近同步 " + time(last);
   return (
-    <button
-      className="btn mail-entry"
-      onClick={() =>
-        open(
-          student ? name + " · 申请邮件" : "新邮件提醒",
-          student ? <Mailbox student={student} service={service} /> : <Alerts />,
-          true,
-        )
-      }
-    >
+    <section className="panel service-summary-row student-mail" aria-labelledby="student-mail-heading">
+      <h2 id="student-mail-heading">学生邮件</h2>
+      {!data ? (
+        <div className="student-mail-state" role="status">
+          {error ? <>邮件加载失败 <button className="link" onClick={retry}>重新加载</button></> : "正在读取邮件…"}
+        </div>
+      ) : (
+        <>
+          <div className="student-mail-account">
+            <span title={boxes.map((b) => b.address).join("、")}>
+              {boxes.length > 1 ? boxes.length + " 个邮箱" : boxes[0]?.address || "申请邮箱"}
+            </span>
+            <small className={issue ? "has-issue" : ""}>{status}</small>
+          </div>
+          <div className="student-mail-counts">
+            {([
+              ["已发教授", data.professors, "位"],
+              ["教授回信", data.replies, "封"],
+              ["未读来信", data.unread, "封"],
+              ["待确认", data.review, "封"],
+            ] as const).map(([tab, count, unit]) => (
+              <button key={tab} onClick={() => show(tab)}
+                className={count && (tab === "未读来信" || tab === "待确认") ? "needs-attention" : ""}>
+                <span>{tab}<ChevronRight size={13} aria-hidden="true" /></span>
+                <strong>{count}<small>{unit}</small></strong>
+              </button>
+            ))}
+          </div>
+          <div className="student-mail-tools">
+            <button className={"btn" + (boxes.length || !data.manager ? " primary" : "")} onClick={() => show("全部邮件")}>
+              {!data.messages && <Mail size={15} aria-hidden="true" />}全部邮件
+              {data.messages > 0 && <span>{data.messages > 999 ? "999+" : data.messages}</span>}
+            </button>
+            <button className={"btn" + (!boxes.length && data.manager ? " primary" : "")} onClick={() => show("邮箱设置")}>
+              <Settings size={15} aria-hidden="true" />邮箱设置
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+export function MailEntry() {
+  const { open } = useSite();
+  const { summary: s, error } = useMailUpdates<Summary>("mail/summary");
+  if (!s?.allowed && !error) return null;
+  return (
+    <button className="btn mail-entry" onClick={() => open("新邮件提醒", <Alerts />, true)}>
       <Mail size={16} />
-      {student ? "申请邮件" : "新邮件"}
+      新邮件
       <span aria-live="polite">{error ? "暂不可用" : s?.unread || 0}</span>
       {!!s?.problems && <em>同步异常</em>}
     </button>
   );
 }
 function Alerts() {
-  const { summary: s, error } = useSummary(),
+  const { summary: s, error } = useMailUpdates<Summary>("mail/summary"),
     { w, open } = useSite();
   const name = (id: string) => w.students.find((t) => t.id === id)?.name || "学生档案";
   const show = (student: string, m?: Letter) =>
     open(
-      name(student) + " · 申请邮件",
-      <Mailbox student={student} service={m?.service || ""} initial={m?.id} />,
+      name(student) + " · 学生邮件",
+      <Mailbox student={student} initial={m?.id} />,
       true,
     );
   return (
@@ -181,12 +246,12 @@ function Alerts() {
     </div>
   );
 }
-function Mailbox({ student, service, initial }: { student: string; service: string; initial?: number }) {
+function Mailbox({ student, initialTab = "已发教授", initial }: { student: string; initialTab?: MailTab; initial?: number }) {
   const { w, go, close } = useSite();
   const [data, set] = useState<List>(),
     [message, select] = useState<Original>(),
     [error, warn] = useState("");
-  const [tab, switchTab] = useState("教授联系"),
+  const [tab, switchTab] = useState<MailTab>(initialTab),
     [filter, filterBy] = useState(0),
     [box, edit] = useState<Box | null>(),
     [limit, more] = useState(50);
@@ -248,7 +313,11 @@ function Mailbox({ student, service, initial }: { student: string; service: stri
   const contacts = data?.contacts.filter((c) => c.sent) || [];
   const rows = data?.rows || [],
     review = rows.filter((m) => ["pending", "review"].includes(m.kind));
-  const shown = filter ? rows.filter((m) => m.links.includes(filter)) : tab === "待确认" ? review : rows;
+  const shown = filter ? rows.filter((m) => m.links.includes(filter))
+    : tab === "待确认" ? review
+    : tab === "教授回信" ? rows.filter((m) => m.kind === "reply")
+    : tab === "未读来信" ? rows.filter((m) => m.unread)
+    : rows;
   const incoming = rows.filter((m) => m.kind === "reply").length;
   const title = (idx: number) => contacts.find((c) => c.id === idx);
   return (
@@ -259,7 +328,7 @@ function Mailbox({ student, service, initial }: { student: string; service: stri
         </div>
       )}
       {!data ? (
-        !error && "正在读取申请邮件…"
+        !error && "正在读取学生邮件…"
       ) : message ? (
         <article key={message.id}>
           <div className="mail-tools">
@@ -328,9 +397,10 @@ function Mailbox({ student, service, initial }: { student: string; service: stri
       ) : (
         <>
           <div className="mail-tools">
-            {["教授联系", "全部邮件", "待确认", "邮箱设置"].map((t) => (
+            {tabs.map((t) => (
               <button
                 key={t}
+                aria-pressed={tab === t && !filter}
                 className={"btn " + (tab === t && !filter ? "primary" : "")}
                 onClick={() => {
                   switchTab(t);
@@ -341,7 +411,7 @@ function Mailbox({ student, service, initial }: { student: string; service: stri
                 }}
               >
                 {t}
-                {t === "待确认" && review.length ? " · " + review.length : ""}
+                {t === "全部邮件" ? " · " + rows.length : t === "待确认" && review.length ? " · " + review.length : ""}
               </button>
             ))}
             <button
@@ -419,7 +489,7 @@ function Mailbox({ student, service, initial }: { student: string; service: stri
                   )}
                 </section>
               ))}
-              {!data.boxes.length && box === undefined && <small>暂无可管理的邮箱。</small>}
+              {!data.boxes.length && box === undefined && <small>{data.manager ? "尚未绑定邮箱。" : "暂无可见邮箱，请联系主管核对邮箱绑定。"}</small>}
               {data.manager && box === undefined && (
                 <button className="btn primary" onClick={() => edit(null)}>
                   绑定 163 邮箱
@@ -490,7 +560,7 @@ function Mailbox({ student, service, initial }: { student: string; service: stri
                 </form>
               )}
             </>
-          ) : tab === "教授联系" && !filter ? (
+          ) : tab === "已发教授" && !filter ? (
             <>
               <div className="mail-metrics">
                 {[
@@ -563,7 +633,7 @@ function Mailbox({ student, service, initial }: { student: string; service: stri
                   ← {title(filter)?.name || title(filter)?.address} · 返回教授名单
                 </button>
               )}
-              {!shown.length && <small>暂无邮件</small>}
+              {!shown.length && <small>{tab === "未读来信" ? "暂无未读来信" : tab === "待确认" ? "暂无待确认邮件" : tab === "教授回信" ? "暂无教授回信" : "暂无邮件"}</small>}
               {shown.slice(0, limit).map((m) => (
                 <button disabled={busy} className="mail-line" key={m.id} onClick={() => openLetter(m.id)}>
                   <b>

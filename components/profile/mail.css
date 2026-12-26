@@ -1,3 +1,95 @@
+.student-mail-account,
+.student-mail-state,
+.student-mail-counts,
+.student-mail-tools {
+  grid-column: 1 / -1;
+  min-width: 0;
+  align-self: center;
+  font-size: 14px;
+}
+.student-mail-account {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.student-mail-account small,
+.student-mail-counts button > span,
+.student-mail-state {
+  font-size: 13px;
+  color: var(--muted);
+}
+.student-mail-account .has-issue { color: #a42838; }
+.student-mail-counts, .student-mail-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+}
+.student-mail-counts button {
+  text-align: left;
+  padding: 4px 7px;
+  margin-inline-start: -7px;
+  border-radius: var(--control-radius);
+}
+.student-mail-counts button:is(:hover, :focus-visible) {
+  background: var(--tint);
+  outline: 1px solid var(--primary);
+}
+.student-mail-counts button > span {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.student-mail-counts strong {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.student-mail-counts small {
+  margin-left: 5px;
+  font-size: 13px;
+  font-weight: 400;
+}
+.student-mail-counts .needs-attention strong,
+.student-mail-counts button:is(:hover, :focus-visible) span { color: var(--primary); }
+.student-mail-tools .btn {
+  min-height: 32px;
+  padding: 4px 6px;
+  gap: 5px;
+  font-size: 14px;
+}
+.student-mail-tools span {
+  font-size: 12px;
+  line-height: 1.4;
+  border-radius: 1em;
+  padding-inline: 4px;
+  background: #ffffff30;
+}
+@container service-overview (min-width: 28rem) {
+  .student-mail-counts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container service-overview (min-width: 36rem) and (width < 60rem) {
+  .service-summary-row.student-mail { grid-template-columns: minmax(0, 1fr) 16rem; }
+  .student-mail-account { grid-area: 2 / 1; }
+  .student-mail-tools { grid-area: 2 / 2; }
+}
+@container service-overview (min-width: 60rem) {
+  .student-mail-state { grid-area: 1 / 2 / auto / -1; }
+  .student-mail-account { grid-area: 1 / 2 / auto / 4; }
+  .student-mail-counts {
+    grid-area: 1 / 4 / auto / -2;
+    grid-template-columns: subgrid;
+    column-gap: inherit;
+  }
+  .student-mail-tools {
+    grid-area: 1 / -2 / auto / -1;
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: 14px;
+    border-left: 1px solid var(--line);
+  }
+}
+@media (pointer: coarse) {
+  .student-mail-tools .btn { min-height: 40px; }
+}
 .mail-pane {
   display: grid;
   gap: 14px;
