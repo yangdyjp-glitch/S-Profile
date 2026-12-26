@@ -8,6 +8,7 @@ const norm = (value) =>
     .replace(/\([a-zA-ZüÜāáǎàēéěèīíǐìōóǒòūúǔù]{1,16}\)$/u, "");
 const fold = (value) => (simplify ??= Converter({ from: "tw", to: "cn" }))(norm(value)).toLowerCase();
 const bare = (name) => fold(name).replace(/[·•・.]/g, "");
+export const nameKey = bare;
 const shortName = (name) => fold(name).split(/[·•・]/)[0];
 const suffix = /进学部工作(?:进程)?表/;
 const dirName = (dir) =>
@@ -50,6 +51,43 @@ export function periods(label) {
 
 export function legacyMatch(title, expected) {
   return !!expected && fold(title) === fold(expected);
+}
+
+// Missing dates are only tolerated for one application across the student's
+// history, with three independent full-name matches in the configured tree.
+export function bindingChecks(row, book, root, history) {
+  const c = row.candidates[0];
+  if (!c || c.blocked || row.candidates.length !== 1) return ["需要唯一可编辑的工作簿"];
+  const notes = ["目录未标明申请批次", "目标年月待补", "姓名存在简繁体或写法差异"];
+  const problems = c.issues.filter((issue) => !notes.includes(issue));
+  const key = bare(row.name);
+  if (
+    !root ||
+    book.ancestors?.[2] !== root ||
+    book.ancestors.indexOf(root) !== 2 ||
+    !/^\d{2,}[-_.、]*\D/u.test(norm(book.path[1]))
+  )
+    problems.push("需要核对编号目录层级");
+  if (
+    key.length < 2 ||
+    bare(fileName(book.name)) !== key ||
+    [0, 1].some((i) => bare(dirName(book.path[i])) !== key)
+  )
+    problems.push("表名和两级目录需与学生全名一致");
+  if (
+    /旧版|历史|过期|归档|作废|备份|副本|测试|模板|撤销|取消|退费|结单|已合格|backup|archive|test|copy|~\$/i.test(
+      fold([book.name, ...book.path.slice(0, 2)].join(" ")),
+    )
+  )
+    problems.push("请核实工作簿是否在用");
+  if (!book.version) problems.push("无法核对工作簿版本");
+  if (history !== 1) problems.push("存在同名或多份申请记录");
+  for (const label of [book.name, ...book.path.slice(0, 2)]) {
+    const terms = periods(label);
+    if (terms.length && row.targets.length && !terms.some((term) => row.targets.includes(term)))
+      problems.push("申请批次不符");
+  }
+  return [...new Set(problems)];
 }
 
 // Titles and parent names generate suggestions only. A confirmed file ID is the sole write target.

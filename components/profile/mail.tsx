@@ -65,6 +65,7 @@ type Box = {
 };
 type SyncTarget = {
   confirmed?: boolean;
+  driveOnly?: boolean;
   service: string; file: string; enabled: boolean; checked: number | null;
   status: string; extracted: number; written: number;
 };
@@ -513,12 +514,13 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                       <span>{label(target.service)}</span>
                       <strong>{target.status} · 已提取 {target.extracted} 位 · 已同步 {target.written} 位</strong>
                       <small>{target.checked ? "上次检查 " + time(target.checked) : "尚未检查"} · 邮件发送情况{target.confirmed && " · 按文件 ID 关联"}</small>
+                      {target.driveOnly && <small>仅关联原表。授权邮箱后，可启用 OpenAI 提取历史和新增邮件中的教授信息，并将教授资料与回信写入该表。</small>}
                       <div className="mail-tools">
                         <a className="btn" target="_blank" rel="noreferrer"
                           href={"https://docs.google.com/spreadsheets/d/" + target.file + "/edit"}>查看工作簿</a>
-                        <button className="btn" disabled={busy} onClick={() => action("professors", {
+                        <button className="btn" disabled={busy || (target.driveOnly && !data.boxes.some(b => b.enabled))} onClick={() => action("professors", {
                           action: target.enabled ? "pause" : "resume", service: target.service,
-                        })}>{target.enabled ? "暂停提取与写入" : "恢复提取与写入"}</button>
+                        })}>{target.enabled ? "暂停提取与写入" : target.driveOnly ? "启用提取与写入" : "恢复提取与写入"}</button>
                         {target.enabled && <button className="btn" disabled={busy}
                           onClick={() => action("professors", { action: "retry", service: target.service })}>重新检查</button>}
                       </div>

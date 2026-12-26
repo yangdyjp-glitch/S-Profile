@@ -194,7 +194,7 @@ export async function listWorkbooks(headers, http = fetch) {
   do {
     const query = new URLSearchParams({
       q: "trashed=false and (mimeType='" + mime + "' or mimeType='" + folder + "')",
-      fields: "nextPageToken,incompleteSearch,files(id,name,parents,mimeType,capabilities(canEdit))",
+      fields: "nextPageToken,incompleteSearch,files(id,name,version,parents,mimeType,capabilities(canEdit))",
       spaces: "drive",
       pageSize: "1000",
       supportsAllDrives: "true",
@@ -214,12 +214,13 @@ export async function listWorkbooks(headers, http = fetch) {
   return [...all.values()]
     .filter((f) => f.mimeType === mime)
     .map((f) => {
-      const path = [];
+      const path = [], ancestors = [];
       let parent = all.get(f.parents?.[0]);
       while (parent?.mimeType === folder && path.length < 6) {
         path.push(parent.name);
+        ancestors.push(parent.id);
         parent = all.get(parent.parents?.[0]);
       }
-      return { id: f.id, name: f.name, path, editable: f.capabilities?.canEdit === true };
+      return { id: f.id, name: f.name, path, ancestors, version: f.version, editable: f.capabilities?.canEdit === true };
     });
 }

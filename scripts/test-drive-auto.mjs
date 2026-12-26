@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { setTimeout as wait } from "node:timers/promises";
+import { createMail } from "../railway/mail.mjs";
+import { openStorage } from "../railway/storage.mjs";
+import { mailStore } from "../railway/mail-store.mjs";
+
+const dir = mkdtempSync(join(tmpdir(), "auto-drive-"));
+const storage = await openStorage(dir),
+  key = randomBytes(48).toString("hex");
+const write = (q, ...params) =>
+  storage.DB.prepare(q)
+    .bind(...params)
+    .run();
+const root = "sample-root-0000000000000000";
+const books = [];
+async function add(id, name, term = "28年4月", phase = "progress") {
+  const student = "s" + id;
+  const file = {
+    id: "sample-workbook-0000000" + id,
+    version: "1",
+    name: name + "进学部工作进程表.xlsx",
+    path: [term ? name + "（" + term + "）" : name, "1" + id + "0 " + name, "档案"],
+    ancestors: ["a" + id, "b" + id, root],
+    editable: true,
+  };
+  books.push(file);
+  await write("INSERT INTO students VALUES(?,?,1,'',?)", student, JSON.stringify({ name }), student);
+  await write(
+    "INSERT INTO services(id,data,version,updated_at,student_id) VALUES(?,?,1,'',?)",
+    "a" + id,
+    JSON.stringify({ phase, targets: ["2028-04"] }),
+    student,
+  );
+  return file;
+}
+const f = await add(1, "甲示例");
+await add(2, "乙示例", "", "paused");
+await add(3, "丙示例", "27年4月");
+const invalid = await add(4, "丁示例");
+const outside = await add(5, "戊示例");
+outside.ancestors[2] = "out-of-scope";
+const blank = await add(6, "己示例");
+const race = await add(7, "庚示例");
+const prior = await add(8, "辛示例");
+await write(
+  "INSERT INTO professor_files(id,data) VALUES(?,?)",
+  prior.id,
+  JSON.stringify({ student: "another", service: "another" }),
+);
+await add(9, "壬示例");
+await write(
+  "INSERT INTO services(id,data,version,updated_at,student_id) VALUES('old',?,1,'','s9')",
+  JSON.stringify({ phase: "completed" }),
+);
+const removed = await add(10, "癸示例", "28年4月", "completed");
+let inspectCount = 0,
+  calls = 0,
+  change = true,
+  authMode = true;
+const start = (profile = root) =>
+  createMail(dir, key, storage.DB, undefined, {
+    env: {
+      PROFESSOR_DRIVE_ROOTS: profile,
+      MAIL_GOOGLE_SERVICE_ACCOUNT: JSON.stringify({ client_email: "service@example.invalid" }),
+    },
+    adapters: {
+      manual: true,
+      auth: async (account, http, readonly) => {
+        authMode &&= readonly === true;
+        return {};
+      },
+      list: async () => structuredClone(books),
+      inspect: async (id) => {
+        inspectCount++;
+        assert(![outside.id, removed.id].includes(id));
+        const book = books.find((b) => b.id === id);
+        const version = book.version;
+        if (id === race.id && change) {
+          race.version = "2";
+          change = false;
+        }
+        if (id === invalid.id) throw Error("Excel 结构与邮件模板不一致");
+        return { title: book.name, version, blankTitle: id === blank.id };
+      },
+      ai: async () => {
+        calls++;
+      },
+      write: async () => {
+        calls++;
+      },
+    },
+  });
+let app = start();
+async function api(payload, status = 200, role = "admin", path = "drive") {
+  const req = new Request("https://example.invalid/api/mail/" + path, { method: payload ? "POST" : "GET" });
+  const res = await app.handle(req, { id: "manager", role }, async () => payload);
+  const data = await res.json();
+  assert.equal(res.status, status, JSON.stringify(data));
+  return data;
+}
+async function finish() {
+  for (let i = 0; i < 100; i++) {
+    const state = await api(null, 200, "admin", "drive?action=status");
+    if (!state.running) {
+      assert(!state.report?.error);
+      return state.report;
+    }
+    await wait(5);
+  }
+  assert.fail("job timed out");
+}
+try {
+  const { auto } = await api();
+  assert(auto.available && !auto.active);
+  assert.equal(inspectCount, 0);
+  const enable = { action: "auto-on", scope: auto.scope, driveOnly: true };
+  const run = { action: "auto-run", scope: auto.scope };
+  await api(enable, 403, "user");
+  await api({ ...enable, driveOnly: false }, 422);
+  await api({ ...enable, scope: "stale" }, 422);
+  await api(run, 422);
+  await api(enable);
+  const summary = await finish();
+  assert.equal(summary.added, 2);
+  assert.equal(summary.changed, 1);
+  assert.equal(inspectCount, 8);
+  const { rows } = await api();
+  assert.equal(rows.length, 9);
+  assert.deepEqual(
+    rows
+      .filter((x) => x.bound)
+      .map((x) => x.service)
+      .sort(),
+    ["a1", "a2"],
+  );
+  assert(rows.filter((x) => x.bound).every((x) => !x.enabled && x.link === "auto"));
+  for (const id of [3, 4, 5, 6, 8, 9]) assert.equal(rows.find((x) => x.service === "a" + id).state, "review");
+  const release = { action: "release", student: "s1", service: "a1", file: f.id };
+  await api({ ...release, student: "s2" }, 422);
+  await api(release, 403, "user");
+  await api({ ...release, action: "resume" }, 422, "admin", "professors");
+  await api(release);
+  await add(11, "子示例", "28年4月", "applying");
+  await api(run);
+  assert.equal((await finish()).added, 2);
+  assert.equal(inspectCount, 10);
+  await api(run);
+  assert.equal((await finish()).added, 0);
+  assert.equal(inspectCount, 10);
+  app.close();
+  app = start();
+  assert((await api()).auto.active);
+  const fresh = await api();
+  assert.equal(fresh.rows.find((x) => x.student === "s1").state, "review");
+  assert.equal(fresh.rows.filter((x) => x.bound).length, 3);
+  app.close();
+  app = start("different-000000000000000000");
+  assert(!(await api()).auto.active);
+  await api(run, 422);
+  await api({ action: "auto-off" });
+  assert.equal(calls, 0);
+  assert(authMode);
+} finally {
+  app.close();
+  storage.close();
+}
+const store = mailStore(join(dir, "application-mail.sqlite"), key);
+assert.equal(store.one("SELECT count(*) n FROM professor_targets WHERE enabled=1").n, 0);
+assert.equal(store.one("SELECT count(*) n FROM professor_confirmations").n, 3);
+assert.equal(store.one("SELECT count(*) n FROM audit WHERE action='drive-link'").n, 4);
+assert.equal(store.one("SELECT count(*) n FROM boxes").n, 0);
+store.close();
+console.log(
+  "Drive automation OK: read-only checks, duplicate history, changing versions, isolated scope, disabled writes, cancellation and restart.",
+);

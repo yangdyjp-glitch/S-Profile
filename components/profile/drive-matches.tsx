@@ -6,7 +6,14 @@ import { request, useSite } from "./ui";
 const statuses = { review: "待核对", matched: "可确认", missing: "未找到", bound: "已绑定" };
 const phases: Record<string, string> = { progress: "进行中", paused: "暂停中", applying: "出愿中" };
 type State = keyof typeof statuses;
-type Candidate = { file: string; title: string; path: string[]; issues: string[]; blocked: boolean };
+type Candidate = {
+  file: string;
+  title: string;
+  path: string[];
+  issues: string[];
+  inspected?: boolean;
+  blocked: boolean;
+};
 type Match = {
   student: string;
   service: string;
@@ -15,6 +22,8 @@ type Match = {
   targets: string[];
   mail: boolean;
   bound?: string;
+  link?: "auto" | "manual";
+  notes?: string[];
   access?: string;
   enabled?: boolean;
   issue?: string;
@@ -23,7 +32,15 @@ type Match = {
 };
 type Preview = Candidate &
   Pick<Match, "student" | "service" | "name" | "targets" | "mail"> & { ticket: string };
-type Directory = { email: string; issue: string; rows: Match[] };
+type Automatic = {
+  scope: string;
+  active: boolean;
+  available: boolean;
+  running: boolean;
+  progress?: { done: number; total: number };
+  report?: { at: number; checked: number; passed: number; added: number; changed: number; error?: string };
+};
+type Directory = { auto?: Automatic; email: string; issue: string; rows: Match[] };
 const url = (id: string) => "https://docs.google.com/spreadsheets/d/" + id + "/edit";
 
 export function DriveEntry() {
@@ -44,6 +61,8 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
   const [query, find] = useState("");
   const [error, warn] = useState("");
   const [busy, wait] = useState(false);
+  const [only, keepOnly] = useState(true);
+  const [release, selectRelease] = useState("");
   const [confirmed, agree] = useState(false);
   const [identity, typeName] = useState("");
   const [preview, show] = useState<Preview>();
@@ -65,6 +84,58 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
   useEffect(() => {
     void load();
   }, [load]);
+  const auto = data?.auto;
+  const report = auto?.report;
+  useEffect(() => {
+    if (!auto?.running) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const next = await request<Automatic>("mail/drive?action=status");
+        if (!live) return;
+        if (!next.running) {
+          await load();
+          done?.();
+          return;
+        }
+        set((d) => (d ? { ...d, auto: next } : d));
+        timer = setTimeout(poll, 2500);
+      } catch (e) {
+        if (live) warn((e as Error).message);
+      }
+    }
+    timer = setTimeout(poll, 2000);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [auto?.running, load, done]);
+  async function control(action: string, row?: Match) {
+    wait(true);
+    warn("");
+    select("");
+    selectRelease("");
+    try {
+      const next = await request<Automatic>("mail/drive", "POST", {
+        action,
+        driveOnly: true,
+        scope: auto?.scope,
+        student: row?.student,
+        service: row?.service,
+        file: row?.bound,
+      });
+      if (next.running) set((d) => (d ? { ...d, auto: next } : d));
+      else {
+        await load();
+        done?.();
+      }
+    } catch (e) {
+      warn((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
   const rows = (data?.rows || []).filter((r) => !student || r.student === student);
   const visible = rows.filter(
     (r) =>
@@ -79,6 +150,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
     warn("");
     wait(true);
     agree(false);
+    keepOnly(true);
     typeName("");
     try {
       show(
@@ -106,6 +178,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
         ticket: p.ticket,
         identity,
         confirm: confirmed,
+        driveOnly: only,
       });
       notice("工作簿已按文件 ID 绑定");
       done?.();
@@ -172,13 +245,18 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
             </>
           )}
           <small>
-            确认后将按文件 ID 关联。更名或移动后仍写入这份文件。OpenAI
-            将提取该服务历史及新增邮件中的教授信息，教授资料与回信将写入共享表。
-            {!preview.mail && "该学生还没有启用的邮箱，启用后开始处理。"}
+            按文件 ID 关联，更名或移动后仍指向原表。仅绑定不会读取邮箱或修改
+            Excel。后续可在学生邮箱设置中单独启用提取与写入。
           </small>
+          {preview.mail && (
+            <label className="drive-consent">
+              <input type="checkbox" checked={!only} onChange={(e) => keepOnly(!e.target.checked)} />
+              同时启用同步，由 OpenAI 提取历史和新增邮件中的教授信息，并将教授资料与回信写入共享表
+            </label>
+          )}
           <label className="drive-consent">
             <input type="checkbox" checked={confirmed} onChange={(e) => agree(e.target.checked)} />
-            我已核对学生、申请服务及工作簿，确认启用同步
+            我已核对学生、申请服务及工作簿的归属
           </label>
           {alert}
           <button
@@ -186,7 +264,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
             disabled={busy || !confirmed || (!!preview.issues.length && identity !== preview.name)}
             onClick={() => save(preview)}
           >
-            {busy ? "正在复核…" : "确认绑定并启用"}
+            {busy ? "正在复核…" : only ? "确认仅绑定工作簿" : "确认绑定并启用"}
           </button>
         </section>
       </div>
@@ -203,13 +281,61 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
         </button>
       </div>
       <small>
-        仅检查进行中、暂停中和出愿中的申请。“未找到”仅代表后台没有可见的匹配文件。检查原表不会写入数据，确认绑定后才会启用同步。
+        仅检查进行中、暂停中和出愿中的申请。“未找到”仅代表后台没有可见的匹配文件。检查原表不会写入数据，仅绑定工作簿不会开启邮件同步。
         {data?.email && (
           <>
-            请仅向 <strong>{data.email}</strong> 授予对应 Excel 的编辑权限。
+            服务账号为 <strong>{data.email}</strong>，仅需对目标 Excel 具备编辑权限。
           </>
         )}
       </small>
+      {!student && auto?.available && (
+        <section className="mail-block">
+          <div className="mail-tools">
+            <strong>自动绑定工作簿 · {auto.active ? "已开启" : "未开启"}</strong>
+            {auto.active ? (
+              <>
+                <button className="btn" disabled={busy || auto.running} onClick={() => control("auto-run")}>
+                  立即检查并绑定
+                </button>
+                <button className="btn" disabled={busy} onClick={() => control("auto-off")}>
+                  停止自动绑定
+                </button>
+              </>
+            ) : (
+              <button
+                className="btn primary"
+                disabled={busy || auto.running}
+                onClick={() => control("auto-on")}
+              >
+                开启自动绑定（仅关联）
+              </button>
+            )}
+          </div>
+          <small>
+            开启后立即检查，之后每小时检查已配置的档案目录。全名、两级目录、申请记录和表头核对通过后自动关联。有批次冲突、多个候选或已启用邮箱的申请留给人工确认。不会修改
+            Excel、启用邮箱或导入教授库。
+          </small>
+          {auto.running ? (
+            <div role="status">
+              正在核对工作簿{auto.progress ? " " + auto.progress.done + " / " + auto.progress.total : "…"}
+              ，可关闭窗口。
+            </div>
+          ) : (
+            report &&
+            (report.error ? (
+              <div role="alert" className="mail-warning">
+                {report.error}
+              </div>
+            ) : (
+              <small>
+                上次检查 {new Date(report.at).toLocaleString("zh-CN", { hour12: false })} · 核对{" "}
+                {report.checked} 份 · 表头通过 {report.passed} 份 · 新增绑定 {report.added} 份
+                {report.changed > 0 && " · 信息变化暂缓 " + report.changed + " 份"}
+              </small>
+            ))
+          )}
+        </section>
+      )}
       {data?.issue && (
         <div role="alert" className="mail-warning">
           {data.issue}
@@ -255,7 +381,33 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
               {r.bound ? (
                 <div>
                   {bookLink(r.bound, "查看绑定原表")}　{r.access}
-                  {!r.enabled && " · 已暂停"}
+                  {r.link
+                    ? (r.link === "auto" ? " · 自动绑定" : " · 手工绑定") + " · 未启用写入"
+                    : !r.enabled && " · 已暂停"}
+                  {!!r.notes?.length && <small>{r.notes.join(" · ")}</small>}
+                  {r.link && (
+                    <div className="mail-tools">
+                      {release === r.service ? (
+                        <>
+                          <small>撤销后只允许手动关联，不改动原表。</small>
+                          <button className="btn" disabled={busy} onClick={() => control("release", r)}>
+                            确认撤销关联
+                          </button>
+                          <button className="btn" onClick={() => selectRelease("")}>
+                            取消
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          className="btn"
+                          disabled={busy || auto?.running}
+                          onClick={() => selectRelease(r.service)}
+                        >
+                          撤销关联
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {r.issue && " · " + r.issue}
                 </div>
               ) : (
@@ -268,6 +420,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
                       <div>
                         {bookLink(c.file, c.title)}
                         <small>{c.path.slice().reverse().join(" / ")}</small>
+                        {c.inspected && <small>原表结构已通过</small>}
                         {c.issues.length > 0 && <small className="drive-note">{c.issues.join(" · ")}</small>}
                       </div>
                       <button

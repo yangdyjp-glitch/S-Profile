@@ -1,3 +1,4 @@
+import { driveAutomation, holdBook } from "./drive-auto.mjs";
 import { randomUUID } from "node:crypto";
 import { checkWorkbook, driveSession, listWorkbooks } from "./professor-drive.mjs";
 import { fileId, matchBooks, unnamedWorkbook } from "./professor-match.mjs";
@@ -13,19 +14,36 @@ const publicBinding = (t) => ({
   issue: t.issue,
 });
 const snapshot = (row, c, info) =>
-  JSON.stringify([row.student, row.service, row.name, row.targets, row.phase, c, info]);
+  JSON.stringify([row.student, row.service, row.name, row.targets, row.phase, row.mail, c, info]);
 
 // The admin first inspects a candidate. A short-lived server-side ticket ties
 // confirmation to that actor, student, service, Drive ID, version and warnings.
-export function bindingManager(store, account, roster, adapters = {}, scan) {
+export function bindingManager(store, account, roster, adapters = {}, scan, env = {}) {
   const { all, one, run, tx } = store;
   const authorize = adapters.auth || driveSession;
   const list = adapters.list || listWorkbooks;
   const inspect = adapters.inspect || checkWorkbook;
   const tickets = new Map();
   const targets = () => all("SELECT * FROM professor_targets").map(publicBinding);
+  const roots = (env.PROFESSOR_DRIVE_ROOTS || "")
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  const auto = driveAutomation({
+    store,
+    roots,
+    account,
+    authorize,
+    list,
+    inspect,
+    roster,
+    targets,
+    adapters,
+  });
   async function review(actor, input) {
     const action = input.action;
+    if (["auto-on", "auto-off", "auto-run", "release", "status"].includes(action))
+      return auto.control(actor, input);
     requireMatch(["list", "preview", "confirm"].includes(action), "Excel 匹配操作无效");
     const now = Date.now();
     for (const [id, e] of tickets) if (e.until <= now) tickets.delete(id);
@@ -61,13 +79,20 @@ export function bindingManager(store, account, roster, adapters = {}, scan) {
         return { rows: matchBooks(rows, [], targets()), email: "", issue: "Google Drive 尚未配置服务账号" };
       throw new Error("Google Drive 尚未配置服务账号");
     }
-    const headers = await authorize(account);
+    const headers = await authorize(account, fetch, true);
     const files = await list(headers);
+    const directory = (await adapters.directoryFiles?.()) || [];
+    if (action === "list") return { ...auto.present(rows, files, directory), email: email || "", issue: "" };
     const matched = matchBooks(rows, files, targets());
-    if (action === "list") return { rows: matched, email: email || "", issue: "" };
     const file = ticket?.file || fileId(input.url);
     requireMatch(file, "Excel 链接无效，请使用 Google 表格或 Drive 原文件链接");
     requireMatch(!one("SELECT 1 FROM professor_targets WHERE file=?", file), "Excel 已绑定其他申请服务");
+    requireMatch(
+      !directory.some(
+        (d) => d.id === file && d.student && (d.student !== target.student || d.service !== target.service),
+      ),
+      "Excel 与教授库中的归属冲突",
+    );
     const entry = files.find((f) => f.id === file);
     requireMatch(entry, "Google Drive 未找到此表，请单独共享工作簿给服务账号");
     const row = matched.find((r) => r.service === target.service && r.student === target.student);
@@ -124,14 +149,17 @@ export function bindingManager(store, account, roster, adapters = {}, scan) {
       latest &&
         latest.name === row.name &&
         JSON.stringify(latest.targets) === JSON.stringify(row.targets) &&
-        latest.phase === row.phase,
+        latest.phase === row.phase &&
+        latest.mail === row.mail,
       "申请服务已变更，请重新检查",
     );
+    const driveOnly = input.driveOnly === true || !latest.mail;
     tx(() => {
       requireMatch(
         !one("SELECT 1 FROM professor_targets WHERE service=? OR file=?", row.service, file),
         "Excel 或申请服务已绑定",
       );
+      if (driveOnly) return holdBook(store, actor, row, candidate, info.blankTitle, "manual");
       run(
         "INSERT INTO professor_targets(service,student,file) VALUES(?,?,?)",
         row.service,
@@ -154,8 +182,9 @@ export function bindingManager(store, account, roster, adapters = {}, scan) {
         JSON.stringify({ service: row.service, student: row.student, warnings: candidate.issues }),
       );
     });
-    void scan();
-    return { ok: true };
+    if (!driveOnly) void scan();
+    return { ok: true, driveOnly };
   }
+  review.close = auto.close;
   return review;
 }

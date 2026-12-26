@@ -64,7 +64,7 @@ const listed = await listWorkbooks({}, async (address, opts) => {
   assert.equal(new URL(address).searchParams.get("pageToken"), pages.length === 2 ? null : "two");
   return Response.json(pages.shift());
 });
-assert.deepEqual(listed, [{ ...f, path: [f.path[0]] }]);
+assert.deepEqual(listed, [{ ...f, path: [f.path[0]], ancestors:[g.id], version:undefined }]);
 await assert.rejects(
   listWorkbooks({}, async () => Response.json({ files: [], incompleteSearch: true })),
   /不完整/,

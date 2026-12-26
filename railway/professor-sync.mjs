@@ -79,7 +79,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     SELECT t.service,t.student,t.file,0,? FROM professor_targets t
     WHERE EXISTS (SELECT 1 FROM professor_profiles p JOIN contacts c ON c.id=p.contact
       WHERE c.student=t.student AND c.service=t.service AND p.exported IS NOT NULL)`,Date.now());
-  const matches=bindingManager(store,drive.account,adapters.roster,adapters,()=>scan());
+  const matches=bindingManager(store,drive.account,adapters.roster,adapters,()=>scan(),env);
   let closed = false,
     running = false,
     timer;
@@ -303,16 +303,18 @@ export function professorSync(store, validate, env = process.env, adapters = {})
           student,
           t.service,
         );
+        const driveOnly=!!one("SELECT 1 FROM drive_holds WHERE service=? AND file=?",t.service,t.file);
         return {
           service: t.service,
           enabled: !!t.enabled,
           file: t.file,
           checked: t.checked,
+          driveOnly,
           confirmed: !!one("SELECT 1 FROM professor_confirmations WHERE service=? AND student=? AND file=?",t.service,t.student,t.file),
           extracted: totals.extracted,
           written: totals.written,
           status: !t.enabled
-            ? "已暂停"
+            ? driveOnly ? "仅绑定工作簿" : "已暂停"
             : !credential.key
               ? "等待 OpenAI 授权"
               : t.issue ||
@@ -342,7 +344,13 @@ export function professorSync(store, validate, env = process.env, adapters = {})
       throw new Error("Excel 绑定前请先检查文件并确认归属");
     } else {
       check(t?.student === student && ["pause", "resume", "retry"].includes(action), "申请服务绑定无效");
-      run("UPDATE professor_targets SET enabled=? WHERE service=?", +(action !== "pause"), service);
+      if (one("SELECT 1 FROM drive_holds WHERE service=?",service)) {
+        check(action==="resume" && one("SELECT 1 FROM boxes WHERE student=? AND enabled=1",student),"Excel 仅关联中，请先授权学生邮箱，再启用提取与写入");
+        tx(()=>{
+          run("DELETE FROM drive_holds WHERE service=?",service);
+          run("UPDATE professor_targets SET enabled=1 WHERE service=?",service);
+        });
+      } else run("UPDATE professor_targets SET enabled=? WHERE service=?", +(action !== "pause"), service);
       if (action === "retry") {
         run("DELETE FROM professor_email_exports WHERE issue IS NOT NULL AND contact IN (SELECT id FROM contacts WHERE service=? AND student=?)",service,student);
         run(
@@ -368,6 +376,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     publicKey: drive.publicKey || credential.publicKey,
     close() {
       closed = true;
+      matches.close();
       clearInterval(timer);
     },
   };

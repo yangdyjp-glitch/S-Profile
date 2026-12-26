@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { mailStore } from "./mail-store.mjs";
 import { synchronizer } from "./mail-sync.mjs";
 import { professorSync } from "./professor-sync.mjs";
+import { nameKey } from "./professor-match.mjs";
 import { createDirectory } from "./professor-directory.mjs";
 import { decode } from "./mail-analysis.mjs";
 
@@ -46,18 +47,26 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     const names=new Map(students.map(s=>[s.id,unpack(s).name?.trim()]));
     const admitted=new Set(applications.filter(r=>{const a=unpack(r);return a.admitted&&!a.voided}).map(r=>r.service_id));
     const mailboxes=new Set(all("SELECT DISTINCT student FROM boxes WHERE enabled=1").map(b=>b.student));
+    const history = new Map();
+    for (const s of available) {
+      if (unpack(s).serviceType === "teaching") continue;
+      const key=nameKey(names.get(s.student_id));
+      history.set(key,(history.get(key)||0)+1);
+    }
     return available.flatMap(s=>{
       const a=unpack(s),name=names.get(s.student_id);
       if(!name||a.serviceType==="teaching"||!["progress","paused","applying"].includes(a.phase)||admitted.has(s.id))return [];
-      return [{student:s.student_id,service:s.id,name,phase:a.phase,targets:Array.isArray(a.targets)?a.targets.filter(v=>typeof v==="string"):[],mail:mailboxes.has(s.student_id)}];
+      return [{student:s.student_id,service:s.id,name,history:history.get(nameKey(name)),phase:a.phase,targets:Array.isArray(a.targets)?a.targets.filter(v=>typeof v==="string"):[],mail:mailboxes.has(s.student_id)}];
     }).sort((a,b)=>a.name.localeCompare(b.name,"zh-CN")||a.service.localeCompare(b.service));
   }
   const professors = professorSync(store, async (target) => {
-    if (!(await services([target.student])).some((s) => s.id === target.service && s.phase !== "completed")) return null;
+    if (!(await services([target.student])).some((s) => s.id === target.service && ["progress","applying","paused"].includes(s.phase))) return null;
+    const applications = await query("SELECT data FROM applications WHERE service_id=?",target.service);
+    if (applications.some(r => {const a = unpack(r);return a.admitted && !a.voided;})) return null;
     const [student] = await query("SELECT data FROM students WHERE id=?", target.student);
     const name = student && unpack(student).name?.trim();
     return name ? name + " 进学部工作进程表.xlsx" : null;
-  }, matchOptions.env ?? process.env, { ...matchOptions.adapters, roster });
+  }, matchOptions.env ?? process.env, { ...matchOptions.adapters, roster, directoryFiles: async () => (await query("SELECT id,data FROM professor_files")).map(r=>({...unpack(r),id:r.id})) });
   const sync = synchronizer(
     store,
     directory,
@@ -91,9 +100,9 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     const student = String(input.student || "");
     if(op==="drive"){
       if(actor.role !== "admin")fail();
-      if(!get&&!["preview","confirm"].includes(input.action))fail("操作无效",422);
+      if(!get&&!["preview","confirm","auto-on","auto-off","auto-run","release"].includes(input.action))fail("操作无效",422);
       try{
-        return json(await professors.matches(actor.id,get?{action:"list"}:input));
+        return json(await professors.matches(actor.id,get?{action:input.action==="status"?"status":"list"}:input));
       }catch(e){
         const msg=/^(Excel |Google |申请服务)/.test(e.message)&&e.message.length<=85?e.message:"Drive 检查失败，请稍后重试";
         fail(msg,422);
