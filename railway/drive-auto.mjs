@@ -1,7 +1,7 @@
 import { digest } from "./professor-ai.mjs";
 import { bindingChecks, matchBooks, periods, validId } from "./professor-match.mjs";
 
-// This exception only applies to a read-only hold. A note mentioning a
+// This exception only applies to an unactivated link. A note mentioning a
 // possible extension, or a date in the future, is not proof of a deferral.
 export function deferredMatch(person, book, reasons) {
   if (!person.deferred || person.history !== 1 || reasons.length !== 1 || reasons[0] !== "申请批次不符")
@@ -26,13 +26,12 @@ const ensure = (ok, text) => {
 };
 const validateError = "原表检查未完成，请重新检查";
 
-// An automatic link grants no mail or workbook write access. Mail synchronization
-// only selects enabled targets. An administrator must enable it separately.
-export function holdBook(store, actor, row, candidate, blank, kind) {
+// Keep the hold until a mailbox has synced and the worker rechecks the original.
+export function holdBook(store, actor, row, candidate, blank, kind, enabled = false, optout = false) {
   const { run } = store;
   const at = Date.now();
   const ids = [row.service, row.student, candidate.file];
-  run("INSERT INTO professor_targets(service,student,file,enabled) VALUES(?,?,?,0)", ...ids);
+  run("INSERT INTO professor_targets(service,student,file,enabled) VALUES(?,?,?,?)", ...ids, +enabled);
   run(
     "INSERT INTO professor_confirmations(service,student,file,blank,approved) VALUES(?,?,?,?,?)",
     ...ids,
@@ -40,10 +39,11 @@ export function holdBook(store, actor, row, candidate, blank, kind) {
     at,
   );
   run(
-    "INSERT INTO drive_holds(service,student,file,kind,notes) VALUES(?,?,?,?,?)",
+    "INSERT INTO drive_holds(service,student,file,kind,notes,optout) VALUES(?,?,?,?,?,?)",
     ...ids,
     kind,
     JSON.stringify(candidate.issues),
+    +optout,
   );
   run(
     "INSERT INTO audit(actor,at,action,detail) VALUES(?,?,?,?)",
@@ -55,6 +55,7 @@ export function holdBook(store, actor, row, candidate, blank, kind) {
       student: row.student,
       file: candidate.file,
       kind,
+      enabled,
       warnings: candidate.issues,
     }),
   );
@@ -75,6 +76,9 @@ export function driveAutomation({
   run(
     "CREATE TABLE IF NOT EXISTS drive_holds (service TEXT PRIMARY KEY,student TEXT NOT NULL,file TEXT UNIQUE NOT NULL,kind TEXT NOT NULL,notes TEXT NOT NULL)",
   );
+  if (!all("PRAGMA table_info(drive_holds)").some((column) => column.name === "optout"))
+    run("ALTER TABLE drive_holds ADD COLUMN optout INTEGER NOT NULL DEFAULT 0");
+  run("CREATE TABLE IF NOT EXISTS drive_write_policy (root TEXT PRIMARY KEY,active INTEGER NOT NULL)");
   run("CREATE TABLE IF NOT EXISTS drive_excluded (service TEXT PRIMARY KEY)");
   run(
     "CREATE TABLE IF NOT EXISTS drive_schedule (id INTEGER PRIMARY KEY,root TEXT,active INTEGER,report TEXT)",
@@ -91,6 +95,19 @@ export function driveAutomation({
     progress,
     timer;
   const saved = () => one("SELECT * FROM drive_schedule WHERE id=1");
+  const policy = () => one("SELECT active FROM drive_write_policy WHERE root=?", root);
+  const writeDefault = () => !!(available && policy()?.active);
+  // Only the first activation can include existing links. Never reset a per-student pause.
+  function batch(people) {
+    if (!available || policy() || (saved()?.root && saved().root !== root)) return [];
+    const current = new Map(people.map((r) => [r.service, r.student]));
+    return all(`SELECT h.service,h.student,h.file FROM drive_holds h
+      JOIN professor_targets t USING(service,student,file)
+      JOIN professor_confirmations p USING(service,student,file)
+      WHERE h.optout=0 AND t.enabled=0 AND t.test=0
+        AND NOT EXISTS (SELECT 1 FROM boxes b WHERE b.student=h.student)
+      ORDER BY h.service`).filter((h) => current.get(h.service) === h.student);
+  }
   const enabled = () => {
     const s = saved();
     return !!(available && s?.root === root && s.active);
@@ -100,6 +117,7 @@ export function driveAutomation({
     return {
       available,
       scope,
+      writeDefault: writeDefault(),
       active: enabled(),
       running: !!task,
       progress,
@@ -151,7 +169,7 @@ export function driveAutomation({
         )
       )
         reasons.push("教授库中已有其他归属");
-      if (row.mail) reasons.push("邮箱已启用，需人工确认");
+      if (row.mail && !writeDefault()) reasons.push("邮箱已启用，需人工确认");
       if (deferredMatch(person, book, reasons)) {
         reasons.length = 0;
         c.issues = c.issues.filter(v=>v!=="申请批次不符");
@@ -185,7 +203,8 @@ export function driveAutomation({
       }
       return row;
     });
-    return { rows, auto: status() };
+    const pending = batch(people);
+    return { rows, auto: { ...status(), count: pending.length, batch: digest(pending) } };
   }
 
   async function execute(actor, token) {
@@ -260,7 +279,7 @@ export function driveAutomation({
           one("SELECT 1 FROM professor_targets WHERE service=? OR file=?", row.service, c.file)
         )
           continue;
-        holdBook(store, actor, row, c, false, "auto");
+        holdBook(store, actor, row, c, false, "auto", writeDefault());
         report.added++;
       }
       report.changed = pending.length - report.checked;
@@ -283,7 +302,7 @@ export function driveAutomation({
         progress = undefined;
       });
   }
-  function control(actor, input) {
+  async function control(actor, input) {
     if (input.action === "status") return status();
     if (input.action === "release") return release(actor, input);
     if (input.action === "auto-off") {
@@ -295,8 +314,23 @@ export function driveAutomation({
       return status();
     }
     ensure(available && input.scope === scope && !task, "配置已变化或正在检查，请刷新后再试");
+    if (input.action === "write-on" || input.action === "write-off") {
+      const on = input.action === "write-on";
+      const people = on ? await roster() : [];
+      tx(() => {
+        ensure(!closed && !task && input.confirm === true && writeDefault() !== on,
+          "配置已变化，请刷新后再确认");
+        const pending = on ? batch(people) : [];
+        ensure(!on || input.batch === digest(pending), "在办申请已变化，请刷新后再确认");
+        for (const { service, student, file } of pending)
+          run("UPDATE professor_targets SET enabled=1 WHERE service=? AND student=? AND file=?", service, student, file);
+        run("INSERT OR REPLACE INTO drive_write_policy(root,active) VALUES(?,?)", root, +on);
+        audit(actor, input.action, { scope, services: pending.map((r) => r.service) });
+      });
+      return status();
+    }
     if (input.action === "auto-on") {
-      ensure(input.driveOnly === true, "仅可启用工作簿关联");
+      ensure(input.driveOnly === !writeDefault(), "默认写入设置已变化，请刷新后再确认");
       tx(() => {
         run("INSERT OR REPLACE INTO drive_schedule(id,root,active,report) VALUES(1,?,1,NULL)", root);
         audit(actor, "drive-start", { scope });
@@ -314,6 +348,7 @@ export function driveAutomation({
   return {
     present,
     control,
+    writeDefault,
     close() {
       closed = true;
       clearInterval(timer);

@@ -37,10 +37,11 @@ type Entry = {
   at?: number;
   report?: Result;
 };
-type State = { running: boolean; progress?: { done: number; total: number }; error?: string; rows?: Entry[] };
+type State = { running: boolean; writeDefault?: boolean; progress?: { done: number; total: number }; error?: string; rows?: Entry[] };
 const phase: Record<string, string> = { applying: "出愿中", progress: "进行中", paused: "暂停中" };
 const valid = (r: Entry) => !!r.report && !r.report.error;
 const blocked = (r: Entry) => r.enabled && r.report?.editable === false;
+const waiting = (r: Entry) => r.enabled && r.mail === "未绑定";
 const needs = (r: Entry) =>
   !valid(r) || !!r.report?.flags?.length || r.issue || r.mail === "异常" || blocked(r);
 const empty = (r: Entry) => valid(r) && !r.report?.entered;
@@ -52,6 +53,7 @@ const filters: Record<string, (r: Entry) => boolean> = {
   空表: empty,
   只读: (r) => r.report?.editable === false,
   邮箱未绑定: (r) => r.mail === "未绑定",
+  写入已开启待绑邮箱: waiting,
   已有回信: (r) => !!r.report?.replies,
   已去重: (r) => !!r.report?.duplicates,
   含预留行: (r) => !!r.report?.reserved,
@@ -111,7 +113,7 @@ function ReviewList({ rows }: { rows: Entry[] }) {
     </>
   );
 }
-function StudentRow({ r }: { r: Entry }) {
+function StudentRow({ r, writeDefault }: { r: Entry; writeDefault?: boolean }) {
   const [expanded, toggle] = useState(false);
   const a = valid(r) ? r.report : undefined;
   const structure = !r.file
@@ -141,7 +143,9 @@ function StudentRow({ r }: { r: Entry }) {
         <span>
           {r.mail}
           <small className={blocked(r) ? "mr-blocked" : ""}>
-            {blocked(r) ? "写入受限" : r.issue ? "同步异常" : r.enabled ? "开关已开启" : "未启用写入"}
+            {!r.file && writeDefault ? "默认开启，待关联" :
+              blocked(r) ? "写入受限" : r.issue ? "同步异常" : waiting(r) ? "已开启，待绑邮箱" :
+              r.enabled ? "开关已开启" : "未启用写入"}
           </small>
         </span>
         <span>{a?.schools ?? "—"}</span>
@@ -322,8 +326,10 @@ export function MailReadiness({ back }: { back: () => void }) {
             <span>可编辑 {time ? count((r) => r.report?.editable === true) : "待查"}</span>
             <span>已启用邮箱 {count((r) => r.mail === "已启用")}</span>
             <span>写入开关已开 {count((r) => r.enabled)}</span>
+            <span>其中待绑定邮箱 {count(waiting)}</span>
             <span>检查失败 {count((r) => !!r.report?.error)}</span>
           </div>
+          {state.writeDefault && <small>新申请默认开启自动写入。系统关联原表后计入开关数量，邮箱同步成功并通过原表复核后开始写入。</small>}
           <ReviewList rows={rows} />
           {passed.some((r) => !r.report?.handled) && <small>部分数据按旧规则统计，请重新检查原表。</small>}
           {passed.some((r) => r.report?.handled?.length) && (
@@ -394,7 +400,7 @@ export function MailReadiness({ back }: { back: () => void }) {
               )}
             </div>
             {show.map((r) => (
-              <StudentRow r={r} key={r.service} />
+              <StudentRow r={r} writeDefault={state.writeDefault} key={r.service} />
             ))}
             {!show.length && <small>暂无符合条件的申请。</small>}
           </div>

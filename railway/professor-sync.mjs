@@ -226,13 +226,24 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     let headers;
     const getHeaders = () => (headers ??= auth(drive.account));
     try {
-      for (const t of all("SELECT * FROM professor_targets WHERE enabled=1 ORDER BY checked LIMIT 30")) {
+      // A pre-enabled workbook without a mailbox must not consume a worker slot.
+      const eligible = `FROM professor_targets t LEFT JOIN drive_holds h ON h.service=t.service
+        WHERE t.enabled=1 AND EXISTS (SELECT 1 FROM boxes b WHERE b.student=t.student
+          AND b.enabled=1 AND (h.service IS NULL OR (b.last IS NOT NULL AND b.failedAt IS NULL)))`;
+      for (const t of all("SELECT t.*,h.service AS pending " + eligible + " ORDER BY t.checked,t.service LIMIT 30")) {
         if (closed) return;
         let issue = null;
         try {
           t.title = await validate(t);
           check(t.title, "申请服务无效，已停止处理");
           if (closed) return;
+          if (t.pending) {
+            const active = () => !closed && !!one("SELECT 1 " + eligible +
+              " AND t.service=? AND t.student=? AND t.file=?", t.service, t.student, t.file);
+            if (!active()) continue;
+            await matches.activate(t, active);
+            if (!active() || one("SELECT 1 FROM drive_holds WHERE service=?", t.service)) continue;
+          }
           const people = all(
             "SELECT c.* FROM contacts c WHERE c.student=? AND c.service=? AND EXISTS " +
               "(SELECT 1 FROM links l JOIN messages m ON m.id=l.msg WHERE l.contact=c.id AND m.kind='sent' AND m.service=c.service)",
@@ -284,7 +295,8 @@ export function professorSync(store, validate, env = process.env, adapters = {})
           issue = safeIssue(e);
         }
         if (!closed)
-          run("UPDATE professor_targets SET issue=?,checked=? WHERE service=?", issue, Date.now(), t.service);
+          run("UPDATE professor_targets SET issue=?,checked=? WHERE enabled=1 AND service=? AND student=? AND file=?",
+            issue, Date.now(), t.service, t.student, t.file);
       }
     } catch {
       if (!closed) console.warn("Professor synchronization unavailable");
@@ -293,6 +305,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     }
   }
   function settings(student, ids) {
+    const box = one("SELECT MAX(enabled) AS active, COUNT(*) AS total FROM boxes WHERE student=?", student);
     return all("SELECT * FROM professor_targets WHERE student=?", student)
       .filter((t) => ids.includes(t.service))
       .map((t) => {
@@ -303,7 +316,8 @@ export function professorSync(store, validate, env = process.env, adapters = {})
           student,
           t.service,
         );
-        const driveOnly=!!one("SELECT 1 FROM drive_holds WHERE service=? AND file=?",t.service,t.file);
+        const pending = !!one("SELECT 1 FROM drive_holds WHERE service=? AND file=?",t.service,t.file);
+        const driveOnly = pending && !t.enabled;
         return {
           service: t.service,
           enabled: !!t.enabled,
@@ -315,11 +329,13 @@ export function professorSync(store, validate, env = process.env, adapters = {})
           written: totals.written,
           status: !t.enabled
             ? driveOnly ? "仅绑定工作簿" : "已暂停"
+            : !box.active
+              ? box.total ? "自动写入已开启，邮箱已暂停" : "自动写入已开启，等待绑定邮箱"
             : !credential.key
               ? "等待 OpenAI 授权"
               : t.issue ||
                 totals.issue ||
-                (!drive.account ? "等待 Google Drive 授权" : !t.checked ? "等待处理" : "已启用"),
+                (!drive.account ? "等待 Google Drive 授权" : pending ? "自动写入已开启，等待邮箱同步和原表复核" : !t.checked ? "等待处理" : "已启用"),
         };
       });
   }
@@ -344,13 +360,12 @@ export function professorSync(store, validate, env = process.env, adapters = {})
       throw new Error("Excel 绑定前请先检查文件并确认归属");
     } else {
       check(t?.student === student && ["pause", "resume", "retry"].includes(action), "申请服务绑定无效");
-      if (one("SELECT 1 FROM drive_holds WHERE service=?",service)) {
-        check(action==="resume" && one("SELECT 1 FROM boxes WHERE student=? AND enabled=1",student),"Excel 仅关联中，请先授权学生邮箱，再启用提取与写入");
-        tx(()=>{
-          run("DELETE FROM drive_holds WHERE service=?",service);
-          run("UPDATE professor_targets SET enabled=1 WHERE service=?",service);
-        });
-      } else run("UPDATE professor_targets SET enabled=? WHERE service=?", +(action !== "pause"), service);
+      if (action === "retry") check(t.enabled, "Excel 写入已暂停，请先恢复");
+      else tx(() => {
+        run("UPDATE drive_holds SET optout=? WHERE service=? AND student=? AND file=?",
+          +(action === "pause"), service, student, t.file);
+        run("UPDATE professor_targets SET enabled=? WHERE service=?", +(action === "resume"), service);
+      });
       if (action === "retry") {
         run("DELETE FROM professor_email_exports WHERE issue IS NOT NULL AND contact IN (SELECT id FROM contacts WHERE service=? AND student=?)",service,student);
         run(

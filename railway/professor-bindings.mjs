@@ -43,7 +43,7 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
   });
   async function review(actor, input) {
     const action = input.action;
-    if (["auto-on", "auto-off", "auto-run", "release", "status"].includes(action))
+    if (["auto-on", "auto-off", "auto-run", "write-on", "write-off", "release", "status"].includes(action))
       return auto.control(actor, input);
     requireMatch(["list", "preview", "confirm"].includes(action), "Excel 匹配操作无效");
     const now = Date.now();
@@ -156,42 +156,21 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
         latest.mail === row.mail,
       "申请服务已变更，请重新检查",
     );
-    const driveOnly = input.driveOnly !== false || !latest.mail;
-    requireMatch(driveOnly || !candidate.readonly, "Excel 仅可查看，需单独授权编辑后才能启用同步");
+    const driveOnly = typeof input.driveOnly === "boolean" ? input.driveOnly : !auto.writeDefault();
     tx(() => {
       requireMatch(
         !one("SELECT 1 FROM professor_targets WHERE service=? OR file=?", row.service, file),
         "Excel 或申请服务已绑定",
       );
-      if (driveOnly) return holdBook(store, actor, row, candidate, info.blankTitle, "manual");
-      run(
-        "INSERT INTO professor_targets(service,student,file) VALUES(?,?,?)",
-        row.service,
-        row.student,
-        file,
-      );
-      run(
-        "INSERT INTO professor_confirmations(service,student,file,blank,approved) VALUES(?,?,?,?,?)",
-        row.service,
-        row.student,
-        file,
-        +info.blankTitle,
-        Date.now(),
-      );
-      run(
-        "INSERT INTO audit(actor,at,action,detail) VALUES(?,?,?,?)",
-        actor,
-        Date.now(),
-        "professor-bind",
-        JSON.stringify({ service: row.service, student: row.student, warnings: candidate.issues }),
-      );
+      holdBook(store, actor, row, candidate, info.blankTitle, "manual", !driveOnly, driveOnly && auto.writeDefault());
     });
-    if (!driveOnly) void scan();
+    if (!driveOnly && latest.mail) void scan();
     return { ok: true, driveOnly };
   }
-  review.checkActivation = async (student, service) => {
-    const hold = one("SELECT file FROM drive_holds WHERE student=? AND service=?", student, service);
+  review.activate = async ({ student, service, file }, active) => {
+    const hold = one("SELECT * FROM drive_holds WHERE service=?", service);
     if (!hold) return;
+    requireMatch(hold.student === student && hold.file === file, "Excel 关联信息不一致");
     const current = (await roster()).find((p) => p.student === student && p.service === service);
     requireMatch(current?.mail, "Excel 请先授权在办申请的邮箱");
     const proof = one(
@@ -207,20 +186,22 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
       await authorize(account, fetch, true),
     );
     requireMatch(info.editable === true, "Excel 仅可查看，请先为该表单独授权编辑");
-    requireMatch(
-      proof &&
-        (!info.blankTitle || proof.blank) &&
-        one(
-          "SELECT 1 FROM drive_holds WHERE student=? AND service=? AND file=?",
-          student,
-          service,
-          hold.file,
-        ),
-      "Excel 关联或表头已变化，请重新核对",
-    );
+    if (!active()) return;
+    tx(() => {
+      requireMatch(
+        proof && (!info.blankTitle || proof.blank) &&
+          one("SELECT 1 FROM professor_confirmations WHERE student=? AND service=? AND file=? AND blank=?",
+            student, service, file, proof.blank) &&
+          run("DELETE FROM drive_holds WHERE student=? AND service=? AND file=? AND optout=0",
+            student, service, file).changes === 1,
+        "Excel 关联或表头已变化，请重新核对",
+      );
+      run("INSERT INTO audit(actor,at,action,detail) VALUES('system',?,'professor-activate',?)",
+        Date.now(), JSON.stringify({ service, student, file }));
+    });
   };
   const board = readiness({ store, roster, account, authorize, adapters });
-  review.readiness = board.view;
+  review.readiness = async (...args) => ({ ...await board.view(...args), writeDefault: auto.writeDefault() });
   review.close = () => {
     board.close();
     auto.close();

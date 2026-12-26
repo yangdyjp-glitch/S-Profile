@@ -7,6 +7,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { createMail } from "../railway/mail.mjs";
 import { openStorage } from "../railway/storage.mjs";
 import { mailStore } from "../railway/mail-store.mjs";
+import { professorSync } from "../railway/professor-sync.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "auto-drive-"));
 const storage = await openStorage(dir),
@@ -147,7 +148,9 @@ try {
   const release = { action: "release", student: "s1", service: "a1", file: f.id };
   await api({ ...release, student: "s2" }, 422);
   await api(release, 403, "user");
-  await api({ ...release, action: "resume" }, 422, "admin", "professors");
+  await api({ ...release, action: "resume" }, 200, "admin", "professors");
+  await api(release, 422);
+  await api({ ...release, action: "pause" }, 200, "admin", "professors");
   await api(release);
   await add(11, "子示例", "28年4月", "applying");
   await api(run);
@@ -162,9 +165,44 @@ try {
   const fresh = await api();
   assert.equal(fresh.rows.find((x) => x.student === "s1").state, "review");
   assert.equal(fresh.rows.filter((x) => x.bound).length, 3);
+  assert.equal(fresh.auto.count, 3);
+  const turnOn = { action: "write-on", scope: auto.scope, batch: fresh.auto.batch, confirm: true };
+  await api(turnOn, 403, "user");
+  await api({ ...turnOn, confirm: false }, 422);
+  await api({ ...turnOn, scope: "old" }, 422);
+  await api({ student: "s2", service: "a2", action: "pause" }, 200, "admin", "professors");
+  await api(turnOn, 422);
+  const next = (await api()).auto;
+  assert.equal(next.count, 2);
+  assert((await api({ ...turnOn, batch: next.batch })).writeDefault);
+  const board = () => api(null, 200, "admin", "readiness");
+  assert((await board()).writeDefault);
+  const activeIds = async () => (await board()).rows.filter((r) => r.enabled).map((r) => r.service).sort();
+  assert.deepEqual(await activeIds(), ["a11", "a7"]);
+  assert.match((await api(null, 200, "admin", "list?student=s11")).targets[0].status, /等待绑定邮箱/);
+  await api({ student: "s7", service: "a7", action: "pause" }, 200, "admin", "professors");
+  await api({ student: "s7", service: "a7", action: "retry" }, 422, "admin", "professors");
+  await api({ ...turnOn, action: "write-off" });
+  assert.deepEqual(await activeIds(), ["a11"]);
+  assert.equal((await api()).auto.count, 0);
+  await api({ ...turnOn, batch: (await api()).auto.batch });
+  app.close();
+  app = start();
+  assert((await api()).auto.writeDefault);
+  await add(12, "丑示例");
+  await api(run);
+  assert.equal((await finish()).added, 1);
+  assert.deepEqual(await activeIds(), ["a11", "a12"]);
+  const manual = await add(13, "寅示例");
+  const input = { student: "s13", service: "a13" };
+  const preview = await api({ ...input, action: "preview", url: "https://docs.google.com/spreadsheets/d/" + manual.id + "/edit" });
+  await api({ ...input, action: "confirm", ticket: preview.ticket, confirm: true });
+  assert.deepEqual(await activeIds(), ["a11", "a12", "a13"]);
+  assert((await board()).rows.every((r) => r.mail === "未绑定"));
   app.close();
   app = start("different-000000000000000000");
   assert(!(await api()).auto.active);
+  assert(!(await api()).auto.writeDefault);
   await api(run, 422);
   await api({ action: "auto-off" });
   assert.equal(calls, 0);
@@ -174,11 +212,58 @@ try {
   storage.close();
 }
 const store = mailStore(join(dir, "application-mail.sqlite"), key);
-assert.equal(store.one("SELECT count(*) n FROM professor_targets WHERE enabled=1").n, 0);
-assert.equal(store.one("SELECT count(*) n FROM professor_confirmations").n, 3);
-assert.equal(store.one("SELECT count(*) n FROM audit WHERE action='drive-link'").n, 4);
+assert.equal(store.one("SELECT count(*) n FROM professor_targets WHERE enabled=1").n, 3);
+assert.equal(store.one("SELECT count(*) n FROM professor_confirmations").n, 5);
+assert.equal(store.one("SELECT count(*) n FROM audit WHERE action='drive-link'").n, 6);
 assert.equal(store.one("SELECT count(*) n FROM boxes").n, 0);
+// Waiting links do not compete with students whose mail has arrived.
+for (let i = 0; i < 40; i++)
+  store.run("INSERT INTO professor_targets(service,student,file) VALUES(?,?,?)", "000" + i, "other" + i, "file" + i);
+let inspections = 0, editable = false, exports = 0, valid = true;
+const worker = professorSync(store, async () => valid ? "example.xlsx" : null,
+  { OPENAI_API_KEY: "fake", MAIL_GOOGLE_SERVICE_ACCOUNT: "{}" }, {
+    manual: true,
+    roster: async () => [{ student: "s12", service: "a12", mail: true }],
+    auth: async () => ({}),
+    inspect: async () => { inspections++; return { editable, blankTitle: false }; },
+    ai: async () => {
+      calls++;
+      return { school: "例示大学", faculty: "工学研究科", name: "佐藤 花子" };
+    },
+    write: async (target, item, headers, active) => {
+      assert(await active());
+      assert.equal(target.service, "a12");
+      assert.equal(target.file, "sample-workbook-000000012");
+      assert(target.confirmed);
+      exports++;
+      return { row: 5, hash: "example" };
+    },
+  });
+await worker.scan();
+const box = { student: "s12", id: 1, address: "student@example.invalid", preferred: "a12", created: 0 };
+store.run("INSERT INTO boxes(id,student,preferred,address) VALUES(1,?,?,?)", box.student, box.preferred, box.address);
+const body = ["From: " + box.address, "To: researcher@example.invalid", "Subject: application",
+  "Content-Type: text/plain; charset=utf-8", "", "例示大学大学院 工学研究科\n佐藤 花子 教授\nよろしくお願いします。"];
+await store.ingest(box, "out", "sent", "1", 1, Buffer.from(body.join("\r\n")), Date.now(), ["a12"]);
+assert.equal(store.one("SELECT kind FROM messages WHERE box=1").kind, "sent");
+await worker.scan();
+store.run("UPDATE boxes SET last=1, enabled=0");
+await worker.scan();
+store.run("UPDATE boxes SET enabled=1");
+valid = false;
+await worker.scan();
+assert.deepEqual([inspections, calls, exports], [0, 0, 0]);
+valid = true;
+await worker.scan();
+assert.deepEqual([inspections, calls, exports], [1, 0, 0]);
+assert.match(worker.settings("s12", ["a12"])[0].status, /仅可查看/);
+editable = true;
+await worker.scan();
+await worker.scan();
+assert.deepEqual([inspections, calls, exports], [2, 1, 1]);
+assert.equal(worker.settings("s12", ["a12"])[0].written, 1);
+worker.close();
 store.close();
 console.log(
-  "Drive automation OK: read-only checks, duplicate history, changing versions, isolated scope, disabled writes, cancellation and restart.",
+  "Drive automation OK: matching, admin defaults, pauses, restart, first sync, edit checks and deduplication.",
 );

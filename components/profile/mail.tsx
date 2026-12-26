@@ -522,14 +522,14 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                       )}
                       {!!target.testRows && <small>上次检查发现 {target.testRows} 条测试行。学生邮件保留实际收发记录，邮件准备看板排除测试行。</small>}
                       <small>{target.checked ? "上次检查 " + time(target.checked) : "尚未检查"} · 邮件发送情况{target.confirmed && " · 按文件 ID 关联"}</small>
-                      {target.driveOnly && <small>仅关联原表。授权邮箱后，可启用 OpenAI 提取历史和新增邮件中的教授信息，并将教授资料与回信写入该表。</small>}
+                      {target.driveOnly && <small>仅关联原表。可提前开启写入，邮箱同步成功且原表通过复核后再提取教授信息并写入。</small>}
                       <div className="mail-tools">
                         <a className="btn" target="_blank" rel="noreferrer"
                           href={"https://docs.google.com/spreadsheets/d/" + target.file + "/edit"}>查看工作簿</a>
-                        <button className="btn" disabled={busy || (target.driveOnly && !data.boxes.some(b => b.enabled))} onClick={() => action("professors", {
+                        <button className="btn" disabled={busy} onClick={() => action("professors", {
                           action: target.enabled ? "pause" : "resume", service: target.service,
                         })}>{target.enabled ? "暂停提取与写入" : target.driveOnly ? "启用提取与写入" : "恢复提取与写入"}</button>
-                        {target.enabled && <button className="btn" disabled={busy}
+                        {target.enabled && data.boxes.some(b => b.enabled) && <button className="btn" disabled={busy}
                           onClick={() => action("professors", { action: "retry", service: target.service })}>重新检查</button>}
                       </div>
                     </div>
@@ -601,7 +601,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                       max={tokyoDay(new Date())}
                     />
                   </label>
-                  <small>只读同步收件箱和已发送。历史邮件不提醒。请核对学生和邮箱，授权后即开始同步。</small>
+                  <small>只读同步收件箱和已发送。历史邮件不提醒。请核对学生和邮箱，授权后即开始同步。若已开启自动写入，OpenAI 将从导入的历史邮件和新邮件中提取教授信息，系统会将教授资料与回信写入对应 Excel。</small>
                   <div className="mail-tools">
                     <button className="btn primary" disabled={busy}>
                       保存并同步

@@ -109,7 +109,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     }
     if(op==="drive"){
       if(actor.role !== "admin")fail();
-      if(!get&&!["preview","confirm","auto-on","auto-off","auto-run","release"].includes(input.action))fail("操作无效",422);
+      if(!get&&!["preview","confirm","auto-on","auto-off","auto-run","write-on","write-off","release"].includes(input.action))fail("操作无效",422);
       try{
         return json(await professors.matches(actor.id,get?{action:input.action==="status"?"status":"list"}:input));
       }catch(e){
@@ -236,7 +236,6 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     if (!get && op === "professors") {
       if (actor.role !== "admin" || !valid(input.service)) fail();
       try {
-        if(input.action==="resume") await professors.matches.checkActivation(student,input.service);
         professors.configure(student, input.service, input.action, String(input.url || "").trim());
       } catch (e) {
         fail(/^(Excel|申请服务)/.test(e.message) ? e.message : "请核对申请服务和表格链接", 422);
