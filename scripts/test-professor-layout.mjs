@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import ExcelJS from "exceljs";
+import { parseProgressBook } from "../railway/professor-records.mjs";
+import { reviewNames } from "../railway/professor-names.mjs";
+import { reportTotals } from "../railway/professor-scan.mjs";
+
+const wb = new ExcelJS.Workbook();
+const s = wb.addWorksheet("邮件发送情况");
+s.getCell("A1").value = "邮件发送情况一览";
+s.addRow(["", "学校", "所属学院", "教授姓名", "研究室官网", "教授回信", "备注"]);
+for (let i = 3; i <= 17; i++) {
+  s.addRow(["", "", "工学院", "例示教授", "https://a.example.ac.jp/path", "私人回信", "不应导出"]);
+}
+s.getCell("B3").value = "甲大学";
+s.mergeCells("B3:B5");
+s.getCell("B6").value = "乙大学";
+s.getCell("B8").value = "乙大学";
+s.getCell("B9").value = { formula: "B6", result: "乙大学" };
+s.getRow(11).hidden = true;
+s.getCell("B11").value = "丙大学";
+s.getCell("B13").value = "需要排除大学";
+s.getCell("G13").value = "测试用例";
+s.getCell("B15").value = "邮箱大学@example.com";
+s.getCell("D17").value = "另一教授";
+const bytes = Buffer.from(await wb.xlsx.writeBuffer());
+const original = await parseProgressBook(bytes);
+const preview = await parseProgressBook(bytes, {reviewContext: true});
+assert.deepEqual(original.records, preview.records);
+assert.equal(original.layout, undefined);
+assert.equal(preview.records.find(r => r.row === 4).school, "");
+assert.deepEqual(preview.layout.get(4).merge, [3, 5, "甲大学"]);
+assert.deepEqual(preview.layout.get(7), {above:[6,"乙大学"], below:[8,"乙大学"]});
+assert.equal(preview.layout.get(9).blocked, true);
+assert.equal(preview.layout.get(10), undefined);
+assert.equal(preview.layout.get(11).blocked, true);
+assert.equal(preview.layout.get(12), undefined);
+assert.equal(preview.layout.get(14).above, undefined);
+const records = preview.records.map(r => ({...r, file:"abc", layout: preview.layout.get(r.row)}));
+const out = reviewNames(records, [{id:"other"}, {id:"abc"}]);
+const items = out.groups[0].schools.flatMap(s => s.context);
+assert(items.every(r => r.book === 2 && r.domain === "example.ac.jp"));
+assert.equal(items.find(r => r.row === 14).below, undefined);
+assert(!JSON.stringify(items).match(/abc|@|私人回信|不应导出|需要排除大学|https|path/));
+assert.equal(items.length, out.totals.rows);
+assert.equal(out.totals.groups, 1);
+assert.equal(reportTotals([original, preview], records).missing["教授邮箱"], 2);
+console.log("Read-only layout, boundaries, redaction and file counts passed.");

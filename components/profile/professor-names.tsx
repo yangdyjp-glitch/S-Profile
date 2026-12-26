@@ -10,6 +10,16 @@ const labels = {
   placeholder: "姓名字段异常",
 };
 type Kind = keyof typeof labels;
+type RowContext = {
+  book: number;
+  row: number;
+  faculty: string;
+  domain: string;
+  blocked?: boolean;
+  merge?: [number, number, string];
+  above?: [number, string];
+  below?: [number, string];
+};
 type School = {
   label: string;
   canonical: string;
@@ -19,6 +29,7 @@ type School = {
   labs: number[];
   emails: number[];
   sources: [string, number, number, number][];
+  context?: RowContext[];
 };
 type Group = {
   category: Kind;
@@ -42,6 +53,31 @@ export type NameReviewData = {
 const kinds = Object.keys(labels) as Kind[];
 const key = (value: string) =>
   value.normalize("NFKC").replace(/\s/g, "").toLowerCase();
+const bookNumber = (n: number) => "表 " + String(n).padStart(3, "0");
+function layoutHint(item: RowContext) {
+  if (item.blocked) return "原格需复查";
+  const { merge, above, below } = item;
+  if (merge) return "合并区 " + merge[0] + "–" + merge[1] + " 行 · " + merge[2];
+  return [
+    above && "上方 " + above[0] + " 行 " + above[1],
+    below && "下方 " + below[0] + " 行 " + below[1],
+  ].filter(Boolean).join(" ／ ");
+}
+function exportContext(groups: Group[]) {
+  const rows = groups.flatMap(g => g.schools.flatMap(s =>
+    (s.context || []).map(({book, row, faculty, domain, merge, above, below, blocked}, i) => ({
+      name: g.name, school: s.label, book, row, faculty, domain, merge, above, below, blocked,
+      page: s.sources[i][2],
+    }))
+  ));
+  const url = URL.createObjectURL(new Blob([JSON.stringify({format: 1, groups: groups.length, rows})],
+    {type: "application/json"}));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "教授库_逐行核对_" + groups.length + "组.json";
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
 function evidence(g: Group) {
   return (
     [
@@ -139,6 +175,10 @@ export function NameReview({ data }: { data: NameReviewData }) {
         )),
   );
   const top = frequent(groups);
+  const withLayout = groups.length > 0 && groups.every(g => g.schools.every(
+    s => s.context?.length === s.sources.length && s.context.every((c, i) =>
+      Number.isInteger(c.book) && c.row === s.sources[i][1])
+  ));
   if (!t.groups) return null;
   return (
     <details className="pf-names">
@@ -174,7 +214,7 @@ export function NameReview({ data }: { data: NameReviewData }) {
         ))}
       </div>
       <p>
-        校名对照只处理字形、法人前缀和大学院后缀。不同高校域名建议分开保留，跨校共同线索需查任职史。两者都不能单独判定身份。
+        校名对照只处理字形、法人前缀和大学院后缀。不同域名也可能来自转任或兼任。请核对院系和任职年份后再判断身份。
       </p>
       <small>
         组内相同编号表示同一学术页面路径（L）或非共用邮箱（E）。排除被多个姓名使用的路径、主页及通用索引。仅比较
@@ -208,7 +248,11 @@ export function NameReview({ data }: { data: NameReviewData }) {
         >
           导出核对清单（{groups.length} 组）
         </button>
+        {withLayout && <button className="btn" onClick={() => exportContext(groups)}>
+          导出逐行依据（JSON）
+        </button>}
       </div>
+      {withLayout && <small>表号只在本次扫描内有效。逐行依据包含合并区域和空白校名上下方的学校，不含学生姓名、文件链接、邮箱、回信或备注。邻行仅供核对，不自动填入。</small>}
       <details>
         <summary>常见校名组合 · 当前筛选前 {top.length} 项</summary>
         <ol>
@@ -276,10 +320,11 @@ export function NameReview({ data }: { data: NameReviewData }) {
                                 encodeURIComponent(file)
                               }
                             >
-                              表 {j + 1}.{idx + 1} 第 {row} 行
+                              {s.context?.[idx] ? bookNumber(s.context[idx].book) : "表 " + (j + 1) + "." + (idx + 1)} 第 {row} 行
                             </a>
                             {lab ? " · L" + lab : ""}
                             {mail ? " · E" + mail : ""}
+                            {s.context?.[idx] && layoutHint(s.context[idx]) && " · " + layoutHint(s.context[idx])}
                           </small>
                         ))}
                       </div>

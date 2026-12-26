@@ -82,6 +82,27 @@ function covers(entries, count) {
   return count >= 2 && [...entries.values()].some((set) => set.size === count);
 }
 export function reviewNames(records, files, previous) {
+  const books = new Map(files.map((file, i) => [file.id, i + 1]));
+  // Only institutional labels may be copied from adjacent cells. No raw links,
+  // student information, message text, mail addresses or original file IDs.
+  const institution = (v) => {
+    const s = printable(v, 64);
+    return /大学|大學|研究所|大学校|工大$/.test(s) ? s : "";
+  };
+  function context(row) {
+    const { merge, above, below, blocked } = row.layout || {};
+    const item = {
+      book: books.get(row.file),
+      row: row.row,
+      faculty: printable(row.faculty),
+      domain: row.domain || "",
+    };
+    if (blocked) return { ...item, blocked: true };
+    if (merge && institution(merge[2])) item.merge = [merge[0],merge[1],institution(merge[2])];
+    if (above && institution(above[1])) item.above = [above[0],institution(above[1])];
+    if (below && institution(below[1])) item.below = [below[0],institution(below[1])];
+    return item;
+  }
   const grouped = new Map(),
     urlUsers = new Map(),
     emailUsers = new Map();
@@ -211,6 +232,7 @@ export function reviewNames(records, files, previous) {
         faculties: uniq(items.map((r) => printable(r.faculty))),
         domains: uniq(items.map((r) => r.domain)),
         labs: uniq(items.map((r) => urlIds.get(r.url))),
+        context: items.map(context),
         emails: uniq(items.map((r) => mailIds.get(r.email))),
         sources: items.map((r) => [
           r.file,

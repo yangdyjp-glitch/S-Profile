@@ -205,7 +205,9 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         if (importing && old?.version && old.version === f.version && service && !old.issue)
           return { report: { ...report, ...old.counts, unchanged: true } };
         try {
-          const book = await parseProgressBook(await (adapters.read || readProgressBook)(f, headers));
+          const book = await parseProgressBook(await (adapters.read || readProgressBook)(f, headers), {
+            reviewContext: !importing,
+          });
           const rows = book.records;
           const counts = {
             rows: rows.length,
@@ -220,6 +222,7 @@ export function scanner(db, store, env = process.env, adapters = {}) {
             records.push({
               file: f.id,
               row: s.row,
+              layout: book.layout?.get(s.row),
               faculty: s.faculty,
               name: s.name,
               school: s.school,

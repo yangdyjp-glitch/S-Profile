@@ -199,7 +199,7 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
             有效行数包含重复教授。
           </p>
           <p>
-            缺列情况　
+            缺列工作簿数量（按文件统计）　
             {Object.entries(total.missing)
               .map(([k, v]) => k + " " + v + " 份")
               .join(" · ") || "无"}

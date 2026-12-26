@@ -113,7 +113,61 @@ function history(reply, note, retirement) {
   return { contacted: sent || replied, replied, last, restriction };
 }
 
-export async function parseProgressBook(buffer) {
+// Only the preview needs layout evidence. Never propagate a value into records.
+function schoolLayout(sheet, column, records) {
+  const range = new RegExp("^" + column + "(\\d+):" + column + "(\\d+)$");
+  const spans = [];
+  for (const ref of sheet.merges) {
+    const parts = range.exec(ref);
+    if (!parts) continue;
+    const lo = Number(parts[1]), hi = Number(parts[2]);
+    if (lo >= 3 && hi > lo && hi <= 1048576) spans.push({lo, hi});
+  }
+  spans.sort((a, b) => a.lo - b.lo);
+  const byNumber = new Map(records.map(r => [r.row, r]));
+  const blocked = (n) => {
+    const row = sheet.rows.get(n);
+    return !row || row.hidden || !!row.cells[column]?.formula;
+  };
+  const layout = new Map();
+  let index = 0, current, end = 0;
+  for (const n of [...byNumber.keys()].sort((a, b) => a - b)) {
+    while (index < spans.length && spans[index].lo <= n) {
+      const s = spans[index++];
+      current = s.lo > end ? s : null;
+      end = Math.max(end, s.hi);
+    }
+    if (blocked(n) || (!current && n <= end)) {
+      layout.set(n, {blocked: true});
+      continue;
+    }
+    const item = {};
+    if (current && n <= current.hi) {
+      const {lo,hi} = current;
+      const anchor = sheet.rows.get(lo)?.cells[column]?.value;
+      if (blocked(lo) || !anchor || test.test(String(anchor)) ||
+          (n !== lo && byNumber.get(n).school)) item.blocked = true;
+      else item.merge = [lo, hi, String(anchor)];
+    }
+    if (!byNumber.get(n).school && !item.blocked) {
+      for (const dir of [-1,1]) {
+        // Stop at a gap or an excluded row, never cross a different section.
+        for (let d=1; d<=40; d++) {
+          const pos = n + d*dir, neighbor = byNumber.get(pos);
+          if (!neighbor || blocked(pos)) break;
+          if (neighbor.school) {
+            item[dir < 0 ? "above" : "below"] = [pos,neighbor.school];
+            break;
+          }
+        }
+      }
+    }
+    if (Object.keys(item).length) layout.set(n,item);
+  }
+  return layout;
+}
+
+export async function parseProgressBook(buffer, { reviewContext = false } = {}) {
   const sheet = await openTable(buffer, true);
   const mapping = {};
   for (const [col, c] of Object.entries(sheet.rows.get(2)?.cells || {})) {
@@ -169,7 +223,9 @@ export async function parseProgressBook(buffer) {
       ...flags,
     });
   }
-  return { sheet: sheet.sheetName, records, missing, excluded, invalid };
+  const book = { sheet: sheet.sheetName, records, missing, excluded, invalid };
+  if (reviewContext) book.layout = schoolLayout(sheet, mapping.school, records);
+  return book;
 }
 
 // An address never overrides conflicting names or appointments. A lab URL only
