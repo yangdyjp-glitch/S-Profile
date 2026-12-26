@@ -87,6 +87,8 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
     const matched = matchBooks(rows, files, targets(), { linkOnly: true });
     const file = ticket?.file || fileId(input.url);
     requireMatch(file, "Excel 链接无效，请使用 Google 表格或 Drive 原文件链接");
+    requireMatch(!one("SELECT 1 FROM archive_tasks WHERE file=? AND state NOT IN ('done','linked')", file),
+      "Excel 新生建档尚未完成，请先复核");
     requireMatch(!one("SELECT 1 FROM professor_targets WHERE file=?", file), "Excel 已绑定其他申请服务");
     requireMatch(
       !directory.some(
@@ -201,6 +203,7 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
     });
   };
   const board = readiness({ store, roster, account, authorize, adapters });
+  review.archive = auto.archive;
   review.readiness = async (...args) => ({ ...await board.view(...args), writeDefault: auto.writeDefault() });
   review.close = () => {
     board.close();

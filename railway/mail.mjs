@@ -70,7 +70,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     const [student] = await query("SELECT data FROM students WHERE id=?", target.student);
     const name = student && unpack(student).name?.trim();
     return name ? name + " 进学部工作进程表.xlsx" : null;
-  }, matchOptions.env ?? process.env, { ...matchOptions.adapters, roster, directoryFiles: async () => (await query("SELECT id,data FROM professor_files")).map(r=>({...unpack(r),id:r.id})) });
+  }, matchOptions.env ?? process.env, { ...matchOptions.adapters, roster, archiveQuery: query, directoryFiles: async () => (await query("SELECT id,data FROM professor_files")).map(r=>({...unpack(r),id:r.id})) });
   const sync = synchronizer(
     store,
     directory,
@@ -106,6 +106,15 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       if(actor.role !== "admin")fail();
       if(!get && input.action!=="scan")fail("操作无效",422);
       return json(await professors.matches.readiness(actor.id,!get));
+    }
+    if (op === "archive") {
+      if (actor.role !== "admin") fail();
+      if (get) return json(professors.matches.archive.status(await roster()));
+      try {
+        return json(await professors.matches.archive.control(actor.id, input));
+      } catch (e) {
+        fail(/^建档 /.test(e.message) ? e.message.slice(3) : "建档配置未能完成，请重试", 422);
+      }
     }
     if(op==="drive"){
       if(actor.role !== "admin")fail();

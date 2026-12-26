@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { FolderSearch, RefreshCw } from "lucide-react";
 import { request, useSite } from "./ui";
 import { MailReadiness } from "./mail-readiness";
+import { ArchiveSetup, type ArchiveStatus } from "./archive-setup";
 
 const statuses = { review: "待核对", matched: "可确认", missing: "未找到", bound: "已绑定" };
 const phases: Record<string, string> = { progress: "进行中", paused: "暂停中", applying: "出愿中" };
@@ -45,7 +46,7 @@ type Automatic = {
   progress?: { done: number; total: number };
   report?: { at: number; checked: number; passed: number; added: number; changed: number; error?: string };
 };
-type Directory = { auto?: Automatic; email: string; issue: string; rows: Match[] };
+type Directory = { auto?: Automatic; archive?: ArchiveStatus; email: string; issue: string; rows: Match[] };
 const url = (id: string) => "https://docs.google.com/spreadsheets/d/" + id + "/edit";
 
 export function DriveEntry() {
@@ -370,6 +371,9 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
             ))
           )}
         </section>
+      )}
+      {!student && data?.archive?.available && !busy && (
+        <ArchiveSetup initial={data.archive} writeDefault={!!auto?.writeDefault} />
       )}
       {data?.issue && (
         <div role="alert" className="mail-warning">

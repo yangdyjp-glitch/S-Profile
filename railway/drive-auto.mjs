@@ -1,5 +1,6 @@
 import { digest } from "./professor-ai.mjs";
 import { bindingChecks, matchBooks, periods, validId } from "./professor-match.mjs";
+import { archiveWorker } from "./archive-worker.mjs";
 
 // This exception only applies to an unactivated link. A note mentioning a
 // possible extension, or a date in the future, is not proof of a deferral.
@@ -97,6 +98,11 @@ export function driveAutomation({
   const saved = () => one("SELECT * FROM drive_schedule WHERE id=1");
   const policy = () => one("SELECT active FROM drive_write_policy WHERE root=?", root);
   const writeDefault = () => !!(available && policy()?.active);
+  const archive = archiveWorker({
+    store, root, account, roster, adapters, query: adapters.archiveQuery,
+    available: available && !!adapters.archiveQuery, writeDefault,
+    bind: (row, file) => holdBook(store, "system", row, { file, issues: [] }, false, "auto", true),
+  });
   // Only the first activation can include existing links. Never reset a per-student pause.
   function batch(people) {
     if (!available || policy() || (saved()?.root && saved().root !== root)) return [];
@@ -204,7 +210,7 @@ export function driveAutomation({
       return row;
     });
     const pending = batch(people);
-    return { rows, auto: { ...status(), count: pending.length, batch: digest(pending) } };
+    return { rows, archive: archive.status(people), auto: { ...status(), count: pending.length, batch: digest(pending) } };
   }
 
   async function execute(actor, token) {
@@ -276,6 +282,7 @@ export function driveAutomation({
         report.passed++;
         if (
           reasons.length ||
+          one("SELECT 1 FROM archive_tasks WHERE file=? AND state NOT IN ('done','linked')", c.file) ||
           one("SELECT 1 FROM professor_targets WHERE service=? OR file=?", row.service, c.file)
         )
           continue;
@@ -349,8 +356,10 @@ export function driveAutomation({
     present,
     control,
     writeDefault,
+    archive,
     close() {
       closed = true;
+      archive.close();
       clearInterval(timer);
     },
   };
