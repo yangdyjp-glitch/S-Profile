@@ -165,7 +165,8 @@ export function driveAutomation({
 
   async function execute(actor, token) {
     const stopped = () => closed || generation !== token || !enabled();
-    const headers = await authorize(account, fetch, true);
+    const headers = await authorize(account, fetch, false);
+    let readHeaders;
     const snapshot = async () => {
       const files = await list(headers);
       if (stopped()) return [];
@@ -193,7 +194,8 @@ export function driveAutomation({
           let issue = known?.issue;
           if (issue === undefined || issue === validateError) {
             try {
-              const info = await inspect(book.id, headers);
+              readHeaders ??= authorize(account, fetch, true);
+              const info = await inspect(book.id, headers, fetch, await readHeaders);
               issue =
                 info.title !== book.name || String(info.version) !== book.version
                   ? validateError

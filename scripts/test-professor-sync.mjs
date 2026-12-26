@@ -146,7 +146,12 @@ await assert.rejects(writeContact(target, next, {}, async () => true, mockDrive)
 const approved = { ...target, confirmed: true };
 await writeContact(approved, next, {}, async () => true, mockDrive);
 assert.equal(writes, 2);
-assert.equal((await checkWorkbook(target.file, {}, mockDrive)).blankTitle, false);
+const inspection = await checkWorkbook(target.file, { role:"metadata" }, async (url, params) => {
+  assert(!params.method);
+  assert.equal(params.headers.role, url.includes("alt=media") ? "readonly" : "metadata");
+  return mockDrive(url, params);
+}, { role:"readonly" });
+assert.equal(inspection.blankTitle, false);
 meta.capabilities = { canEdit: false };
 await assert.rejects(writeContact(approved, row, {}, async () => true, mockDrive), /编辑权限/);
 meta.capabilities.canEdit = true;

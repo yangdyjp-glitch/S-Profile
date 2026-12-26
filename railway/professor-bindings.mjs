@@ -79,7 +79,7 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
         return { rows: matchBooks(rows, [], targets()), email: "", issue: "Google Drive 尚未配置服务账号" };
       throw new Error("Google Drive 尚未配置服务账号");
     }
-    const headers = await authorize(account, fetch, true);
+    const headers = await authorize(account, fetch, false);
     const files = await list(headers);
     const directory = (await adapters.directoryFiles?.()) || [];
     if (action === "list") return { ...auto.present(rows, files, directory), email: email || "", issue: "" };
@@ -111,7 +111,7 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
         });
     requireMatch(candidate, "Excel 缺少匹配的学生姓名或目录，请核对原表");
     requireMatch(!candidate.blocked, "Excel 归属冲突或缺少服务账号编辑权限");
-    const info = await inspect(file, headers);
+    const info = await inspect(file, headers, fetch, await authorize(account, fetch, true));
     requireMatch(info.title === candidate.title, "Excel 名称已改变，请重新检查");
     if (info.blankTitle) candidate.issues.push("首行标题为空，已核对邮件页及六列表头");
     const fingerprint = snapshot(row, candidate, info);

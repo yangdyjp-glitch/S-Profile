@@ -70,11 +70,14 @@ const start = (profile = root) =>
     adapters: {
       manual: true,
       auth: async (account, http, readonly) => {
-        authMode &&= readonly === true;
-        return {};
+        return { readonly };
       },
-      list: async () => structuredClone(books),
-      inspect: async (id) => {
+      list: async (headers) => {
+        assert.equal(headers.readonly, false);
+        return structuredClone(books);
+      },
+      inspect: async (id, headers, http, readHeaders) => {
+        authMode &&= !headers.readonly && readHeaders.readonly === true;
         inspectCount++;
         assert(![outside.id, removed.id].includes(id));
         const book = books.find((b) => b.id === id);

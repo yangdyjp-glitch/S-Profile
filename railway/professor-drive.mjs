@@ -38,7 +38,7 @@ export async function driveSession(credentials, http = fetch, readOnly = false) 
 }
 
 // The original is an Office workbook on Drive. Keep the file ID and all other XML parts intact.
-function workbook(target, headers, http) {
+function workbook(target, headers, http, readHeaders = headers) {
   if (!validId(target.file)) throw new Error("Excel 文件标识无效");
   const path = "/drive/v2/files/" + target.file;
   const fileUrl = "https://www.googleapis.com" + path;
@@ -68,13 +68,14 @@ function workbook(target, headers, http) {
   };
   const read = async () =>
     Buffer.from(
-      await (await request(http, fileUrl + "?alt=media&supportsAllDrives=true", { headers })).arrayBuffer(),
+      await (await request(http, fileUrl + "?alt=media&supportsAllDrives=true", { headers: readHeaders })).arrayBuffer(),
     );
   return { path, meta: guarded, read };
 }
 
-export async function checkWorkbook(file, headers, http = fetch) {
-  const { meta, read } = workbook({ file, confirmed: true }, headers, http);
+// Query canEdit with the existing sync scope. Use the read-only token for file contents.
+export async function checkWorkbook(file, headers, http = fetch, readHeaders = headers) {
+  const { meta, read } = workbook({ file, confirmed: true }, headers, http, readHeaders);
   const before = await meta();
   const { blankTitle } = await inspectBook(await read());
   const after = await meta();
