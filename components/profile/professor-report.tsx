@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useSite } from "./ui";
 import { getDirectory, postDirectory } from "./professor-recommend";
+import { NameReview, type NameReviewData } from "./professor-names";
 
 type FileRow = {
   id: string;
@@ -24,6 +25,7 @@ type FileRow = {
   unchanged?: boolean;
 };
 type Run = {
+  nameReview?: NameReviewData;
   id: string;
   mode: string;
   started: number;
@@ -202,6 +204,7 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
               .map(([k, v]) => k + " " + v + " 份")
               .join(" · ") || "无"}
           </p>
+          {run?.nameReview && <NameReview data={run.nameReview} key={run.id} />}
           {run?.unavailable?.map((f) => (
             <p key={f.id} role="alert">
               来源失效 · {f.title}

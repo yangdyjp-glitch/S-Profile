@@ -4,6 +4,7 @@ import { driveCredential } from "./professor-credential.mjs";
 import { driveSession, listProgressBooks, readProgressBook } from "./professor-drive.mjs";
 import { matchBooks } from "./professor-match.mjs";
 import { parseProgressBook, shared } from "./professor-records.mjs";
+import { reviewNames } from "./professor-names.mjs";
 import { change, importBook, snapshot, requireValue } from "./professor-store.mjs";
 
 const safeIssue = (error) =>
@@ -217,6 +218,9 @@ export function scanner(db, store, env = process.env, adapters = {}) {
           };
           for (const s of rows)
             records.push({
+              file: f.id,
+              row: s.row,
+              faculty: s.faculty,
               name: s.name,
               school: s.school,
               lab: s.lab,
@@ -273,6 +277,13 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         );
       }
       batch.totals = reportTotals(batch.files, records);
+      if (!importing) {
+        batch.nameReview = reviewNames(records, batch.files, review?.scope === scope ? review : null);
+        const { counts, totals, baseline } = batch.nameReview;
+        requireValue(totals.groups === batch.totals.sameNameDifferentSchool, "核对范围不一致");
+        // Only aggregate counters may appear in logs, never the names or workbook links.
+        batch.totals.nameReview = { counts, totals, baseline };
+      }
       const coverage = new Map();
       for (const f of batch.files) {
         const student = f.service

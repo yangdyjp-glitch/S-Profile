@@ -247,6 +247,12 @@ try {
   assert.equal(trial.totals.activeEditable, 0);
   assert.equal((await snapshot(db)).people.size, 0);
   assert(!JSON.stringify(trial).includes("回信原文"));
+  assert.equal(trial.nameReview.groups.length, trial.totals.sameNameDifferentSchool);
+  assert.equal(trial.nameReview.groups.length, 1);
+  assert.equal(trial.nameReview.totals.rows, 4);
+  assert(!JSON.stringify(trial.nameReview).includes("@"));
+  assert(!JSON.stringify(trial.totals).includes("田中"));
+  assert(!JSON.stringify(trial.nameReview).includes("私人信息"));
   const first = await scan.start("import", "a", trial.id);
   assert.equal(first.totals.imported, 4);
   const all = async () => directory(await snapshot(db), store);
