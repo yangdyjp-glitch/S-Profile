@@ -44,9 +44,60 @@ const data = await make((s) => {
 const a = await summarizeBook(data);
 assert.deepEqual(
   [a.schools, a.contacts, a.replies, a.tagged, a.excluded, a.tests, a.invalid],
-  [2, 4, 2, 2, 1, 1, 4],
+  [2, 4, 2, 2, 1, 1, 3],
 );
-assert.deepEqual(a.flags.find((f) => f.label === "同校同名").rows, [3, 4]);
+assert.equal(a.hiddenRows, 1);
+assert.equal(a.duplicates, 1);
+assert.deepEqual(a.handled.find((f) => f.label === "同校同名已合并统计").rows, [3, 4]);
+const reviewed = await summarizeBook(
+  await make((s) => {
+    s.addRow(["", "示例大学"]);
+    s.addRow([
+      "",
+      "示例大学",
+      "",
+      "甲一郎／乙二郎",
+      "",
+      "ご連絡ありがとうございます。\n乙 二郎（Example Name）",
+    ]);
+    s.addRow(["", "示例大学", "理学", "乙二郎", "", ""]);
+    s.addRow(["", "示例大学", "理学", "丙三郎", "", "回复", "【TEST】"]);
+    s.addRow(["", "示例大学", "", "戊五郎", "", "内容"]).hidden = true;
+  }, true),
+  true,
+);
+assert.deepEqual(
+  [
+    reviewed.contacts,
+    reviewed.replies,
+    reviewed.signed,
+    reviewed.reserved,
+    reviewed.duplicates,
+    reviewed.tests,
+    reviewed.hiddenRows,
+  ],
+  [1, 1, 1, 1, 1, 1, 1],
+);
+assert.deepEqual(reviewed.flags, []);
+assert(reviewed.blankTitle);
+assert.doesNotMatch(JSON.stringify(reviewed), /甲一郎|乙二郎|Example Name/);
+const conflicts = await summarizeBook(
+  await make((s) => {
+    s.getCell("H2").value = "教授邮箱";
+    s.addRow(["", "示例大学", "理学", "同名人", "", "", "", "first@example.invalid"]);
+    s.addRow(["", "示例大学", "理学", "同名人", "", "", "", "second@example.invalid"]);
+    s.addRow(["", "示例大学", "文科", "同名者"]);
+    s.addRow(["", "示例大学", "理科", "同名者"]);
+    s.addRow(["", "示例大学", "理学", "甲一郎/乙二郎", "", "甲一郎\n乙二郎"]);
+    s.addRow(["", "示例大学", "理学", "甲一郎/乙二郎", "", "返信\n> 甲一郎"]);
+    s.addRow(["", "示例大学", "", "", "", "", "待核对"]);
+  }),
+);
+assert.deepEqual(
+  [conflicts.signed, conflicts.reserved, conflicts.duplicates, conflicts.invalid],
+  [0, 0, 0, 3],
+);
+assert.deepEqual(conflicts.flags.find((f) => f.label.includes("冲突")).rows, [3, 4, 5, 6]);
 assert.doesNotMatch(JSON.stringify(a), /示例大学|人工内容|甲教授|text/);
 const blank = await make(() => {}, true);
 await assert.rejects(summarizeBook(blank), /模板/);
@@ -189,6 +240,10 @@ try {
   assert.deepEqual(reads.sort(), [0, 1, 6].map((i) => books[i].id).sort());
   assert.equal(scanned.rows.filter((r) => r.report?.contacts === 4).length, 2);
   assert.equal(scanned.rows.filter((r) => r.report?.error).length, 1);
+  const view = await api("list?student=s0");
+  assert.equal(view.targets[0].readonlyAt, scanned.rows.find((r) => r.student === "s0").at);
+  assert.equal(view.targets[0].testRows, 1);
+  assert.equal(view.targets[0].enabled, false);
   assert(!scanned.rows.some((r) => r.enabled || r.mail !== "未绑定"));
   assert.doesNotMatch(JSON.stringify(scanned), /sensitive-message|人工内容|甲教授/);
   assert.equal(writes, 0);

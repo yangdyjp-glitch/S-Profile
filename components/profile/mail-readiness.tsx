@@ -19,6 +19,11 @@ type Result = {
   protectedCells: number;
   manualCells: number;
   flags: { label: string; count: number; rows: number[] }[];
+  handled?: Result["flags"];
+  reserved?: number;
+  hiddenRows?: number;
+  duplicates?: number;
+  signed?: number;
 };
 type Entry = {
   name: string;
@@ -37,12 +42,7 @@ const phase: Record<string, string> = { applying: "出愿中", progress: "进行
 const valid = (r: Entry) => !!r.report && !r.report.error;
 const blocked = (r: Entry) => r.enabled && r.report?.editable === false;
 const needs = (r: Entry) =>
-  !valid(r) ||
-  !!r.report?.flags?.length ||
-  !!r.report?.blankTitle ||
-  r.issue ||
-  r.mail === "异常" ||
-  blocked(r);
+  !valid(r) || !!r.report?.flags?.length || r.issue || r.mail === "异常" || blocked(r);
 const empty = (r: Entry) => valid(r) && !r.report?.entered;
 const rate = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(1) + "%" : "—");
 const filters: Record<string, (r: Entry) => boolean> = {
@@ -53,7 +53,9 @@ const filters: Record<string, (r: Entry) => boolean> = {
   只读: (r) => r.report?.editable === false,
   邮箱未绑定: (r) => r.mail === "未绑定",
   已有回信: (r) => !!r.report?.replies,
-  疑似重复: (r) => !!r.report?.flags?.some((v) => v.label === "同校同名"),
+  已去重: (r) => !!r.report?.duplicates,
+  含预留行: (r) => !!r.report?.reserved,
+  含隐藏行: (r) => !!r.report?.hiddenRows,
   含测试行: (r) => !!r.report?.tests,
 };
 function rowLabel(f: Result["flags"][number]) {
@@ -75,7 +77,7 @@ function ReviewList({ rows }: { rows: Entry[] }) {
         <div className="mail-warning" role="status">
           <strong>写入受限 · {holds.map((r) => r.name).join("、")}</strong>
           <div>
-            写入开关已开启，但检查时服务账号只有查看权限。授权前无法更新这些原表。若需恢复写入，请单独核对相应文件的编辑权限。
+            检查时，服务账号只能查看这些工作簿。邮箱同步和提醒独立运行，写回 Excel 需要单独的编辑权限。
           </div>
         </div>
       )}
@@ -120,11 +122,9 @@ function StudentRow({ r }: { r: Entry }) {
         ? "未检查"
         : a.flags.length
           ? "需复核"
-          : a.blankTitle
-            ? "标题空白"
-            : empty(r)
-              ? "空表"
-              : "通过";
+          : empty(r)
+            ? "空表"
+            : "通过";
   return (
     <div className="mr-entry">
       <button className="mr-line" aria-expanded={expanded} onClick={() => toggle(!expanded)}>
@@ -175,7 +175,11 @@ function StudentRow({ r }: { r: Entry }) {
                 回信栏已有内容 {a.protectedCells} 格，其中未以系统回信标记开头 {a.manualCells}{" "}
                 格。可识别的回信编号 {a.tagged} 个。
               </div>
-              {a.blankTitle && <div>首行标题为空，六列表头已核对。</div>}
+              {a.handled?.map((f) => (
+                <div key={f.label}>
+                  {f.label} · {f.count} 处 · {rowLabel(f)}
+                </div>
+              ))}
               {a.flags.map((f) => (
                 <div className="mr-check" key={f.label}>
                   {f.label} · {f.count} 处 · {rowLabel(f)}
@@ -231,8 +235,20 @@ export function MailReadiness({ back }: { back: () => void }) {
   const rows = state?.rows || [],
     count = (fn: (r: Entry) => boolean) => rows.filter(fn).length;
   const passed = rows.filter(valid);
-  const sum = (k: "contacts" | "replies" | "tests" | "tagged" | "manualCells" | "invalid" | "excluded") =>
-    passed.reduce((n, r) => n + r.report![k], 0);
+  const sum = (
+    k:
+      | "contacts"
+      | "replies"
+      | "tests"
+      | "tagged"
+      | "manualCells"
+      | "invalid"
+      | "excluded"
+      | "hiddenRows"
+      | "reserved"
+      | "signed"
+      | "duplicates",
+  ) => passed.reduce((n, r) => n + (r.report![k] ?? 0), 0);
   const contacts = sum("contacts"),
     replies = sum("replies");
   const show = rows.filter(
@@ -309,13 +325,43 @@ export function MailReadiness({ back }: { back: () => void }) {
             <span>检查失败 {count((r) => !!r.report?.error)}</span>
           </div>
           <ReviewList rows={rows} />
+          {passed.some((r) => !r.report?.handled) && <small>部分数据按旧规则统计，请重新检查原表。</small>}
+          {passed.some((r) => r.report?.handled?.length) && (
+            <details className="mr-method mr-list">
+              <summary>
+                已按规则处理 · 隐藏 {sum("hiddenRows")} 行 · 预留 {sum("reserved")} 行 · 去重{" "}
+                {sum("duplicates")} 行 · 署名确认 {sum("signed")} 行
+              </summary>
+              <small>只调整统计，保留原表全部内容。以下项目无需处理。</small>
+              {passed
+                .filter((r) => r.report?.handled?.length)
+                .map((r) => (
+                  <div key={r.service} className="mr-item">
+                    <a
+                      target="_blank"
+                      rel="noreferrer"
+                      href={"https://docs.google.com/spreadsheets/d/" + r.file + "/edit"}
+                    >
+                      {r.name} ↗
+                    </a>
+                    <div>
+                      {r.report?.handled?.map((f) => (
+                        <div key={f.label}>
+                          {f.label} · {f.count} 处 · {rowLabel(f)}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+            </details>
+          )}
           <details className="mr-method">
             <summary>
               统计口径与排除项 · 测试 {sum("tests")} 行 · 异常排除 {sum("invalid")} 行 · 未联系{" "}
               {sum("excluded")} 行
             </summary>
             <small>
-              每份申请按学校和教授姓名去空格、统一全半角后去重。同一教授在不同学生的记录分开计算。空表、测试、明确未联系、隐藏行、公式行、合并行及身份不全的记录不计入分母。按回信栏文本估算有回信人数，排除常见未回复、退信和自动回复标记。该比例只反映表内登记，无法证明邮件已送达或完整还原往来次数。
+              每份申请按学校和姓名去空格、统一全半角后去重。同一教授在不同学生的记录分开计算。所属学院可留空。多人同栏时，只计能由唯一回信署名确认的联系人。仅填学校的预留行、测试、明确未联系、隐藏行、公式行、合并行和身份不全的记录不计入分母。按回信栏文本估算有回信人数，排除常见未回复、退信和自动回复标记。该比例只反映表内登记，无法证明邮件已送达或完整还原往来次数。
             </small>
             <small>
               回信栏已有 {sum("manualCells")} 格非系统标记内容，保留原文供核对。可识别的系统回信编号{" "}

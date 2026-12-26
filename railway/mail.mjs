@@ -223,7 +223,13 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
         ids,
         manager,
         contacts: contacts.map((c) => ({ ...c, ...professors.details(c) })),
-        targets: actor.role === "admin" ? professors.settings(student, ids) : undefined,
+        targets: actor.role === "admin" ? professors.settings(student, ids).map(target => {
+          const latest = one("SELECT at,report FROM mail_readiness WHERE service=? AND student=? AND file=?",
+            target.service, student, target.file);
+          if (!latest) return target;
+          const info = JSON.parse(latest.report);
+          return { ...target, readonlyAt: info.editable === false ? latest.at : null, testRows: info.tests || 0 };
+        }) : undefined,
         rows: rows.map((m) => ({ ...m, links: byMessage.get(m.id) || [] })),
       });
     }

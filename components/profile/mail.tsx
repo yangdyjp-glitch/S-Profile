@@ -64,6 +64,8 @@ type Box = {
   sentFolder: string;
 };
 type SyncTarget = {
+  readonlyAt?: number | null;
+  testRows?: number;
   confirmed?: boolean;
   driveOnly?: boolean;
   service: string; file: string; enabled: boolean; checked: number | null;
@@ -467,7 +469,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                         : b.issue
                           ? "同步异常"
                           : b.last
-                            ? "同步正常"
+                            ? "邮箱同步正常"
                             : "等待首次同步"}
                   </b>
                   <small>
@@ -512,7 +514,13 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                   {data.targets.map((target) => (
                     <div key={target.service} className="mail-block">
                       <span>{label(target.service)}</span>
-                      <strong>{target.status} · 已提取 {target.extracted} 位 · 已同步 {target.written} 位</strong>
+                      <strong>{target.status} · 已提取 {target.extracted} 位 · 已写入过 {target.written} 位</strong>
+                      {target.enabled && !!target.readonlyAt && (
+                        <div role="status" className="mail-warning">
+                          Excel 写入受限。{time(target.readonlyAt)}（日本时间）检查时，服务账号只有查看权限。邮箱同步和提醒不受此权限影响，新增记录暂时无法写回原表。
+                        </div>
+                      )}
+                      {!!target.testRows && <small>上次检查发现 {target.testRows} 条测试行。学生邮件保留实际收发记录，邮件准备看板排除测试行。</small>}
                       <small>{target.checked ? "上次检查 " + time(target.checked) : "尚未检查"} · 邮件发送情况{target.confirmed && " · 按文件 ID 关联"}</small>
                       {target.driveOnly && <small>仅关联原表。授权邮箱后，可启用 OpenAI 提取历史和新增邮件中的教授信息，并将教授资料与回信写入该表。</small>}
                       <div className="mail-tools">
