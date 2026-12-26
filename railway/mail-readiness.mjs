@@ -111,7 +111,7 @@ export async function summarizeBook(bytes, allowBlankTitle = false) {
     flags: [...flags].map(([label, ns]) => ({
       label,
       count: ns.size,
-      rows: [...ns].sort((a, b) => a - b).slice(0, 10),
+      rows: [...ns].sort((a, b) => a - b).slice(0, 500),
     })),
   };
 }

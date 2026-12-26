@@ -110,6 +110,32 @@
 .mr-check {
   color: var(--yellow-ink);
 }
+.mr-board .mr-blocked {
+  color: #a42838;
+  font-weight: 600;
+}
+.mr-list {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+.mr-item {
+  display: grid;
+  grid-template-columns: minmax(72px, 20%) 1fr;
+  gap: 10px;
+  margin-top: 9px;
+  padding-top: 9px;
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+  line-height: 1.65;
+}
+.mr-item a {
+  color: var(--primary);
+  align-self: start;
+}
+.mr-item small {
+  margin: 0;
+}
 @media (max-width: 640px) {
   .mr-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
