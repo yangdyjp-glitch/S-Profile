@@ -1,0 +1,254 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
+import { createMail } from "../railway/mail.mjs";
+import { openStorage } from "../railway/storage.mjs";
+import { mailStore } from "../railway/mail-store.mjs";
+
+const dir = mkdtempSync(join(tmpdir(), "profile-mail-"));
+const secret = randomBytes(48).toString("hex");
+const storage = await openStorage(dir);
+const db = storage.DB;
+const write = (sql, ...args) =>
+  db
+    .prepare(sql)
+    .bind(...args)
+    .run();
+const admin = { id: "A", role: "admin", name: "主管" },
+  teacher = { id: "T", role: "user", name: "甲" },
+  other = { id: "O", role: "user", name: "乙" };
+for (const a of [admin, teacher, other]) {
+  await write(
+    'INSERT INTO "user"(id,name,email,created_at,updated_at,banned) VALUES(?,?,?,0,0,0)',
+    a.id,
+    a.name,
+    a.id + "@test.invalid",
+  );
+  await write(
+    "INSERT INTO catalogs(id,data,version,updated_at,kind,name_key) VALUES(?,?,1,'','teacher',?)",
+    a.id,
+    JSON.stringify({ name: a.name }),
+    a.id,
+  );
+}
+for (const s of ["s1", "s2"])
+  await write("INSERT INTO students VALUES(?,?,1,'',?)", s, JSON.stringify({ name: s }), s);
+const sv = (id, student, who, serviceType = "application") =>
+  write(
+    "INSERT INTO services(id,data,version,updated_at,student_id) VALUES(?,?,1,'',?)",
+    id,
+    JSON.stringify({ teacher: who, serviceType }),
+    student,
+  );
+await sv("a", "s1", "T");
+await sv("b", "s1", "O");
+await sv("c", "s2", "O");
+await sv("d", "s2", "T", "teaching");
+const before = await db.prepare("select * from services order by id").all();
+const address = "example@163.com",
+  prof = "yamada@test.invalid",
+  second = "sato@test.invalid";
+const out = (id, to, body) =>
+  Buffer.from(
+    [
+      "From: " + address,
+      "To: " + to,
+      "Cc: office@test.invalid",
+      "Subject: Application " + id,
+      "Message-ID: <" + id + "@test.invalid>",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      body,
+    ].join("\r\n"),
+  );
+const incoming = (id, from, subject = "Re: Application", extra = "") =>
+  Buffer.from(
+    [
+      "From: " + from,
+      "To: " + address,
+      "Subject: " + subject,
+      "In-Reply-To: <1@test.invalid>",
+      "Message-ID: <in" + id + "@test.invalid>",
+      extra + "MIME-Version: 1.0",
+      "Content-Type: multipart/mixed; boundary=abc",
+      "",
+      "--abc",
+      "Content-Type: text/plain",
+      "",
+      "Received",
+      "--abc",
+      "Content-Type: text/plain; name=test.txt",
+      "Content-Disposition: attachment; filename=test.txt",
+      "",
+      "example",
+      "--abc--",
+      "",
+    ].join("\r\n"),
+  );
+const sent = [
+  out(1, prof, "東京大学大学院 情報理工学系研究科\n山田 太郎 教授\n突然のご連絡"),
+  out(2, prof, "follow up"),
+  out(3, "office@test.invalid", "事務局 御中"),
+  out(4, prof + ", " + second, "山田先生、佐藤先生"),
+];
+const inbox = [
+  incoming(0, prof),
+  incoming(1, prof),
+  incoming(2, second),
+  incoming(3, prof, "Automatic reply"),
+  incoming(4, "mailer-daemon@test.invalid", "Undelivered"),
+  incoming(5, "office@test.invalid"),
+];
+let fail = false,
+  epoch = 1;
+const fake = (user, pass) => {
+  assert.equal(pass, "secretTest");
+  let folder;
+  return {
+    async connect() {
+      if (fail) throw Error("offline");
+    },
+    close() {},
+    async list() {
+      return [{ path: "已发送", name: "已发送" }];
+    },
+    async mailboxOpen(path, opts) {
+      assert.equal(opts.readOnly, true);
+      folder = path === "INBOX" ? inbox : sent;
+      return { uidValidity: epoch, uidNext: folder.length + 1, exists: folder.length };
+    },
+    async search() {
+      return folder.map((_, i) => i + 1);
+    },
+    async fetchOne(uid) {
+      if (folder === inbox && uid === "9")
+        return {
+          internalDate: new Date(Date.now() + 1000),
+          size: 30 * 1024 * 1024,
+          headers: Buffer.from(
+            "Subject: Large file\\r\\nFrom: large@test.invalid\\r\\nMessage-ID: <large@test>\\r\\n\\r\\n".replaceAll(
+              "\\r\\n",
+              "\r\n",
+            ),
+          ),
+        };
+      return {
+        internalDate: new Date(Date.now() + (uid === "1" ? -50000 : 1000)),
+        size: folder[uid - 1].length,
+        source: folder[uid - 1],
+      };
+    },
+  };
+};
+let app = createMail(dir, secret, db, fake);
+async function api(op, actor = admin, student = "s1", input, status = 200) {
+  const req = new Request(
+    "https://example.invalid/api/mail/" + op + (op.includes("?") ? "&" : "?") + "student=" + student,
+    { method: input ? "POST" : "GET" },
+  );
+  const resp = await app.handle(req, actor, async () => ({ ...input, student }));
+  if (resp.status !== status) assert.fail(op + " " + resp.status + " " + (await resp.text()));
+  return resp.headers.get("content-type").includes("json") ? resp.json() : resp.text();
+}
+const bind = { address, token: "secretTest", since: "2026-01-01", preferred: "a" };
+await api("bind", teacher, "s1", bind, 403);
+const { id: box } = await api("bind", admin, "s1", bind);
+await api("bind", admin, "s2", { ...bind, preferred: "c" }, 409);
+async function refresh() {
+  await api("sync", admin, "s1", { box });
+  for (let i = 0; i < 100; i++) {
+    await wait(15);
+    const list = await api("list");
+    if (!list.boxes[0].busy) return list;
+  }
+  assert.fail("sync timed out");
+}
+let data = await refresh();
+assert.equal(data.boxes[0].issue, null);
+assert.equal(data.rows.length, 10);
+assert.equal(data.contacts.length, 1);
+const who = data.contacts[0];
+assert.deepEqual(
+  [who.name, who.school, who.faculty, who.sent, who.replies, who.failures],
+  ["山田 太郎", "東京大学", "情報理工学系研究科", 2, 2, 1],
+);
+assert.equal((await api("summary", teacher)).unread, 5);
+assert.equal((await api("summary", other)).unread, 0);
+assert.equal((await api("list", other)).rows.length, 0);
+const msg = data.rows.find((m) => m.kind === "reply" && m.unread);
+await api("open", other, "s1", { id: msg.id }, 403);
+await api("file?id=" + msg.id + "&part=0", other, "s1", null, 403);
+assert.equal((await api("open", teacher, "s1", { id: msg.id })).body.trim(), "Received");
+assert.equal((await api("file?id=" + msg.id + "&part=0", teacher)).trim(), "example");
+assert.equal((await api("summary", teacher)).unread, 4);
+assert.equal((await api("summary")).unread, 5);
+const multi = data.rows.find((m) => m.subject === "Application 4");
+await api("assign", admin, "s1", {
+  id: multi.id,
+  service: "a",
+  kind: "sent",
+  people: [
+    { address: prof, name: "修订" },
+    { address: second, name: "佐藤" },
+  ],
+});
+const changed = data.rows.find((m) => m.sender === second);
+await api("assign", teacher, "s1", { id: changed.id, service: "a", kind: "reply", contact: who.id });
+await api("assign", teacher, "s1", { id: changed.id, service: "b", kind: "reply", contact: who.id }, 422);
+epoch++;
+data = await refresh();
+assert.equal(data.rows.length, 10);
+assert.equal(data.contacts.length, 2);
+assert.equal(data.rows.filter((m) => m.kind === "sent").length, 3);
+assert.equal(data.contacts.find((p) => p.id === who.id).replies, 3);
+assert.equal(data.contacts.find((p) => p.id === who.id).name, "修订");
+assert.equal((await api("summary", teacher)).unread, 4);
+fail = true;
+assert.ok((await refresh()).boxes[0].issue);
+inbox.push(incoming(6, prof));
+fail = false;
+assert.equal((await refresh()).rows.length, 11);
+await api("pause", admin, "s1", { box });
+inbox.push(incoming(7, prof));
+assert.equal((await refresh()).rows.length, 11);
+await api("resume", admin, "s1", { box });
+await wait(60);
+assert.equal((await refresh()).rows.length, 12);
+inbox.push(incoming(8, prof), incoming(9, prof));
+data = await refresh();
+assert.equal(data.rows.length, 14);
+assert.ok(data.boxes[0].issue.includes("超大邮件"));
+assert.equal(data.rows.filter((m) => m.partial).length, 1);
+assert.equal(data.rows.filter((m) => m.kind === "reply").length, 6);
+assert.deepEqual(await db.prepare("select * from services order by id").all(), before);
+await write("UPDATE services SET data=? WHERE id='a'", JSON.stringify({ teacher: "O" }));
+await api("open", teacher, "s1", { id: msg.id }, 403);
+assert.equal((await api("list", other)).rows.length, 14);
+app.close();
+const store = mailStore(join(dir, "application-mail.sqlite"), secret);
+assert.ok(!Buffer.from(store.one("SELECT token FROM boxes").token).includes("secretTest"));
+assert.ok(!Buffer.from(store.one("SELECT raw FROM messages").raw).includes("Subject:"));
+const add = (student, addr) =>
+  store.run("INSERT INTO boxes(student,address,created,enabled) VALUES(?,?,0,0)", student, addr).lastInsertRowid;
+for (const [student, addr, ids] of [
+  ["s2", "second@163.com", ["c"]],
+  ["s1", "more@163.com", ["a", "b"]],
+]) {
+  const id = add(student, addr);
+  const raw = Buffer.from(sent[0].toString().replace(address, addr));
+  await store.ingest({ student, address: addr, id }, "out", "Sent", "1", 1, raw, Date.now(), ids);
+}
+assert.equal(store.one("SELECT count(*) n FROM contacts WHERE student='s2'").n, 1);
+assert.equal(store.one("SELECT kind FROM messages ORDER BY id DESC LIMIT 1").kind, "review");
+store.close();
+app = createMail(dir, secret, db, fake);
+await wait(60);
+assert.equal((await api("list")).rows.length, 15);
+app.close();
+storage.close();
+console.log(
+  "Mail integration OK: read-only IMAP, multipart, recipients, threading, corrections, retries, handoff, reboot, isolation",
+);

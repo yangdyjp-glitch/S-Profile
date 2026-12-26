@@ -2,6 +2,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createElement } from 'react'
 import { Density } from "./Density";
+import { MailEntry } from "./mail";
 import { installFilterMenus } from "./filter-menu.js";
 import "./filter-menu.css";
 import {
@@ -510,6 +511,7 @@ export default function Site() {
                     .filter(([p]) => p !== "crm-orders" || canViewCrmOrders).map(([p,label]) =>
                     <button key={p} className={p===page ? "selected" : ""} aria-current={p===page ? "page" : undefined} onClick={()=>go(p)}>{label}</button>)}
                 </nav>
+                {page === "services" && <MailEntry key={user.id} />}
                 <GlobalStudentSearch />
               </div>
             )}

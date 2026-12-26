@@ -141,6 +141,13 @@ export async function api(
       });
     }
     if (!actor) throw new Problem(401, "请先使用内部账号登录");
+    if (section === "mail") {
+      const mail = (env as Cloudflare.Env & {
+        MAIL?: { handle(req: Request, actor: Account, body: () => Promise<Input>): Promise<Response> }
+      }).MAIL;
+      if (!mail) throw new Problem(404, "当前环境未启用邮件同步");
+      return await mail.handle(request, actor, body);
+    }
     if (section === "recycle-bin" && p.length === 1 && method === "GET") {
       requireStudentDeletion(actor);
       const [students, applications, teaching] = await Promise.all([recycleBin(db, actor), deletedApplicationServices(db, actor), deletedTeachingServices(db, actor)]);

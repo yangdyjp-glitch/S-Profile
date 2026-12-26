@@ -1,0 +1,340 @@
+import { join } from "node:path";
+import { mailStore } from "./mail-store.mjs";
+import { synchronizer } from "./mail-sync.mjs";
+import { decode } from "./mail-analysis.mjs";
+
+const fail = (message = "没有邮件访问权限", status = 403) => {
+  throw Object.assign(new Error(message), { publicStatus: status });
+};
+const check = (v, msg = "参数无效") => {
+  if (!v) fail(msg, 422);
+};
+const noStore = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
+const json = (data) => Response.json(data, { headers: noStore });
+const unpack = (row) => JSON.parse(row.data);
+const servicesSQL = `SELECT s.id,s.student_id,s.data FROM services s
+  WHERE NOT EXISTS (SELECT 1 FROM deleted_services d WHERE d.service_id=s.id)
+    AND NOT EXISTS (SELECT 1 FROM deleted_students d WHERE d.student_id=s.student_id)`;
+export function createMail(directory, secret, db, client) {
+  const store = mailStore(join(directory, "application-mail.sqlite"), secret);
+  const { one, all, run, tx } = store;
+  const query = async (q, ...args) =>
+    (
+      await db
+        .prepare(q)
+        .bind(...args)
+        .all()
+    ).results;
+  async function services(students) {
+    if (!students.length) return [];
+    const rows = await query(
+      servicesSQL + " AND s.student_id IN (" + students.map(() => "?").join(",") + ")",
+      ...students,
+    );
+    return rows
+      .map((r) => ({ ...unpack(r), id: r.id, student: r.student_id }))
+      .filter((s) => s.serviceType !== "teaching");
+  }
+  const sync = synchronizer(
+    store,
+    directory,
+    async (student) => (await services([student])).map((s) => s.id),
+    client,
+  );
+  async function scope(actor, student) {
+    const manager = actor.role === "admin" || actor.isAcademicSupervisor === true;
+    const students = student ? [student] : all("SELECT DISTINCT student FROM boxes").map((b) => b.student);
+    const list = await services(students);
+    if (manager || !list.length) return { manager, list };
+    const [members, teachers] = await Promise.all([
+      query('SELECT id,name FROM "user" WHERE coalesce(banned,0)=0 AND name=?', actor.name),
+      query("SELECT id,data FROM catalogs WHERE kind='teacher'"),
+    ]);
+    const own = teachers.filter((r) => unpack(r).name === actor.name && !unpack(r).deleted);
+    const id =
+      actor.name.trim() && members.length === 1 && members[0].id === actor.id && own.length === 1
+        ? own[0].id
+        : null;
+    return { manager, total: list.length, list: list.filter((s) => id && s.teacher === id) };
+  }
+  async function handle(request, actor, body) {
+    const url = new URL(request.url);
+    const op = url.pathname.split("/")[3] || "summary";
+    const get = request.method === "GET";
+    if (!get && request.method !== "POST") fail("不支持的请求", 405);
+    const input = get ? Object.fromEntries(url.searchParams) : await body();
+    const student = String(input.student || "");
+    const { manager, list, total } = await scope(actor, student);
+    const ids = list.map((s) => s.id);
+    const valid = (s) => ids.includes(s);
+    const visible = (m) => (m.service ? valid(m.service) : manager && list.some((s) => s.student === m.student));
+    const audit = (action, data) =>
+      run(
+        "INSERT INTO audit(actor,at,action,detail) VALUES(?,?,?,?)",
+        actor.id,
+        Date.now(),
+        action,
+        JSON.stringify(data),
+      );
+    const brief = `SELECT m.id,b.student,b.address,m.service,m.dir,m.at,m.subject,m.sender,m.recipients,m.kind,m.reason,m.parent,m.notice,m.partial,
+      (m.notice=1 AND v.msg IS NULL) AS unread FROM messages m JOIN boxes b ON b.id=m.box
+      LEFT JOIN views v ON v.msg=m.id AND v.actor=?`;
+    if (get && op === "summary") {
+      if (!ids.length)
+        return json({ allowed: manager && !student, unread: 0, alerts: [], issues: [], problems: 0 });
+      const alerts = all(
+        brief +
+          " WHERE m.notice=1 AND v.msg IS NULL" +
+          (student ? " AND b.student=?" : "") +
+          " ORDER BY m.at DESC",
+        actor.id,
+        ...(student ? [student] : []),
+      ).filter(visible);
+      const issues = all("SELECT student,preferred FROM boxes WHERE enabled=1 AND issue IS NOT NULL").filter((b) =>
+        list.some((s) => s.student === b.student && (manager || s.id === b.preferred)),
+      );
+      return json({
+        allowed: true,
+        unread: alerts.length,
+        problems: issues.length,
+        alerts: alerts.slice(0, 100).map((m) => ({
+          ...m,
+          people: all("SELECT c.name,c.school FROM links l JOIN contacts c ON l.contact=c.id WHERE l.msg=?", m.id),
+        })),
+        issues: [...new Set(issues.map((b) => b.student))],
+      });
+    }
+    if (!student || !ids.length) fail();
+    if (get && op === "list") {
+      const boxes = all(
+        `SELECT id,address,preferred,since,enabled,last,issue,failedAt,sentFolder,
+        (SELECT COUNT(*) FROM messages m WHERE m.box=b.id AND dir='out') AS sent FROM boxes b WHERE student=?`,
+        student,
+      )
+        .filter((b) => manager || valid(b.preferred) || (!b.preferred && total === 1))
+        .map((b) => ({ ...b, busy: sync.busy(b.id) }));
+      const rows = all(brief + " WHERE b.student=? ORDER BY m.at DESC,m.id DESC", actor.id, student).filter(
+        visible,
+      );
+      const contacts = all(
+        `SELECT c.*,COUNT(DISTINCT CASE WHEN m.kind='sent' THEN m.id END) sent,
+        MIN(CASE WHEN m.kind='sent' THEN m.at END) firstSent,MAX(CASE WHEN m.kind='sent' THEN m.at END) lastSent,
+        COUNT(DISTINCT CASE WHEN m.kind='reply' THEN m.id END) replies,
+        MAX(CASE WHEN m.kind='reply' THEN m.at END) lastReply,
+        COUNT(DISTINCT CASE WHEN m.kind='bounce' THEN m.parent END) failures
+        FROM contacts c LEFT JOIN links l ON c.id=l.contact LEFT JOIN messages m ON l.msg=m.id
+        WHERE c.student=? GROUP BY c.id ORDER BY lastSent DESC`,
+        student,
+      ).filter((c) => valid(c.service) && (c.sent || c.replies));
+      const links = all(
+        "SELECT l.* FROM links l JOIN contacts c ON c.id=l.contact WHERE c.student=?",
+        student,
+      ).filter((l) => contacts.some((c) => c.id === l.contact));
+      const byMessage = new Map();
+      for (const l of links) {
+        if (!byMessage.has(l.msg)) byMessage.set(l.msg, []);
+        byMessage.get(l.msg).push(l.contact);
+      }
+      return json({
+        boxes,
+        ids,
+        manager,
+        contacts,
+        rows: rows.map((m) => ({ ...m, links: byMessage.get(m.id) || [] })),
+      });
+    }
+    if (!get && op === "bind") {
+      if (!manager) fail();
+      const address = String(input.address || "")
+          .trim()
+          .toLowerCase(),
+        token = String(input.token || "").trim();
+      check(
+        /^[a-z0-9_.-]{1,64}@163\.com$/.test(address) && /^[!-~]{6,128}$/.test(token),
+        "请输入 163 邮箱和客户端授权码",
+      );
+      check(!input.preferred || valid(input.preferred), "请选择有效申请服务");
+      const since = String(input.since || "");
+      check(
+        /^\d{4}-\d{2}-\d{2}$/.test(since) &&
+          Date.parse(since) >= Date.parse("2000-01-01") &&
+          Date.parse(since) <= Date.now() + 86400000,
+        "请选择历史导入起始日",
+      );
+      const old = one("SELECT * FROM boxes WHERE address=?", address);
+      if (old && old.student !== student) fail("该邮箱已绑定其他学生", 409);
+      if (old && input.box !== old.id) fail("请在现有绑定中更新授权", 409);
+      if (input.box && old?.id !== input.box) fail();
+      const encrypted = store.seal("token:" + address, token);
+      const id = tx(() => {
+        if (old)
+          run(
+            "UPDATE boxes SET token=?,enabled=1,preferred=?,issue=NULL WHERE id=?",
+            encrypted,
+            input.preferred || null,
+            old.id,
+          );
+        const id =
+          old?.id ||
+          run(
+            "INSERT INTO boxes(student,address,token,preferred,since,created) VALUES(?,?,?,?,?,?)",
+            student,
+            address,
+            encrypted,
+            input.preferred || null,
+            since,
+            Date.now(),
+          ).lastInsertRowid;
+        audit("bind", { student, id, service: input.preferred || null });
+        return id;
+      });
+      sync.cancel(id);
+      setTimeout(() => sync.sync(id), 80).unref();
+      return json({ id });
+    }
+    if (!get && ["pause", "resume", "sync"].includes(op)) {
+      if (!manager) fail();
+      const id = Number(input.box);
+      const b = one("SELECT id,enabled FROM boxes WHERE id=? AND student=?", id, student);
+      if (!b) fail();
+      if (op !== "sync") {
+        run("UPDATE boxes SET enabled=? WHERE id=?", +(op === "resume"), id);
+        audit(op, { student, id });
+      }
+      if (op === "pause") sync.cancel(id);
+      else void sync.sync(id);
+      return json({ ok: true });
+    }
+    const id = Number(input.id);
+    const m = one(brief + " WHERE m.id=? AND b.student=?", actor.id, id, student);
+    if (!m || !visible(m)) fail();
+    if ((get && op === "file") || (!get && op === "open")) {
+      const raw = store.read("original:" + m.address, one("SELECT raw FROM messages WHERE id=?", id).raw);
+      const data = await decode(raw);
+      if (get) {
+        if (m.partial) fail("仅保存信头，请到 163 查看原信", 409);
+        const part = String(input.part);
+        const attachment = data.attachments[Number(part)];
+        if (part !== "raw" && !attachment) fail("附件不存在", 404);
+        const name =
+          part === "raw" ? "message.eml" : (attachment.filename || "attachment").replace(/[\x00-\x1f\\/]/g, "_");
+        audit("download", { id, part });
+        return new Response(part === "raw" ? raw : attachment.content, {
+          headers: {
+            ...noStore,
+            "Content-Type": "application/octet-stream",
+            "Content-Security-Policy": "sandbox",
+            "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(name),
+          },
+        });
+      }
+      run("INSERT OR IGNORE INTO views VALUES(?,?,?)", id, actor.id, Date.now());
+      return json({
+        ...m,
+        to: data.to,
+        cc: data.cc,
+        body: data.body,
+        identity: data.identity,
+        attachments: data.attachments.map((a) => ({ name: a.filename || "附件", size: a.size })),
+      });
+    }
+    if (!get && op === "assign") {
+      if (m.partial) fail("仅保存信头，请到 163 核实", 409);
+      const service = input.service;
+      check(valid(service), "请先确认申请服务");
+      const kind = input.kind;
+      check(
+        (m.dir === "out" ? ["sent", "other", "office"] : ["reply", "other", "office", "auto", "bounce"]).includes(
+          kind,
+        ),
+      );
+      if (["bounce", "auto"].includes(m.kind) && kind !== m.kind) fail("自动回复和退信不计入有效回信", 422);
+      if (m.kind === "office" && kind === "reply" && !manager) fail();
+      if (m.kind === kind && ["auto", "bounce"].includes(kind) && m.service === service) return json({ ok: true });
+      tx(() => {
+        const old = all("SELECT contact FROM links WHERE msg=?", id).map((r) => r.contact);
+        const links = new Set();
+        if (kind === "sent") {
+          check(
+            Array.isArray(input.people) && input.people.length > 0 && input.people.length <= 50,
+            "请勾选教授收件人",
+          );
+          for (const p of input.people) {
+            check(JSON.parse(m.recipients).includes(p.address), "只能使用原信收件人");
+            if (p.alias) {
+              const c = one(
+                "SELECT * FROM contacts WHERE id=? AND student=? AND service=?",
+                p.alias,
+                student,
+                service,
+              );
+              check(
+                c &&
+                  one(
+                    "SELECT 1 FROM links l JOIN messages m ON l.msg=m.id WHERE l.contact=? AND m.kind='sent'",
+                    c.id,
+                  ),
+              );
+              links.add(c.id);
+            } else links.add(store.contact(student, service, p.address, p, true).id);
+          }
+        }
+        if (kind === "reply") {
+          const c = one(
+            `SELECT c.id FROM contacts c JOIN links l ON l.contact=c.id JOIN messages m ON m.id=l.msg
+            WHERE c.id=? AND c.student=? AND c.service=? AND m.kind='sent'`,
+            Number(input.contact),
+            student,
+            service,
+          );
+          check(c, "请先选择有发件记录的教授");
+          links.add(c.id);
+        }
+        if (m.dir === "out") {
+          for (const cid of old)
+            if (!links.has(cid)) {
+              const others = one(
+                "SELECT 1 FROM messages m JOIN links l ON l.msg=m.id WHERE l.contact=? AND m.kind='sent' AND m.id<>?",
+                cid,
+                id,
+              );
+              const affected = all(
+                `SELECT m.id FROM messages m JOIN links l ON l.msg=m.id WHERE l.contact=? AND m.dir='in' AND (m.parent=? OR ?=0)`,
+                cid,
+                id,
+                +!!others,
+              );
+              for (const a of affected) {
+                run("DELETE FROM links WHERE msg=?", a.id);
+                run(
+                  "UPDATE messages SET kind=CASE WHEN kind='bounce' THEN kind ELSE 'review' END,reason='原发件已调整，请复核关联',manual=1 WHERE id=?",
+                  a.id,
+                );
+              }
+            }
+        }
+        run("DELETE FROM links WHERE msg=?", id);
+        for (const cid of links) run("INSERT INTO links VALUES(?,?)", id, cid);
+        run("UPDATE messages SET service=?,kind=?,manual=1,reason='教务已确认' WHERE id=?", service, kind, id);
+        audit("assign", { id, before: [m.service, m.kind, old], after: [service, kind, [...links]] });
+      });
+      return json({ ok: true });
+    }
+    fail("邮件操作不存在", 404);
+  }
+  return {
+    async handle(...args) {
+      try {
+        return await handle(...args);
+      } catch (e) {
+        if (e.publicStatus)
+          return Response.json({ message: e.message }, { status: e.publicStatus, headers: noStore });
+        throw e;
+      }
+    },
+    close() {
+      sync.close();
+      store.close();
+    },
+  };
+}

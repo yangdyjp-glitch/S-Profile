@@ -11,6 +11,7 @@ import { openStorage } from "./storage.mjs";
 import { readTyai, oldEntry, TyaiAssertionError } from "./tyai-assertion.mjs";
 import { profileIdentity } from "./tyai-users.mjs";
 import { managementEvents } from "./overview.mjs";
+import { createMail } from "./mail.mjs";
 
 export async function createRailwayApp({ directory, origin, secret, ownerDigest, databaseUrl }) {
   if (!directory || !secret || secret.length < 32) {
@@ -21,7 +22,8 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
     ? Buffer.from(ownerDigest, "hex")
     : null;
   const storage = await openStorage(directory, databaseUrl);
-  const bindings = { DB: storage.DB, BUCKET: storage.BUCKET, BETTER_AUTH_SECRET: secret, CRM_TAIL_SYNC: storage.backend === "postgresql" };
+  const mail = createMail(directory, process.env.SPROFILE_MAIL_KEY || secret, storage.DB);
+  const bindings = { DB: storage.DB, BUCKET: storage.BUCKET, BETTER_AUTH_SECRET: secret, CRM_TAIL_SYNC: storage.backend === "postgresql", MAIL:mail };
   const app = new Hono();
   app.use("*", async (c, next) => {
     if(c.req.path==="/healthz")return next();
@@ -117,7 +119,7 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
     if (asset && /\.(js|css)$/.test(c.req.path)) c.header("Vary", "Accept-Encoding");
   });
   app.use("*", serveStatic({ root: "./dist/railway/client", precompressed: true }));
-  return { app, close: () => storage.close() };
+  return { app, close: () => { mail.close(); return storage.close(); } };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
