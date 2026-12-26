@@ -94,7 +94,7 @@ export function PageHead({
   actions,
   switcher,
 }: {
-  title: string;
+  title: React.ReactNode;
   count?: string;
   scope?: string;
   subtitle?: string;

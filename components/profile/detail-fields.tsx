@@ -10,9 +10,9 @@ import { ProjectNames } from "./project-names";
 import { fieldTone, languageTone, toneStyle } from "./detail-colors";
 import { ApiError, trackFieldAnchor, useSite, type Fact, type FieldAnchor } from "./ui";
 
-type ServiceField = "major" | "projects" | "original" | "targets" | "channel" | "teacher"
+type ServiceField = "major" | "projects" | "original" | "targets" | "channel" | "teacher" | "special" | "notes"
   | "status" | "collection" | "production" | "progress" | "risk" | "publication";
-type Source = { student: Student; field: "location" | "manager" | "language" } | { service: Service; field: ServiceField };
+type Source = { student: Student; field: "name" | "orderMonth" | "location" | "manager" | "language" } | { service: Service; field: ServiceField };
 type EditContent = (dismiss: () => void) => ReactNode;
 type Editor = { anchor: FieldAnchor; label: string; content: EditContent; scope: string; sequence: number };
 
@@ -85,7 +85,8 @@ export function DetailValue(props: Source & { label: string; describedBy?: strin
   const language = props.field === "language" ? languageTone(props.student) : undefined;
 
   function editButton(content: ReactNode, editor: EditContent) {
-    return <button id={id} type="button" className="detail-field-value" aria-label={label}
+    return <button id={id} type="button" className="detail-field-value"
+      aria-label={field === "name" ? String(content) : label} title={"修改" + label}
       data-field-tone={language} style={toneStyle(language)}
       aria-description={typeof content === "string" ? content : undefined}
       aria-describedby={props.describedBy} aria-expanded={expanded} aria-controls={expanded ? id + "-editor" : undefined}
@@ -93,9 +94,14 @@ export function DetailValue(props: Source & { label: string; describedBy?: strin
       {content}
     </button>;
   }
-  if (props.field === "language") {
-    return editButton(languageStatus(props.student),
-      (dismiss) => <StudentEditor old={props.student} field="language" onDismiss={dismiss} />);
+  if (props.field === "name" || props.field === "orderMonth" || props.field === "language") {
+    const { student, field } = props;
+    const value = field === "language" ? languageStatus(student) : student[field] || "待补";
+    return editButton(value, (dismiss) => <StudentEditor old={student} field={field} onDismiss={dismiss} />);
+  }
+  if (service && (field === "special" || field === "notes")) {
+    return editButton(service[field] || "未填写",
+      (dismiss) => <ServiceEditor old={service} field={field} onDismiss={dismiss} />);
   }
   if (service && (field === "major" || field === "projects" || field === "original" || field === "targets")) {
     let content: ReactNode = service.major || "待补";

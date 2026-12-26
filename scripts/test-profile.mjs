@@ -1039,6 +1039,25 @@ async function run() {
   assert.equal(updatedService.version, priorService.version + 1);
   assert.deepEqual(await call(studentPath), updatedStudent);
   assert.deepEqual(await svc(), updatedService);
+  // A field edit only changes its owner, even with multiple services on the same student.
+  const otherService = await call(secondPath);
+  await call(studentPath, "PATCH", { expectedVersion: updatedStudent.version, orderMonth: "2026-13" }, { status: 422 });
+  await call(studentPath, "PATCH", { expectedVersion: updatedStudent.version, orderMonth: "2026-03" });
+  const dated = await call(studentPath);
+  await call(studentPath, "PATCH", { expectedVersion: dated.version, name: "学生字段单独验收" });
+  const renamed = await call(studentPath);
+  assert.equal(renamed.orderMonth, "2026-03");
+  assert.equal(renamed.name, "学生字段单独验收");
+  await editService({ special: "特记第一行\n第二行" });
+  await editService({ notes: "只属于当前申请服务" });
+  const annotated = await svc();
+  assert.equal(annotated.special, "特记第一行\n第二行");
+  assert.equal(annotated.notes, "只属于当前申请服务");
+  await editService({ notes: "" });
+  assert.equal((await svc()).notes, "");
+  assert.equal((await svc()).special, annotated.special);
+  assert.deepEqual(await call(secondPath), otherService);
+  assert.deepEqual(await call(studentPath), renamed);
   const oldChannel = deletedItems.find((c) => c.kind === "channel");
   const deletedNameBook = new ExcelJS.Workbook();
   deletedNameBook.addWorksheet("进行中").addRows([

@@ -11,7 +11,6 @@ import {
   FileClock,
   GraduationCap,
   Pause,
-  Pencil,
   Play,
   Plus,
   Undo2,
@@ -35,8 +34,6 @@ import {
   ActionEditor,
   EntryEditor,
   SchoolEditor,
-  ServiceEditor,
-  StudentEditor,
 } from "./editors";
 import {
   displayField,
@@ -49,7 +46,7 @@ import {
   useSite,
 } from "./ui";
 import { PageHead } from "./workbench";
-import { TeachingDetail, TeachingEditor } from "./teaching";
+import { NewStudentService, TeachingDetail } from "./teaching";
 import { ProjectNames } from "./project-names";
 import { DetailFields, DetailValue, detailControlId, editableFact } from "./detail-fields";
 import { CountedFilterOption } from "./counted-filter-option";
@@ -493,7 +490,7 @@ function ServiceHistoryPanels({ s }: { s: Service }) {
   );
 }
 export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId?: string; legacy: boolean }) {
-  const { w, open, go } = useSite();
+  const { w, go } = useSite();
   const st = w.students.find((student) => student.id === id);
   const choices = useMemo(() => {
     const services = w.services.filter((service) => service.studentId === id);
@@ -531,38 +528,13 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
   return (
     <DetailFields scope={st.id + "/" + (selectedId ?? "")}>
       <PageHead
-        title={st.name}
+        title={<DetailValue student={st} field="name" label="学生姓名" />}
         switcher={switcher}
         count={choices.length + " 份服务"} scope={s ? "申请服务" : "学生档案"}
         actions={
           <>
             <DeleteStudentButton student={st} />
-            <button
-              className="btn"
-              onClick={() => open(
-                "编辑学生资料",
-                selected ? (
-                  <ServiceEditor
-                    old={selected.service}
-                    profile={{ student: st, serviceLabel: choices.length > 1 ? selected.label : undefined }}
-                  />
-                ) : <StudentEditor old={st} />,
-                !!selected,
-              )}
-            >
-              <Pencil size={15} />
-              编辑学生资料
-            </button>
-            <button className="btn" onClick={()=>open("为该生新建授课服务",<TeachingEditor studentId={id}/>)}>新建授课服务</button>
-            <button
-              className="btn primary"
-              onClick={() =>
-                open("为该生新建服务", <ServiceEditor studentId={id} />, true)
-              }
-            >
-              <Plus size={15} />
-              新建申请服务
-            </button>
+            <NewStudentService studentId={id} />
           </>
         }
       />
@@ -572,7 +544,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
           <Facts values={[
             editableFact("所在地", { student: st, field: "location" }),
             editableFact("当前学管", { student: st, field: "manager" }),
-            ["首次签单", st.orderMonth],
+            editableFact("首次签单", { student: st, field: "orderMonth" }),
             ["专业方向", choices.length ? (
               <ul className="archive-majors">
                 {choices.filter(c=>c.service.serviceType!=="teaching").map(({ service, projects }) => (
@@ -648,7 +620,10 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
         </Section>
         {s && (
           <Section title="特记事项与备注">
-            <Facts values={[["特记事项", s.special || "未填写"], ["备注", s.notes || "未填写"]]} />
+            <Facts values={[
+              editableFact("特记事项", { service: s, field: "special" }),
+              editableFact("备注", { service: s, field: "notes" }),
+            ]} />
           </Section>
         )}
         <HistoryPanel studentId={id} serviceId={selectedId} />

@@ -7,10 +7,11 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { courseUnits, durationLabel, roundCourseUnits, serviceLabel, servicePhaseLabel, teachingBalance, tokyoDay, type Lesson, type Service, type Student } from "../../lib/profile/model";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
 import { CrmImportFields, CrmImportSource, useCrmOrderImport } from "./crm-import";
-import { ServiceEditor, StudentEditor } from "./editors";
+import { ServiceEditor } from "./editors";
+import { DetailFields, DetailValue } from "./detail-fields";
 import { Empty, Facts, Field, FormShell, Section, Select, studentPath, Text, useSite, useValues } from "./ui";
 import { PageHead, SearchBox, WorkbenchToolbar } from "./workbench";
-import { Plus } from "lucide-react";
+import { BookOpen, GraduationCap, Plus } from "lucide-react";
 
 function versionSource(s: Service) {
   return [{ path: "services/" + s.id, row: s, key: "expectedVersion" }];
@@ -112,15 +113,32 @@ function LatestLessonSummary({ body = "" }: { body?: string }) {
   </details>;
 }
 
+export function NewStudentService({ studentId }: { studentId: string }) {
+  const { open } = useSite();
+  return (
+    <button type="button" className="btn primary" aria-haspopup="dialog"
+      onClick={event => open("新建服务", (
+        <div className="dialog-body student-service-choices">
+          <button type="button" className="btn" onClick={() => open("新建授课服务", <TeachingEditor studentId={studentId} />)}>
+            <BookOpen size={18} aria-hidden />授课
+          </button>
+          <button type="button" className="btn" onClick={() => open("新建申请服务", <ServiceEditor studentId={studentId} />, true)}>
+            <GraduationCap size={19} aria-hidden />申请
+          </button>
+        </div>
+      ), false, event.currentTarget)}>
+      <Plus size={15} aria-hidden />新建服务
+    </button>
+  );
+}
+
 export function TeachingDetail({ st, s, switcher }: { st: Student; s: Service; switcher: React.ReactNode }) {
   const { w, open } = useSite();
   const siblings = w.services.filter(other => other.studentId === st.id);
   const balance = teachingBalance(s.teaching!), lessons = lessonsOf(s);
-  return <><PageHead title={st.name} switcher={switcher} count={siblings.length + " 份服务"} scope="授课服务" actions={<>
+  return <DetailFields scope={st.id + "/" + s.id}><PageHead title={<DetailValue student={st} field="name" label="学生姓名" />} switcher={switcher} count={siblings.length + " 份服务"} scope="授课服务" actions={<>
     <DeleteStudentButton student={st} />
-    <button className="btn" onClick={() => open("修改学生姓名", <StudentEditor old={st} field="name" />)}>修改姓名</button>
-    <button className="btn" onClick={() => open("新建申请服务", <ServiceEditor studentId={st.id} />, true)}>新建申请服务</button>
-    <button className="btn primary" onClick={() => open("新建授课服务", <TeachingEditor studentId={st.id} />)}>新建授课服务</button>
+    <NewStudentService studentId={st.id} />
   </>} />
   <div className="stack"><Section title="授课服务">
     <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "总课时", balance.total + " 课时" ],
@@ -135,7 +153,7 @@ export function TeachingDetail({ st, s, switcher }: { st: Student; s: Service; s
       <div className="actions end"><button className="row-action edit" onClick={() => open("更正课次",<LessonEditor s={s} lesson={l} />)}>编辑</button>
       <button className="row-action deactivate" onClick={() => open("作废课次",<LessonEditor s={s} lesson={l} voiding />)}>作废</button></div>
     </article>)}</div> : <Empty title="暂无授课总结" />}
-  </Section></div></>;
+  </Section></div></DetailFields>;
 }
 export function TeachingWorkbench() {
   const { w, go, open } = useSite();

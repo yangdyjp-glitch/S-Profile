@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useId, type FormEvent } from "react";
+import { Fragment, useId } from "react";
 import { Plus } from "lucide-react";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
 import { CrmImportFields, CrmImportSource, useCrmOrderImport } from "./crm-import";
@@ -68,11 +68,8 @@ function StudentFields({ b, old, showName = true }: { b: Binder; old?: Student; 
     </div>
   );
 }
-function revealInvalidSection(event: FormEvent<HTMLDetailsElement>) {
-  event.currentTarget.open = true;
-}
 export function StudentEditor({ old, field, onDismiss }: {
-  old?: Student; field?: "name" | "language"; onDismiss?: () => void;
+  old?: Student; field?: "name" | "orderMonth" | "language"; onDismiss?: () => void;
 }) {
   const b = useValues(old || emptyStudent),
     { go } = useSite();
@@ -104,13 +101,14 @@ export function StudentEditor({ old, field, onDismiss }: {
       }}
     >
       {field === "name" && <Text b={b} k="name" required />}
+      {field === "orderMonth" && <Text b={b} k="orderMonth" type="month" required={!old?.missing?.includes("orderMonth")} />}
       {field === "language" && <LanguageFields b={b} />}
       {!field && <StudentFields b={b} old={old} />}
     </FormShell>
   );
 }
 export type ServiceListField = "major" | "projects" | "statusTargets" | "targets";
-export type ServiceEditField = ServiceListField | "original";
+export type ServiceEditField = ServiceListField | "original" | "special" | "notes";
 type ServiceFormKey = keyof typeof emptyService;
 const serviceEditHeadings: Partial<Record<ServiceFormKey, string>> = {
   channel: "合同与目标",
@@ -231,7 +229,6 @@ export function ServiceEditor({
   old,
   studentId,
   order,
-  profile,
   field,
   progressChange,
   initialStatus,
@@ -240,7 +237,6 @@ export function ServiceEditor({
   old?: Service;
   studentId?: string;
   order?: CrmOrder;
-  profile?: { student: Student; serviceLabel?: string };
   field?: ServiceEditField;
   progressChange?: { value: string; dismiss: () => void };
   initialStatus?: string;
@@ -256,8 +252,8 @@ export function ServiceEditor({
     form = useValues(old ? { ...old, progress: progressChange?.value ?? old.progress,
       status: progressChange ? "" : initialStatus ?? old.status } : sourceOrder ? { ...emptyService,
         channel: orderChannel(sourceOrder,w.catalogs), projects: preset ? [preset.id] : [] } : emptyService, draftKey),
-    st = useValues(profile?.student ?? (sourceOrder ? { ...emptyStudent, name: sourceOrder.student_name,
-      orderMonth: sourceOrder.signed_day.slice(0,7) } : emptyStudent), draftKey),
+    st = useValues(sourceOrder ? { ...emptyStudent, name: sourceOrder.student_name,
+      orderMonth: sourceOrder.signed_day.slice(0,7) } : emptyStudent, draftKey),
     mode = useValues({
       mode: archive ? "existing" : "new",
       studentId: archive,
@@ -279,9 +275,6 @@ export function ServiceEditor({
   const values = { ...b.v, targets: b.v.targets.filter(Boolean) };
   const updates = changed(old, values, keys);
   const hasChanges = Object.keys(updates).length > 0;
-  const student = profile?.student;
-  const studentUpdates = student ? changed(student, st.v, Object.keys(emptyStudent)) : {};
-  const studentChanged = Object.keys(studentUpdates).length > 0;
   const statusAction = field === "statusTargets" && old &&
     (old.phase === "paused" ? { action: "resume", label: "恢复服务" } :
       old.phase === "completed" ? { action: "reopen", label: "撤回误结案" } : undefined);
@@ -311,13 +304,10 @@ export function ServiceEditor({
   );
   return (
     <FormShell
-      unchanged={crm.active ? !crm.ready : !!old && !hasChanges && !studentChanged}
+      unchanged={crm.active ? !crm.ready : !!old && !hasChanges}
       successMessage={crm.active ? "申请服务已建立并关联 CRM 订单" : "已保存"}
       onDismiss={onDismiss ?? progressChange?.dismiss}
-      sources={[
-        ...(old ? [{ path: "services/" + old.id, row: old, key: "expectedVersion" }] : []),
-        ...(student ? [{ path: "students/" + student.id, row: student, key: "studentVersion" }] : []),
-      ]}
+      sources={old ? [{ path: "services/" + old.id, row: old, key: "expectedVersion" }] : []}
       submit={old ? "保存修改" : "建立服务"}
       after={(r) => {
         if (!old) go(studentPath(r.studentId, r.id));
@@ -337,13 +327,8 @@ export function ServiceEditor({
             student: st.v, service: values,
           }, key);
         }
-        const studentPatch = student && studentChanged
-          ? { ...studentUpdates, expectedVersion: vs.studentVersion ?? student.version }
-          : undefined;
-        if (student && studentPatch && !hasChanges)
-          return write("students/" + student.id, "PATCH", studentPatch, key);
         return write("services/" + old.id, "PATCH", {
-          ...updates, expectedVersion: vs.expectedVersion ?? old.version, student: studentPatch,
+          ...updates, expectedVersion: vs.expectedVersion ?? old.version,
         }, key);
       }}
     >
@@ -380,18 +365,7 @@ export function ServiceEditor({
           {(!crm.active || crm.order) && (
             <>
               {!old && <h3 className="form-head">本次服务</h3>}
-              {profile ? (
-                <>
-                  <details className="profile-edit-section" open onInvalidCapture={revealInvalidSection}>
-                    <summary>学生资料</summary>
-                    <StudentFields b={st} old={profile.student} />
-                  </details>
-                  <details className="profile-edit-section" open onInvalidCapture={revealInvalidSection}>
-                    <summary>服务进度{profile.serviceLabel && <small>{profile.serviceLabel}</small>}</summary>
-                    {serviceFields}
-                  </details>
-                </>
-              ) : serviceFields}
+              {serviceFields}
               {!old && (
                 <>
                   <h3 className="form-head">建档阶段</h3>

@@ -281,28 +281,6 @@ summary:hover {
 .form-grid > .form-head {
   margin: 0;
 }
-.profile-edit-section + .profile-edit-section {
-  margin-top: 1rem;
-  border-top: 1px solid var(--line);
-}
-.profile-edit-section > summary {
-  padding-block: 0.5rem;
-  color: var(--deep);
-  font-weight: 650;
-  cursor: pointer;
-}
-.profile-edit-section > summary:is(:hover, :focus-visible) {
-  color: var(--primary);
-}
-.profile-edit-section > summary small {
-  margin-inline-start: 0.6rem;
-  color: var(--muted);
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-.profile-edit-section[open] > summary {
-  margin-bottom: 0.6rem;
-}
 .language-fields {
   min-width: 0;
   margin: 0;
@@ -1695,6 +1673,21 @@ select[name="progress"] option {
   padding: 3px 8px;
   border-radius: 5px;
   line-height: 1.55;
+}
+:where(.profile-head-title h1) .detail-field-value {
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.student-service-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.student-service-choices .btn {
+  justify-content: center;
+  min-height: 52px;
 }
 .detail-field-value:is(:hover, :focus-visible),
 .detail-field-choice:has(:focus-visible),
