@@ -17,6 +17,9 @@ type Person = {
   sent: number;
   firstSent: number;
   lastSent: number;
+  info?: { major: string; title: string; labName: string };
+  excelRow?: number;
+  profileIssue?: string;
   lastReply: number;
   replies: number;
   failures: number;
@@ -59,7 +62,11 @@ type Box = {
   sent: number;
   sentFolder: string;
 };
-type List = { ids: string[]; manager: boolean; contacts: Person[]; rows: Letter[]; boxes: Box[] };
+type SyncTarget = {
+  service: string; file: string; enabled: boolean; checked: number | null;
+  status: string; extracted: number; written: number;
+};
+type List = { targets?: SyncTarget[]; ids: string[]; manager: boolean; contacts: Person[]; rows: Letter[]; boxes: Box[] };
 const kinds: Record<string, string> = {
   sent: "教授发件",
   review: "待确认",
@@ -493,6 +500,45 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                   )}
                 </section>
               ))}
+              {data.targets && box === undefined && data.boxes.length > 0 && (
+                <section className="mail-block">
+                  <b>教授信息提取与 Excel 同步</b>
+                  {data.targets.map((target) => (
+                    <div key={target.service} className="mail-block">
+                      <span>{label(target.service)}</span>
+                      <strong>{target.status} · 已提取 {target.extracted} 位 · 已同步 {target.written} 位</strong>
+                      <small>{target.checked ? "上次检查 " + time(target.checked) : "尚未检查"} · 邮件发送情况</small>
+                      <div className="mail-tools">
+                        <a className="btn" target="_blank" rel="noreferrer"
+                          href={"https://docs.google.com/spreadsheets/d/" + target.file + "/edit"}>查看工作簿</a>
+                        <button className="btn" disabled={busy} onClick={() => action("professors", {
+                          action: target.enabled ? "pause" : "resume", service: target.service,
+                        })}>{target.enabled ? "暂停提取与写入" : "恢复提取与写入"}</button>
+                        {target.enabled && <button className="btn" disabled={busy}
+                          onClick={() => action("professors", { action: "retry", service: target.service })}>重新检查</button>}
+                      </div>
+                    </div>
+                  ))}
+                  {data.ids.some((id) => !data.targets?.some((t) => t.service === id)) && (
+                    <details>
+                      <summary>绑定申请服务的 Excel</summary>
+                      <form className="mail-block" onSubmit={(e) => {
+                        e.preventDefault();
+                        void action("professors", { action: "bind", ...Object.fromEntries(new FormData(e.currentTarget)) });
+                      }}>
+                        <label>申请服务<select required name="service">
+                          {data.ids.filter((id) => !data.targets?.some((t) => t.service === id)).map((id) =>
+                            <option key={id} value={id}>{label(id)}</option>)}
+                        </select></label>
+                        <label>Excel 链接<input required name="url" type="url" placeholder="https://docs.google.com/spreadsheets/d/…" /></label>
+                        <small>仅支持“学生姓名 进学部工作进程表.xlsx”中的“邮件发送情况”页。每份服务单独绑定，需先向专用 Google 服务账号开放编辑权限。</small>
+                        <small>启用后，OpenAI 将提取该服务历史及新增邮件中的教授信息。系统会把教授资料、回信正文及署名写入共享表，请核对文件及共享范围。</small>
+                        <button className="btn primary" disabled={busy}>确认绑定并启用</button>
+                      </form>
+                    </details>
+                  )}
+                </section>
+              )}
               {!data.boxes.length && box === undefined && <small>{data.manager ? "尚未绑定邮箱。" : "暂无可见邮箱，请联系主管核对邮箱绑定。"}</small>}
               {data.manager && box === undefined && (
                 <button className="btn primary" onClick={() => edit(null)}>
@@ -599,6 +645,9 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                     {c.address} · {label(c.service)}
                   </small>
                   <small>
+                    {c.info && <>AI 提取 · {[c.info.major, c.info.title, c.info.labName].filter(Boolean).join(" · ") || "教授身份已核对"}
+                      {c.excelRow ? " · Excel 第 " + c.excelRow + " 行" : ""}<br /></>}
+                    {c.profileIssue && <>{c.profileIssue}<br /></>}
                     首次 {time(c.firstSent)}　最近发件 {time(c.lastSent)}　最近回信 {time(c.lastReply)}
                   </small>
                 </button>

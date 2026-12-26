@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { mailStore } from "./mail-store.mjs";
 import { synchronizer } from "./mail-sync.mjs";
+import { professorSync } from "./professor-sync.mjs";
 import { decode } from "./mail-analysis.mjs";
 
 const fail = (message = "没有邮件访问权限", status = 403) => {
@@ -35,6 +36,12 @@ export function createMail(directory, secret, db, client) {
       .map((r) => ({ ...unpack(r), id: r.id, student: r.student_id }))
       .filter((s) => s.serviceType !== "teaching");
   }
+  const professors = professorSync(store, async (target) => {
+    if (!(await services([target.student])).some((s) => s.id === target.service)) return null;
+    const [student] = await query("SELECT data FROM students WHERE id=?", target.student);
+    const name = student && unpack(student).name?.trim();
+    return name ? name + " 进学部工作进程表.xlsx" : null;
+  });
   const sync = synchronizer(
     store,
     directory,
@@ -169,9 +176,20 @@ export function createMail(directory, secret, db, client) {
         boxes,
         ids,
         manager,
-        contacts,
+        contacts: contacts.map((c) => ({ ...c, ...professors.details(c) })),
+        targets: actor.role === "admin" ? professors.settings(student, ids) : undefined,
         rows: rows.map((m) => ({ ...m, links: byMessage.get(m.id) || [] })),
       });
+    }
+    if (!get && op === "professors") {
+      if (actor.role !== "admin" || !valid(input.service)) fail();
+      try {
+        professors.configure(student, input.service, input.action, String(input.url || "").trim());
+      } catch (e) {
+        fail(/^(Excel|申请服务)/.test(e.message) ? e.message : "请核对申请服务和表格链接", 422);
+      }
+      audit("professor-target", { student, service: input.service, action: input.action });
+      return json({ ok: true });
     }
     if (!get && op === "bind") {
       if (!manager) fail();
@@ -353,6 +371,7 @@ export function createMail(directory, secret, db, client) {
     fail("邮件操作不存在", 404);
   }
   return {
+    publicKey: professors.publicKey,
     async handle(...args) {
       try {
         return await handle(...args);
@@ -363,6 +382,7 @@ export function createMail(directory, secret, db, client) {
       }
     },
     close() {
+      professors.close();
       sync.close();
       store.close();
     },

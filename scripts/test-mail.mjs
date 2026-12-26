@@ -168,6 +168,8 @@ async function checkCard(actor, student = "s1") {
   return card;
 }
 assert.deepEqual(await api("card", teacher, "s2"), { allowed: false });
+await api("professors", teacher, "s1", {service:"a",action:"bind",url:"https://docs.google.com/spreadsheets/d/mockfile00000000000000000001/edit"},403);
+await api("professors", admin, "s1", {service:"c",action:"bind",url:"https://docs.google.com/spreadsheets/d/mockfile00000000000000000001/edit"},403);
 assert.equal((await checkCard(admin)).boxes.length, 0);
 const bind = { address, token: "secretTest", since: "2026-01-01", preferred: "a" };
 await api("bind", teacher, "s1", bind, 403);

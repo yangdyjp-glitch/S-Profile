@@ -1,0 +1,348 @@
+import { decode } from "./mail-analysis.mjs";
+import { compact, digest, evidence, extractProfessor, model, newText } from "./professor-ai.mjs";
+import { mailCredential } from "./professor-credential.mjs";
+import { driveSession, writeContact } from "./professor-drive.mjs";
+
+const testSubject = /(?:【|\[|^|\s)TEST(?:】|\]|$|\s)/i;
+const check = (test, msg) => {
+  if (!test) throw new Error(msg);
+};
+const signature = (c, rows) =>
+  digest([
+    model,
+    c.address,
+    c.manual,
+    c.name,
+    c.school,
+    c.faculty,
+    c.lab,
+    rows.map((r) => [r.id, r.kind, r.hash]),
+  ]);
+const inJapan = (at) => new Date(at + 32400000).toISOString().slice(0, 19).replace("T", " ");
+const safeIssue = (e) =>
+  /^(?:Excel |已有人工|回信已被|Google |OpenAI |AI |教授|测试与|单元格|邮件|申请服务)/.test(e.message) &&
+  e.message.length < 60
+    ? e.message
+    : "处理失败，稍后重试";
+
+export function professorSync(store, validate, env = process.env, adapters = {}) {
+  const { all, run, one, tx } = store;
+  for (const sql of [
+    "CREATE TABLE IF NOT EXISTS professor_targets (service TEXT PRIMARY KEY,student TEXT NOT NULL,file TEXT UNIQUE NOT NULL, enabled INTEGER DEFAULT 1, test INTEGER DEFAULT 0, issue TEXT, checked INTEGER)",
+    "CREATE TABLE IF NOT EXISTS professor_profiles (contact INTEGER PRIMARY KEY, fingerprint TEXT, fields TEXT, processed INTEGER, exported TEXT, reply_hash TEXT, row_number INTEGER, issue TEXT, retry INTEGER DEFAULT 0)",
+    "CREATE INDEX IF NOT EXISTS mail_contact_links ON links(contact,msg)",
+  ])
+    run(sql);
+  let credential = {};
+  try {
+    credential = mailCredential(store, env);
+  } catch {
+    console.warn("Mail AI credential unavailable");
+  }
+  const ai = adapters.ai || extractProfessor;
+  const send = adapters.write || writeContact;
+  const auth = adapters.auth || driveSession;
+  const getTarget = (service) => one("SELECT * FROM professor_targets WHERE service=?", service);
+  const profile = (id) => one("SELECT * FROM professor_profiles WHERE contact=?", id);
+  // A deployment may seed one existing application. Never retarget a saved binding.
+  if (env.MAIL_PROFESSOR_TARGET) {
+    try {
+      const { student, service, file, test } = JSON.parse(env.MAIL_PROFESSOR_TARGET);
+      if (student && service && /^[\w-]{20,120}$/.test(file))
+        run(
+          "INSERT OR IGNORE INTO professor_targets(student,service,file,test) VALUES(?,?,?,?)",
+          student,
+          service,
+          file,
+          +(test === true),
+        );
+    } catch {
+      console.warn("Mail professor target invalid");
+    }
+  }
+  let closed = false,
+    running = false,
+    timer;
+  const source = (c) =>
+    all(
+      "SELECT m.id,m.hash,m.subject,m.at,m.kind,m.box,b.address,b.enabled FROM messages m JOIN links l ON l.msg=m.id JOIN boxes b ON b.id=m.box " +
+        "WHERE l.contact=? AND m.service=? AND b.student=? AND m.partial=0 AND m.kind IN ('sent','reply') ORDER BY m.at,m.id",
+      c.id,
+      c.service,
+      c.student,
+    );
+  const contact = (id) => one("SELECT * FROM contacts WHERE id=?", id);
+  const same = (target, c, fingerprint) => {
+    if (closed) return false;
+    const t = getTarget(target.service);
+    const now = contact(c.id);
+    return !!(
+      t?.enabled &&
+      t.file === target.file &&
+      t.student === target.student &&
+      now &&
+      now.service === target.service &&
+      now.student === target.student &&
+      signature(now, source(now)) === fingerprint &&
+      source(now).every((m) => m.enabled)
+    );
+  };
+  async function collect(c, rows) {
+    const out = [],
+      signed = [],
+      replies = [];
+    for (const row of rows) {
+      if (closed) throw new Error("stopped");
+      const raw = one("SELECT raw FROM messages WHERE id=?", row.id).raw;
+      const m = await decode(store.read("original:" + row.address, raw));
+      if (row.kind === "sent") {
+        if (m.to.length === 1 && m.to[0] === c.address) out.push(evidence(m.body, "out", c.name));
+      } else {
+        check(!m.flags || m.flags === "office", "邮件类型待确认");
+        check(m.body && m.body !== "请下载原信查看 HTML 内容。", "邮件正文需人工核实");
+        if (m.from === c.address) signed.push(evidence(m.body, "in", c.name));
+        const body = newText(m.body);
+        check(body, "邮件正文需人工核实");
+        replies.push({ time: inJapan(row.at) + " #" + row.id, body });
+      }
+    }
+    return {
+      snippets: {
+        out: [...new Set(out.filter(Boolean))].slice(0, 2),
+        signature: [...new Set(signed.filter(Boolean))].slice(-2),
+      },
+      replies,
+    };
+  }
+
+  async function processOne(t, c, rows, getHeaders) {
+    let fp = signature(c, rows);
+    let cache = profile(c.id);
+    if (cache?.exported === fp && cache.fingerprint === fp && !cache.issue) return;
+    if (cache?.retry > Date.now() && cache.fingerprint === fp) return;
+    const test = rows.some((r) => testSubject.test(r.subject));
+    if (test && !t.test) return;
+    check(!test || rows.every((r) => testSubject.test(r.subject)), "测试与正式邮件混合，请核对");
+    if (!rows.every((m) => m.enabled) || !rows.some((m) => m.kind === "sent")) return;
+    if (cache?.fingerprint === fp && cache.fields && !env.MAIL_GOOGLE_SERVICE_ACCOUNT) return;
+    const { snippets, replies } = await collect(c, rows);
+    if (!same(t, c, fp)) return;
+    let fields;
+    if (cache?.fingerprint !== fp || !cache.fields) {
+      check(snippets.out.length || snippets.signature.length, "教授信息不足，请核对发件");
+      const p = await ai(snippets, credential.key);
+      if (!same(t, c, fp)) return;
+      check(p.name && compact(p.name) === compact(c.name), "教授姓名待核实");
+      check(!p.school || !c.school || compact(c.school) === compact(p.school), "教授学校待核实");
+      check(!p.faculty || !c.faculty || compact(c.faculty) === compact(p.faculty), "教授所属学院待核实");
+      check(!p.lab || !c.lab || c.lab === p.lab, "教授官网待核实");
+      check(p.school || c.school, "教授学校缺失");
+      fields = { major: p.major || "", title: p.title || "", labName: p.labName || "" };
+      tx(() => {
+        if (!c.manual) store.contact(c.student, c.service, c.address, p);
+        c = contact(c.id);
+        fp = signature(c, rows);
+        run(
+          "INSERT INTO professor_profiles(contact,fingerprint,fields,processed) VALUES(?,?,?,?) " +
+            "ON CONFLICT(contact) DO UPDATE SET fingerprint=excluded.fingerprint,fields=excluded.fields,processed=excluded.processed,issue=NULL,retry=0",
+          c.id,
+          fp,
+          JSON.stringify(fields),
+          Date.now(),
+        );
+        run(
+          "INSERT INTO audit(actor,at,action,detail) VALUES('system',?,'professor-ai',?)",
+          Date.now(),
+          JSON.stringify({ contact: c.id, model }),
+        );
+      });
+    } else fields = JSON.parse(cache.fields);
+    if (!env.MAIL_GOOGLE_SERVICE_ACCOUNT || !same(t, c, fp)) return;
+    const headers = await getHeaders();
+    const active = async () => same(t, c, fp) && (await validate(t)) === t.title;
+    if (!(await active())) return;
+    const result = await send(
+      t,
+      {
+        ...fields,
+        school: c.school,
+        faculty: c.faculty,
+        lab: c.lab,
+        name: c.name,
+        test,
+        replies,
+        previousReply: cache?.reply_hash,
+      },
+      headers,
+      active,
+    );
+    if (!same(t, c, fp)) return;
+    tx(() => {
+      run(
+        "UPDATE professor_profiles SET exported=?,reply_hash=?,row_number=?,issue=NULL,retry=0 WHERE contact=?",
+        fp,
+        result.hash,
+        result.row,
+        c.id,
+      );
+      run(
+        "INSERT INTO audit(actor,at,action,detail) VALUES('system',?,'professor-excel',?)",
+        Date.now(),
+        JSON.stringify({ contact: c.id, row: result.row }),
+      );
+    });
+  }
+  async function scan() {
+    if (closed || running || !credential.key) return;
+    running = true;
+    let headers;
+    const getHeaders = () => (headers ??= auth(env.MAIL_GOOGLE_SERVICE_ACCOUNT));
+    try {
+      for (const t of all("SELECT * FROM professor_targets WHERE enabled=1 ORDER BY checked LIMIT 30")) {
+        if (closed) return;
+        let issue = null;
+        try {
+          t.title = await validate(t);
+          check(t.title, "申请服务无效，已停止处理");
+          if (closed) return;
+          const people = all(
+            "SELECT c.* FROM contacts c WHERE c.student=? AND c.service=? AND EXISTS " +
+              "(SELECT 1 FROM links l JOIN messages m ON m.id=l.msg WHERE l.contact=c.id AND m.kind='sent' AND m.service=c.service)",
+            t.student,
+            t.service,
+          );
+          let count = 0;
+          for (const c of people) {
+            if (closed) return;
+            const rows = source(c);
+            const old = profile(c.id);
+            const fp = signature(c, rows);
+            if (
+              old?.fingerprint === fp &&
+              (old.retry > Date.now() ||
+                old.exported === fp ||
+                (old.fields && !env.MAIL_GOOGLE_SERVICE_ACCOUNT))
+            )
+              continue;
+            if (!rows.every((m) => m.enabled) || (!t.test && rows.some((r) => testSubject.test(r.subject))))
+              continue;
+            if (++count > 6) break;
+            try {
+              check(
+                !people.some(
+                  (p) =>
+                    p.id !== c.id &&
+                    compact(p.name) === compact(c.name) &&
+                    compact(p.school) === compact(c.school),
+                ),
+                "教授同名，请核实邮箱",
+              );
+              await processOne(t, c, rows, getHeaders);
+            } catch (e) {
+              if (closed) return;
+              const now = profile(c.id);
+              if (!contact(c.id)) continue;
+              const next = signature(contact(c.id), source(c));
+              if (next !== fp && now?.fingerprint !== next) continue;
+              run(
+                "INSERT INTO professor_profiles(contact,fingerprint,issue,retry) VALUES(?,?,?,?) " +
+                  "ON CONFLICT(contact) DO UPDATE SET fields=CASE WHEN fingerprint=excluded.fingerprint THEN fields END,fingerprint=excluded.fingerprint,issue=excluded.issue,retry=excluded.retry",
+                c.id,
+                next,
+                safeIssue(e),
+                Date.now() + (String(e.message).startsWith("教授") ? 86400000 : 600000),
+              );
+            }
+          }
+        } catch (e) {
+          issue = safeIssue(e);
+        }
+        if (!closed)
+          run("UPDATE professor_targets SET issue=?,checked=? WHERE service=?", issue, Date.now(), t.service);
+      }
+    } catch {
+      if (!closed) console.warn("Professor synchronization unavailable");
+    } finally {
+      running = false;
+    }
+  }
+  function settings(student, ids) {
+    return all("SELECT * FROM professor_targets WHERE student=?", student)
+      .filter((t) => ids.includes(t.service))
+      .map((t) => {
+        const totals = one(
+          "SELECT COUNT(p.fields) AS extracted, COUNT(CASE WHEN p.exported=p.fingerprint THEN 1 END) AS written, MAX(p.issue) AS issue " +
+            "FROM professor_profiles p JOIN contacts c ON c.id=p.contact WHERE c.student=? AND c.service=? " +
+            "AND EXISTS (SELECT 1 FROM links l JOIN messages m ON m.id=l.msg WHERE l.contact=c.id AND m.kind='sent')",
+          student,
+          t.service,
+        );
+        return {
+          service: t.service,
+          enabled: !!t.enabled,
+          file: t.file,
+          checked: t.checked,
+          extracted: totals.extracted,
+          written: totals.written,
+          status: !t.enabled
+            ? "已暂停"
+            : !credential.key
+              ? "等待 OpenAI 授权"
+              : t.issue ||
+                totals.issue ||
+                (!env.MAIL_GOOGLE_SERVICE_ACCOUNT
+                  ? "等待 Google Drive 授权"
+                  : !t.checked
+                    ? "等待处理"
+                    : "已启用"),
+        };
+      });
+  }
+  function details(c) {
+    const p = profile(c.id);
+    if (!p || p.fingerprint !== signature(c, source(c))) return {};
+    return {
+      info: p.fields ? JSON.parse(p.fields) : undefined,
+      excelRow: p.exported === p.fingerprint ? p.row_number : null,
+      profileIssue: p.issue,
+    };
+  }
+  function configure(student, service, action, url) {
+    const t = getTarget(service);
+    if (action === "bind") {
+      check(!t, "申请服务已绑定");
+      const id = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]{20,120})\/edit(?:[?#].*)?$/.exec(
+        url,
+      )?.[1];
+      check(id, "Excel 链接无效");
+      check(!one("SELECT 1 FROM professor_targets WHERE file=?", id), "Excel 已绑定其他申请服务");
+      run("INSERT INTO professor_targets(student,service,file) VALUES(?,?,?)", student, service, id);
+    } else {
+      check(t?.student === student && ["pause", "resume", "retry"].includes(action), "申请服务绑定无效");
+      run("UPDATE professor_targets SET enabled=? WHERE service=?", +(action !== "pause"), service);
+      if (action === "retry")
+        run(
+          "UPDATE professor_profiles SET retry=0 WHERE contact IN (SELECT id FROM contacts WHERE service=? AND student=?)",
+          service,
+          student,
+        );
+    }
+    if (action !== "pause") void scan();
+  }
+  if (!adapters.manual && credential.key) {
+    timer = setInterval(scan, 120000);
+    timer.unref();
+    void scan();
+  }
+  return {
+    scan,
+    configure,
+    settings,
+    details,
+    publicKey: credential.publicKey,
+    close() {
+      closed = true;
+      clearInterval(timer);
+    },
+  };
+}

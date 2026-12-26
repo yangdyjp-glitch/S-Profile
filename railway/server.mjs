@@ -53,6 +53,8 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
     }
     return next();
   });
+  if (mail.publicKey) app.get("/.well-known/mail-deployment-key", (c) =>
+    c.json(mail.publicKey, 200, { "Cache-Control": "no-store" }));
   app.get("/healthz", async (c) => {
     await storage.ready();
     c.header("X-TYAI-Clock-Ms", String(Date.now()));
