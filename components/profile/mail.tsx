@@ -72,7 +72,7 @@ type SyncTarget = {
   service: string; file: string; enabled: boolean; checked: number | null;
   status: string; extracted: number; written: number;
 };
-type List = { targets?: SyncTarget[]; ids: string[]; manager: boolean; contacts: Person[]; rows: Letter[]; boxes: Box[] };
+type List = { targets?: SyncTarget[]; ids: string[]; bindableIds: string[]; manager: boolean; contacts: Person[]; rows: Letter[]; boxes: Box[] };
 const kinds: Record<string, string> = {
   sent: "教授发件",
   review: "待确认",
@@ -133,7 +133,7 @@ const tabs = ["已发教授", "回复教授", "全部邮件", "教授回信", "�
 type MailTab = (typeof tabs)[number];
 type CardData = {
   allowed: true;
-  manager: boolean;
+  canBind: boolean;
   boxes: { address: string; enabled: boolean; last: number | null; issue: boolean; busy: boolean }[];
   professors: number;
   repliedProfessors: number;
@@ -154,7 +154,7 @@ export function StudentMailCard({ student, name }: { student: string; name: stri
   const boxes = data?.boxes ?? [];
   const last = Math.max(0, ...boxes.map((b) => b.last || 0));
   const issue = boxes.some((b) => b.enabled && b.issue);
-  const status = !boxes.length ? (data?.manager ? "尚未绑定邮箱" : "暂无可见邮箱")
+  const status = !boxes.length ? (data?.canBind ? "尚未绑定邮箱" : "暂无可见邮箱")
     : issue ? "同步异常"
     : boxes.some((b) => b.busy) ? "正在同步"
     : boxes.every((b) => !b.enabled) ? "已暂停同步"
@@ -192,11 +192,11 @@ export function StudentMailCard({ student, name }: { student: string; name: stri
             ))}
           </div>
           <div className="student-mail-tools">
-            <button className={"btn" + (boxes.length || !data.manager ? " primary" : "")} onClick={() => show("全部邮件")}>
+            <button className={"btn" + (boxes.length || !data.canBind ? " primary" : "")} onClick={() => show("全部邮件")}>
               {!data.messages && <Mail size={15} aria-hidden="true" />}全部邮件
               {data.messages > 0 && <span>{data.messages > 999 ? "999+" : data.messages}</span>}
             </button>
-            <button className={"btn" + (!boxes.length && data.manager ? " primary" : "")} onClick={() => show("邮箱设置")}>
+            <button className={"btn" + (!boxes.length && data.canBind ? " primary" : "")} onClick={() => show("邮箱设置")}>
               <Settings size={15} aria-hidden="true" />邮箱设置
             </button>
           </div>
@@ -323,7 +323,9 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
     return sv ? serviceIdentity(sv, w.catalogs, w.services) : "待分配";
   };
   const openLetter = (id: number) => void action("open", { id });
-  const options = data?.ids.map((id) => (
+  const bindableIds = data?.bindableIds ?? [];
+  const canBind = bindableIds.length > 0;
+  const options = bindableIds.map((id) => (
     <option key={id} value={id}>
       {label(id)}
     </option>
@@ -543,15 +545,17 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                   )}
                 </section>
               )}
-              {!data.boxes.length && box === undefined && <small>{data.manager ? "尚未绑定邮箱。" : "暂无可见邮箱，请联系主管核对邮箱绑定。"}</small>}
-              {data.manager && box === undefined && (
+              {!data.boxes.length && (box === undefined || !canBind) && (
+                <small>{canBind ? "尚未绑定邮箱。" : "暂无可见邮箱，请联系主管核对邮箱绑定。"}</small>
+              )}
+              {canBind && box === undefined && (
                 <button className="btn primary" onClick={() => edit(null)}>
                   绑定 163 邮箱
                 </button>
               )}
-              {data.manager && box !== undefined && (
+              {canBind && box !== undefined && (data.manager || box === null) && (
                 <form
-                  key={box?.id || 0}
+                  key={box?.id ?? bindableIds.join(",")}
                   className="mail-block"
                   autoComplete="off"
                   onSubmit={(e) => {
@@ -560,6 +564,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                     void action("bind", { ...Object.fromEntries(f), box: box?.id });
                   }}
                 >
+                  {!data.manager && <small>只能为自己负责的学生首次绑定。请核对邮箱、申请服务和导入日期。绑定后如需修改，请联系教务主管或管理员。</small>}
                   <label>
                     学生专属邮箱
                     <input
@@ -582,12 +587,13 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                     />
                   </label>
                   <label>
-                    优先归入
+                    {data.manager ? "优先归入" : "申请服务"}
                     <select
                       name="preferred"
-                      defaultValue={box ? box.preferred || "" : data.ids.length === 1 ? data.ids[0] : ""}
+                      required={!data.manager}
+                      defaultValue={box ? box.preferred || "" : bindableIds.length === 1 ? bindableIds[0] : ""}
                     >
-                      <option value="">自动判断，无法确定时由主管分配</option>
+                      <option value="" disabled={!data.manager}>{data.manager ? "自动判断，无法确定时由主管分配" : "请选择本人负责的申请服务"}</option>
                       {options}
                     </select>
                   </label>
@@ -665,11 +671,11 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                   <small>
                     {data.boxes.length
                       ? "同步完成后，可在全部邮件中查看原信或确认收件人。"
-                      : data.manager
+                      : canBind
                         ? "请在邮箱设置中绑定学生专属的 163 申请邮箱。"
                         : "请联系主管检查该学生的邮箱绑定。"}
                   </small>
-                  {!data.boxes.length && data.manager && (
+                  {!data.boxes.length && canBind && (
                     <button
                       className="btn primary"
                       onClick={() => {

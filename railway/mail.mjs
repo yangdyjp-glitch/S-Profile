@@ -105,9 +105,10 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       query('SELECT id,name FROM "user" WHERE coalesce(banned,0)=0 AND name=?', actor.name),
       query("SELECT id,data FROM catalogs WHERE kind='teacher'"),
     ]);
-    const id = responsibleTeacher(linksByAccount, actor, members,
-      teachers.map(r => ({ ...unpack(r), id: r.id })), true);
-    return { manager, total: list.length, list: list.filter((s) => id && s.teacher === id) };
+    const catalog = teachers.map(r => ({ ...unpack(r), id: r.id }));
+    const id = responsibleTeacher(linksByAccount, actor, members, catalog, true);
+    const activeTeacher = !!id && catalog.some(t => t.id === id && t.active !== false && !t.deleted);
+    return { manager, activeTeacher, total: list.length, list: list.filter((s) => id && s.teacher === id) };
   }
   const directoryService=createDirectory(db,store,scope,env);
   const {scan}=directoryService;
@@ -171,7 +172,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
         fail(msg,422);
       }
     }
-    const { manager, list, total } = await scope(actor, student);
+    const { manager, list, total, activeTeacher } = await scope(actor, student);
     const ids = list.map((s) => s.id);
     const valid = (s) => ids.includes(s);
     const visible = (m) => (m.service ? valid(m.service) : manager && list.some((s) => s.student === m.student));
@@ -213,6 +214,23 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     }
     if (get && op === "card" && student && !ids.length) return json({ allowed: false });
     if (!student || !ids.length) fail();
+    // A paused box, or one attached to another teacher's service, is still a binding.
+    const hasBinding = () => !!one("SELECT 1 FROM boxes WHERE student=? LIMIT 1", student);
+    const bindingOptions = async () => {
+      if (manager) return ids;
+      if (actor.role !== "user" || !activeTeacher || hasBinding()) return [];
+      const eligible = list.filter(s => s.phase === "progress" || s.phase === "applying");
+      if (!eligible.length) return [];
+      const admitted = await query(
+        "SELECT service_id,data FROM applications WHERE service_id IN (" + eligible.map(() => "?").join(",") + ")",
+        ...eligible.map(s => s.id),
+      );
+      const excluded = new Set(admitted.filter(row => {
+        const a = unpack(row);
+        return a.admitted && !a.voided;
+      }).map(row => row.service_id));
+      return eligible.filter(s => !excluded.has(s.id)).map(s => s.id);
+    };
     const visibleBox = (b) => manager || valid(b.preferred) || (!b.preferred && total === 1);
     if (get && op === "card") {
       // Count only the records available in the student's mailbox. Do not poll message contents.
@@ -240,7 +258,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       const boxes = all("SELECT id,address,preferred,enabled,last,issue FROM boxes WHERE student=? ORDER BY id", student)
         .filter(visibleBox)
         .map((b) => ({ address: b.address, enabled: !!b.enabled, last: b.last, issue: !!b.issue, busy: sync.busy(b.id) }));
-      return json({ allowed: true, manager, boxes, professors, repliedProfessors, ...counts });
+      return json({ allowed: true, manager, canBind: (await bindingOptions()).length > 0, boxes, professors, repliedProfessors, ...counts });
     }
     if (get && op === "list") {
       const boxes = all(
@@ -276,6 +294,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
         boxes,
         ids,
         manager,
+        bindableIds: await bindingOptions(),
         contacts: contacts.map((c) => ({ ...c, ...professors.details(c) })),
         targets: actor.role === "admin" ? professors.settings(student, ids).map(target => {
           const latest = one("SELECT at,report FROM mail_readiness WHERE service=? AND student=? AND file=?",
@@ -298,7 +317,8 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       return json({ ok: true });
     }
     if (!get && op === "bind") {
-      if (!manager) fail();
+      if (!manager && (input.box != null || !(await bindingOptions()).includes(input.preferred)))
+        fail("仅可为本人负责且尚未绑定邮箱的在办申请首次绑定，请刷新后核对或联系主管");
       const address = String(input.address || "")
           .trim()
           .toLowerCase(),
@@ -315,12 +335,14 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
           Date.parse(since) <= Date.now() + 86400000,
         "请选择历史导入起始日",
       );
-      const old = one("SELECT * FROM boxes WHERE address=?", address);
-      if (old && old.student !== student) fail("该邮箱已绑定其他学生", 409);
-      if (old && input.box !== old.id) fail("请在现有绑定中更新授权", 409);
-      if (input.box && old?.id !== input.box) fail();
       const encrypted = store.seal("token:" + address, token);
       const id = tx(() => {
+        // Recheck under BEGIN IMMEDIATE so two first-time submissions cannot both win.
+        if (!manager && hasBinding()) fail("邮箱绑定已变更，请刷新后核对", 409);
+        const old = one("SELECT id,student FROM boxes WHERE address=?", address);
+        if (old && old.student !== student) fail("该邮箱已绑定其他学生", 409);
+        if (old && input.box !== old.id) fail("请在现有绑定中更新授权", 409);
+        if (input.box && old?.id !== input.box) fail();
         if (old)
           run(
             "UPDATE boxes SET token=?,enabled=1,preferred=?,issue=NULL WHERE id=?",

@@ -155,9 +155,10 @@ async function api(op, actor = admin, student = "s1", input, status = 200) {
 }
 async function checkCard(actor, student = "s1") {
   const card = await api("card", actor, student);
-  const { rows, contacts, boxes, manager } = await api("list", actor, student);
+  const { rows, contacts, boxes, manager, bindableIds } = await api("list", actor, student);
   assert.equal(card.allowed, true);
   assert.equal(card.manager, manager);
+  assert.equal(card.canBind, bindableIds.length > 0);
   assert.deepEqual(card.boxes.map((b) => b.address), boxes.map((b) => b.address));
   assert.equal(card.professors, contacts.filter((p) => p.sent).length);
   assert.equal(card.repliedProfessors, contacts.filter((p) => p.sent && p.replies).length);
@@ -277,7 +278,76 @@ await checkCard(admin);
 await checkCard(other);
 await checkCard(other, "s2");
 app.close();
+await testFirstBinding();
 storage.close();
+
+async function testFirstBinding() {
+  const fresh = mkdtempSync(join(tmpdir(), "profile-first-mail-"));
+  const lead = { ...other, isAcademicSupervisor: true };
+  for (const s of ["first", "second"])
+    await write("INSERT INTO students VALUES(?,?,1,'',?)", s, JSON.stringify({ name: s }), s);
+  for (const [id, phase, owner = teacher.id] of [
+    ["mine", "progress"], ["alsoMine", "applying"], ["other", "progress", other.id],
+    ["finished", "completed"], ["paused", "paused"], ["admit", "progress"], ["trash", "progress"],
+  ])
+    await write("INSERT INTO services(id,data,version,updated_at,student_id) VALUES(?,?,1,'','first')",
+      id, JSON.stringify({ phase, teacher: owner, serviceType: "application" }));
+  await write("INSERT INTO deleted_services VALUES('trash','','A')");
+  await write("INSERT INTO applications VALUES('result',?,1,'','admit')", JSON.stringify({ admitted: true }));
+  await write("INSERT INTO services(id,data,version,updated_at,student_id) VALUES('own2',?,1,'','second')",
+    JSON.stringify({ teacher: teacher.id, phase: "progress" }));
+  const data = { ...bind, address: "first@163.com", preferred: "mine" };
+  app = createMail(fresh, secret, db, fake, { env: {} });
+  try {
+    assert.equal((await checkCard(teacher, "first")).canBind, true);
+    assert.deepEqual((await api("list", teacher, "first")).bindableIds.sort(), ["alsoMine", "mine"]);
+    for (const preferred of ["", "other", "finished", "paused", "admit", "trash", "own2"])
+      await api("bind", teacher, "first", { ...data, preferred }, 403);
+    await api("bind", other, "second", { ...data, preferred: "own2" }, 403);
+    await api("bind", teacher, "first", { ...data, box: 1 }, 403);
+    await api("bind", teacher, "first", { ...data, token: "" }, 422);
+    // A stale dialog must lose access if the assigned teacher changes before saving.
+    assert.equal((await api("card", teacher, "second")).canBind, true);
+    await write("UPDATE services SET data=? WHERE id='own2'", JSON.stringify({ teacher: other.id, phase: "progress" }));
+    await api("bind", teacher, "second", { ...data, preferred: "own2" }, 403);
+    const submit = address => app.handle(new Request("https://example.invalid/api/mail/bind", { method: "POST" }),
+      teacher, async () => ({ student: "first", ...data, address }));
+    const results = await Promise.all([submit(data.address), submit("duplicate@163.com")]);
+    assert.equal(results.filter(r => r.status === 200).length, 1);
+    assert.ok([403, 409].includes(results.find(r => r.status !== 200).status));
+    const { id } = await results.find(r => r.status === 200).json();
+    for (let i = 0; i < 100 && !(await api("list", teacher, "first")).boxes[0].last; i++) await wait(20);
+    const after = await api("list", teacher, "first");
+    assert.equal(after.boxes.length, 1);
+    assert.equal(after.boxes[0].preferred, "mine");
+    assert.ok(after.boxes[0].last && after.rows.length > 0);
+    assert.equal(JSON.stringify(after).includes(data.token), false);
+    assert.equal((await checkCard(teacher, "first")).canBind, false);
+    for (const op of ["pause", "resume", "sync"]) await api(op, teacher, "first", { box: id }, 403);
+    const existing = { ...data, address: after.boxes[0].address, box: id };
+    await api("bind", teacher, "first", existing, 403);
+    await api("bind", teacher, "first", { ...data, address: "another@163.com" }, 403);
+    await api("bind", other, "second", { ...data, preferred: "own2", address: existing.address }, 409);
+    await api("pause", lead, "first", { box: id });
+    // A different teacher cannot see the address, but cannot add a second box either.
+    const hidden = await api("list", other, "first");
+    assert.deepEqual(hidden.boxes, []);
+    assert.deepEqual(hidden.bindableIds, []);
+    await api("bind", other, "first", { ...data, preferred: "other", address: "third@163.com" }, 403);
+    await api("bind", teacher, "first", existing, 403);
+    await api("bind", lead, "first", existing);
+    assert.equal((await api("list", admin, "first")).boxes[0].enabled, 1);
+  } finally {
+    app.close();
+  }
+  const saved = mailStore(join(fresh, "application-mail.sqlite"), secret);
+  assert.equal(saved.one("SELECT COUNT(*) n FROM boxes").n, 1);
+  const audit = saved.all("SELECT actor,detail FROM audit WHERE action='bind' ORDER BY id");
+  assert.deepEqual(audit.map(r => r.actor), [teacher.id, lead.id]);
+  assert.equal(JSON.stringify(audit).includes(data.token), false);
+  saved.close();
+  console.log("First mailbox: assigned services, handoff, concurrency, isolation, sync and manager controls OK");
+}
 
 async function testNotices() {
   // Notice classification must preserve the original and each user's unread state.
