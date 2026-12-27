@@ -79,12 +79,20 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
         if (active) assert.equal(form.field, "serviceType");
       }
       if (active && role === "user") {
+        for (const [type, id] of [["application", "A"], ["teaching", "T"]]) {
+          const path = "crm-orders/" + id + "/" + type + "-service";
+          const service = { serviceType: type };
+          assert.equal((await call(path, 403, { student: { manager: "assigned" }, service })).field, "manager");
+          assert.equal((await call(path, 403, { service: { ...service, teacher: "assigned" } })).field, "teacher");
+        }
         const draft = { student: { name: "单课时订单验收" }, service: { serviceType: "teaching" } };
         await call("crm-orders/T/teaching-service", 409, { ...draft, service: { ...draft.service, totalUnits: 2 } });
         const mismatch = await call("crm-orders/T/teaching-service", 409, { ...draft, service: { ...draft.service, channel: "other" } });
         assert.equal(mismatch.field, "channel");
         const created = await call("crm-orders/T/teaching-service", 200, draft);
         const course = await call("services/" + created.id, 200);
+        assert.equal(course.teacher, "");
+        assert.equal((await call("students/" + course.studentId, 200)).manager, "");
         assert.equal(course.teaching.totalMinutes, 60);
         assert.equal(course.channel, "bound");
       }

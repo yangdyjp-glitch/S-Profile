@@ -151,6 +151,23 @@ try {
   const access = (await read()).planAccess;
   assert.equal(access.manager, false);
   assert.equal(access.teacher, teacherId);
+  const creationPermissions = async (canAssign) => {
+    await page.goto("/#students");
+    await button(page, "新建档案").click();
+    await dialog.locator('[name="orderMonth"]').waitFor();
+    assert.equal(await dialog.locator('select[name="manager"]').count(), Number(canAssign));
+    await button(dialog, "关闭").click();
+    await page.goto("/#services");
+    await button(page, "新建服务").click();
+    await dialog.locator('[name="major"]').waitFor();
+    for (const field of ["teacher", "manager", "addSchool"])
+      assert.equal(await dialog.locator('[name="' + field + '"]').count(), Number(canAssign), field);
+    await button(dialog, "已有档案").click();
+    assert.equal(await dialog.locator('[name="manager"]').count(), 0);
+    assert.equal(await dialog.locator('[name="teacher"]').count(), Number(canAssign));
+    await button(dialog, "关闭").click();
+  };
+  await creationPermissions(false);
   await board("progress", 0, 0);
   await switchStage("出愿中");
   await board("applying", 0, 0);
@@ -245,6 +262,7 @@ try {
   await managerSelect.selectOption({ value: "" });
   await page.getByText("当前学管已保存", { exact: true }).waitFor();
   assert.equal((await read()).students.find(s => s.id === studentId).manager, "");
+  await creationPermissions(true);
   assert.deepEqual(errors, []);
   console.log(
     "School UI passed: assigned teacher, manual stages, both school counts, edits, reload, mobile and admissions.",

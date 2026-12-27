@@ -79,6 +79,10 @@ function initializeCurrentTargets(s: Service) {
   if (!s.targets.length && (s.status === "未开始" || s.status === "当期申请"))
     s.targets = [...s.original];
 }
+function checkAssignment(actor: Account, field: "teacher" | "manager", value: string, previous = "") {
+  if ((value || "") !== (previous || "") && !managesAcademics(actor))
+    throw new Problem(403, "仅教务主管和管理员可分配或更改" + catalogs[field] + "负责人", field);
+}
 function studentChange(
   db: D1Database, actor: Account, input: Input, list: Catalog[], old: Student | null,
 ): Plan {
@@ -87,8 +91,7 @@ function studentChange(
     ...(old ? bump(old) : meta(id("ST"))),
     ...fields(emptyStudent, input, old ?? undefined),
   } as Student;
-  if (old && (student.manager || "") !== (old.manager || "") && !managesAcademics(actor))
-    throw new Problem(403, "仅教务主管和管理员可更换负责学管", "manager");
+  checkAssignment(actor, "manager", student.manager, old?.manager);
   updateExceptions(student, input);
   syncStudentLanguage(student, old ? input : undefined);
   validateStudent(student, list, old ?? undefined);
@@ -259,6 +262,9 @@ export async function business(
   ) {
     const studentId = section === "students" ? key : string(input.studentId);
     const payload = object(input.service ?? input);
+    const studentInput = object(input.student);
+    checkAssignment(actor, "manager", string(studentInput.manager));
+    checkAssignment(actor, "teacher", string(payload.teacher));
     const teaching = payload.serviceType === "teaching";
     const [existing, list] = await Promise.all([
       studentId ? one<Student>(db, "students", studentId) : null,
@@ -270,7 +276,7 @@ export async function business(
     } else {
       st = {
         ...meta(id("ST")),
-        ...fields(emptyStudent, object(input.student)),
+        ...fields(emptyStudent, studentInput),
       };
       syncStudentLanguage(st);
       if (teaching) st.missing = ["location", "orderMonth"].filter(k => !st[k as "location" | "orderMonth"]);
@@ -421,8 +427,7 @@ export async function business(
         version: old.version + 1,
         updatedAt: stamp(),
       });
-      if ((s.teacher || "") !== (old.teacher || "") && !managesAcademics(actor))
-        throw new Problem(403, "仅教务主管和管理员可更换负责教务", "teacher");
+      checkAssignment(actor, "teacher", s.teacher, old.teacher);
       if (Object.hasOwn(input, "original")) s.original.sort();
       if (
         (old.phase === "paused" || old.phase === "completed") &&

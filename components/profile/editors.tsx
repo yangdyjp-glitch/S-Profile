@@ -18,6 +18,7 @@ import {
   passwordLength,
   phases,
   tokyoDay,
+  type Account,
   type Application,
   type Catalog,
   type Entry,
@@ -53,6 +54,9 @@ export function LanguageFields({ b }: { b: Binder }) {
     </fieldset>
   );
 }
+function studentFormKeys(user: Account) {
+  return Object.keys(emptyStudent).filter(k => k !== "manager" || managesAcademics(user));
+}
 function StudentFields({ b, old, showName = true }: { b: Binder; old?: Student; showName?: boolean }) {
   const { user } = useSite();
   const req = (k: string) => !old?.missing?.includes(k);
@@ -66,7 +70,7 @@ function StudentFields({ b, old, showName = true }: { b: Binder; old?: Student; 
         items={choices.location}
         required={req("location")}
       />
-      {(!old || managesAcademics(user)) && <CatalogField b={b} k="manager" kind="manager" />}
+      {managesAcademics(user) && <CatalogField b={b} k="manager" kind="manager" />}
       <LanguageFields b={b} />
     </div>
   );
@@ -75,8 +79,8 @@ export function StudentEditor({ old, field, onDismiss }: {
   old?: Student; field?: "name" | "orderMonth" | "language"; onDismiss?: () => void;
 }) {
   const b = useValues(old || emptyStudent),
-    { go } = useSite();
-  const keys = field === "language" ? [...languageScoreKeys] : field ? [field] : Object.keys(emptyStudent);
+    { go, user } = useSite();
+  const keys = field === "language" ? [...languageScoreKeys] : field ? [field] : studentFormKeys(user);
   const updates = changed(old, b.v, keys);
   return (
     <FormShell
@@ -106,6 +110,7 @@ export function StudentEditor({ old, field, onDismiss }: {
       {field === "name" && <Text b={b} k="name" required />}
       {field === "orderMonth" && <Text b={b} k="orderMonth" type="month" required={!old?.missing?.includes("orderMonth")} />}
       {field === "language" && <LanguageFields b={b} />}
+      {!field && !old && !managesAcademics(user) && <p className="context-note">建档后由教务主管或管理员分配学管。</p>}
       {!field && <StudentFields b={b} old={old} />}
     </FormShell>
   );
@@ -201,7 +206,7 @@ function SchoolFields({ b, old }: { b: Binder; old?: Application }) {
     </div>
   );
 }
-function ClosureFields({ b }: { b: Binder }) {
+function ClosureFields({ b, allowAdmission = true }: { b: Binder; allowAdmission?: boolean }) {
   return (
     <div className="form-grid">
       <Select
@@ -209,7 +214,7 @@ function ClosureFields({ b }: { b: Binder }) {
         k="kind"
         title="完成情况"
         required
-        items={Object.entries(closureKinds)}
+        items={Object.entries(closureKinds).filter(([kind]) => allowAdmission || kind !== "admission")}
       />
       {b.v.kind === "refund" && (
         <Toggle b={b} k="confirmed" title="已确认约定应退款全部退清" />
@@ -271,16 +276,18 @@ export function ServiceEditor({
     ? w.students.find(s => s.id === selectedStudentId)?.pendingInstitution : undefined;
   const b = pendingInstitution && w.catalogs.some(c => c.id === pendingInstitution && c.kind === "channel" && c.active && !c.deleted)
     ? { ...form, v: { ...form.v, channel: pendingInstitution } as Values } : form;
-  const needApp = !old && mode.v.phase === "completed" && cl.v.kind === "admission";
+  const canAssign = managesAcademics(user);
+  const canAddSchool = !w.planAccess || w.planAccess.manager;
+  const needApp = !old && canAddSchool && mode.v.phase === "completed" && cl.v.kind === "admission";
   const app = w.planAccess ? { ...school, v: { ...school.v,
     project: school.v.project ?? (b.v.projects.length === 1 ? b.v.projects[0] : ""),
   } } : school;
-  const addingSchool = !!w.planAccess && !old && mode.v.phase !== "completed" && mode.v.addSchool;
+  const addingSchool = w.planAccess?.manager && !old && mode.v.phase !== "completed" && mode.v.addSchool;
   const canSubmit = mode.v.phase !== "paused" && b.v.status !== "未开始";
   const newFormal = addingSchool && canSubmit && mode.v.submitted;
   const newPlan = addingSchool && !newFormal;
   const editedField = progressChange ? "progress" : field;
-  const keys = serviceFormKeys(b.v, editedField).filter(k => k !== "teacher" || !old || managesAcademics(user));
+  const keys = serviceFormKeys(b.v, editedField).filter(k => k !== "teacher" || canAssign);
   const quick = !!editedField;
   const values = { ...b.v, targets: b.v.targets.filter(Boolean) };
   const updates = changed(old, values, keys);
@@ -324,19 +331,20 @@ export function ServiceEditor({
       }}
       save={(vs, key, write) => {
         if (!old) {
+          const student = changed(undefined, st.v, studentFormKeys(user));
           const payload = { phase: mode.v.phase, reason: mode.v.reason, closure: cl.v,
             applications: needApp ? [app.v] : newFormal ? [changed(undefined, app.v, [...Object.keys(preparation), "submittedOn"])] : [],
             ...(newPlan && { plans: [changed(undefined, app.v, Object.keys(preparation))] }) };
           if (crm.active) {
             if (!crm.order || !crm.ready) throw new Error("请选择申请订单并核对学生档案");
             return write("crm-orders/" + encodeURIComponent(crm.order.order_no) + "/application-service", "POST", {
-              ...payload, studentId: crm.archiveId, student: { ...st.v, name: crm.order.student_name },
-              service: { ...values, serviceType: "application" },
+              ...payload, studentId: crm.archiveId, student: { ...student, name: crm.order.student_name },
+              service: { ...updates, serviceType: "application" },
             }, key);
           }
           return write("services", "POST", {
             ...payload, crmOrderNo: order?.order_no, studentId: mode.v.mode === "existing" ? mode.v.studentId : "",
-            student: st.v, service: values,
+            student, service: updates,
           }, key);
         }
         return write("services/" + old.id, "PATCH", {
@@ -377,14 +385,17 @@ export function ServiceEditor({
           {(!crm.active || crm.order) && (
             <>
               {!old && <h3 className="form-head">本次服务</h3>}
+              {!old && !canAssign && <p className="context-note">
+                {selectedStudentId ? "保留原学管，新服务的教务由教务主管或管理员分配。" : "建档后由教务主管或管理员分配教务和学管。"}
+              </p>}
               {serviceFields}
               {!old && (
                 <>
                   <h3 className="form-head">建档阶段</h3>
                   <Select b={mode} k="phase" items={Object.entries(phases)} required />
                   {mode.v.phase === "paused" && <Text b={mode} k="reason" title="暂停原因" type="area" />}
-                  {mode.v.phase === "completed" && <ClosureFields b={cl} />}
-                  {w.planAccess && mode.v.phase!=="completed" && <>
+                  {mode.v.phase === "completed" && <ClosureFields b={cl} allowAdmission={canAddSchool} />}
+                  {w.planAccess?.manager && mode.v.phase!=="completed" && <>
                     <Toggle b={mode} k="addSchool" title="同时新增学校" />
                     {addingSchool && <>
                       <PreparationFields b={app} formal={newFormal} />

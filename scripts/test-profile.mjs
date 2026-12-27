@@ -300,20 +300,31 @@ async function run() {
   };
   const key = randomUUID(),
     payload = { student, service };
-  const created = await call("services", "POST", payload, { key });
-  assert.deepEqual(await call("services", "POST", payload, { key }), created);
-  const replay = await call("services", "POST", payload, { key, headers: syncHeaders(initial.cursor) });
+  const unassignedStudent = { ...student, manager: "" };
+  const unassignedService = { ...service, teacher: "" };
+  assert.equal((await call("students", "POST", student, { status: 403 })).field, "manager");
+  for (const draft of [unassignedService, { serviceType: "teaching", totalUnits: 1 }]) {
+    const assigned = { ...draft, teacher: service.teacher };
+    assert.equal((await call("services", "POST", { student, service: draft }, { status: 403 })).field, "manager");
+    assert.equal((await call("services", "POST", { student: unassignedStudent, service: assigned }, { status: 403 })).field, "teacher");
+  }
+  const createOpts = { key, cookie: adminCookie };
+  const created = await call("services", "POST", payload, createOpts);
+  assert.deepEqual(await call("services", "POST", payload, createOpts), created);
+  const replay = await call("services", "POST", payload, { ...createOpts, headers: syncHeaders(initial.cursor) });
   assert.equal(replay.workspace.full, false);
   assert.equal(replay.workspace.data.students[0].id, created.studentId);
   assert.equal(replay.workspace.data.students[0].declaration, "暂无语言成绩");
   assert.equal(replay.workspace.data.services[0].id, created.serviceId);
-  await call("services", "POST", { ...payload, reason: "变更请求" }, { key, status: 409 });
+  assert.equal(replay.workspace.data.students[0].manager, student.manager);
+  assert.equal(replay.workspace.data.services[0].teacher, service.teacher);
+  await call("services", "POST", { ...payload, reason: "变更请求" }, { ...createOpts, status: 409 });
   const sid = created.studentId,
     vid = created.id;
   await call(
     "students",
     "POST",
-    { ...student, name: "验收学生" },
+    { ...unassignedStudent, name: "验收学生" },
     { status: 409 },
   );
   const svc = () => call("services/" + vid),
@@ -351,7 +362,7 @@ async function run() {
   for (const progress of ["出愿中", "完成申请", "确定退款"]) {
     assert.equal((await editService({ progress }, 422)).field, "progress");
     const rejected = await call("students/" + sid + "/services", "POST", {
-      service: { ...service, status: "当期申请", progress },
+      service: { ...unassignedService, status: "当期申请", progress },
     }, { status: 422 });
     assert.equal(rejected.field, "progress");
   }

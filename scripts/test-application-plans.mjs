@@ -238,6 +238,21 @@ export async function checkPlans({
   assert.equal((await profile()).manager, manager);
   assert.equal((await profile()).version, assignedStudent.version);
   assert.equal((await svc()).version, assignedService.version);
+  const servicePath = studentPath + "/services";
+  await call(servicePath, "POST", { service: s }, denied);
+  await call(servicePath, "POST", s, denied);
+  await call("services", "POST", { studentId, service: s }, denied);
+  const vacant = { ...s, teacher: "" };
+  await call("services", "POST", { studentId, student: { manager: nextManager }, service: vacant }, denied);
+  const newProfile = { name: "待分配独立建档", location: "日本", orderMonth: "2026-12" };
+  const standalone = await call("students", "POST", newProfile, other);
+  assert.equal((await call("students/" + standalone.id)).manager, "");
+  const combined = await call("services", "POST", {
+    student: { ...newProfile, name: "待分配一并建档" }, service: vacant,
+  }, other);
+  assert.equal((await call("students/" + combined.studentId)).manager, "");
+  assert.equal((await call("services/" + combined.id)).teacher, "");
+  assert.ok(!(await call("workspace", "GET", undefined, other)).planAccess.services.includes(combined.id));
   const replacement = active("teacher");
   const originalTeacher = (await svc()).teacher;
   assert.notEqual(replacement, originalTeacher);
@@ -280,6 +295,11 @@ export async function checkPlans({
     !(await call("history/services/" + id, "GET", undefined, other)).some((r) => r.entity === "application_plans"),
   );
   await supervise(staff.id, true);
+  const allocated = await call("services", "POST", {
+    student: { ...newProfile, name: "主管首次分配", manager }, service: s,
+  }, other);
+  assert.equal((await call("students/" + allocated.studentId)).manager, manager);
+  assert.equal((await call("services/" + allocated.id)).teacher, s.teacher);
   await patchStudent({ manager: nextManager }, other);
   assert.equal((await profile()).manager, nextManager);
   await write("", { student: { expectedVersion: (await profile()).version, manager: "" } }, other);
@@ -293,6 +313,10 @@ export async function checkPlans({
   const supervisorView = await call("workspace?sync=1", "GET", undefined, other);
   assert.equal(supervisorView.data.applications.find((a) => a.id === first.id).guide, guide);
   await supervise(staff.id, false);
+  const appended = await call("students/" + allocated.studentId + "/services", "POST", { service: vacant }, other);
+  assert.equal((await call("services/" + appended.id)).teacher, "");
+  assert.equal((await call("students/" + allocated.studentId)).manager, manager);
+  assert.equal((await call("services/" + allocated.id)).teacher, s.teacher);
   const restricted = await call("workspace?since=" + supervisorView.cursor, "GET", undefined, other);
   assert.equal(restricted.data.planAccess.manager, false);
   assert.ok(!restricted.data.applications.some((a) => a.serviceId === id));
