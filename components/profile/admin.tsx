@@ -1,4 +1,5 @@
 "use client";
+import { managesAcademics } from "../../lib/profile/account-access.mjs";
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { catalogs, passwordLength, type Account, type Catalog, type Kind } from "../../lib/profile/model";
@@ -46,7 +47,7 @@ function DeleteCatalog({ item }: { item: Catalog }) {
   );
 }
 export function CatalogPage() {
-  const { w, open } = useSite(),
+  const { w, open, user } = useSite(),
     [kind, setKind] = useState<Kind>("channel"),
     [q, setQ] = useState("");
   const items = w.catalogs
@@ -128,7 +129,7 @@ export function CatalogPage() {
                       </span>
                     </td>
                     <td>
-                      <div className="actions">
+                      {kind === "teacher" && !managesAcademics(user) ? "仅主管或管理员可修改" : <div className="actions">
                         <button
                           className="row-action edit"
                           onClick={() =>
@@ -146,7 +147,7 @@ export function CatalogPage() {
                         >
                           删除
                         </button>
-                      </div>
+                      </div>}
                     </td>
                   </tr>
                 ))}

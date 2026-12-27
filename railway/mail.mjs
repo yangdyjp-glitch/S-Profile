@@ -1,4 +1,6 @@
 import { join } from "node:path";
+import { managesAcademics } from "../lib/profile/account-access.mjs";
+import { responsibleTeacher, teacherLinks } from "../lib/profile/teacher-links.mjs";
 import { checkpoint } from "./sync-preflight.mjs";
 import { syncMonitor } from "./sync-monitor.mjs";
 import { mailStore } from "./mail-store.mjs";
@@ -24,6 +26,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
   const store = mailStore(join(directory, "application-mail.sqlite"), secret);
   const { one, all, run, tx } = store;
   const env=matchOptions.env??process.env;
+  const linksByAccount = matchOptions.teacherLinks ?? teacherLinks(env.APP_TEACHER_LINKS);
   if(env.RAILWAY_ENVIRONMENT_ID && env.SYNC_MONITOR_ENABLED==="0")
     void checkpoint(directory).then(result=>console.info("sync-monitor checkpoint",JSON.stringify(result)))
       .catch(()=>console.warn("sync-monitor checkpoint unavailable"));
@@ -94,7 +97,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     monitor,
   );
   async function scope(actor, student) {
-    const manager = actor.role === "admin" || actor.isAcademicSupervisor === true;
+    const manager = managesAcademics(actor);
     const students = student ? [student] : all("SELECT DISTINCT student FROM boxes").map((b) => b.student);
     const list = await services(students);
     if (manager || !list.length) return { manager, list };
@@ -102,11 +105,8 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       query('SELECT id,name FROM "user" WHERE coalesce(banned,0)=0 AND name=?', actor.name),
       query("SELECT id,data FROM catalogs WHERE kind='teacher'"),
     ]);
-    const own = teachers.filter((r) => unpack(r).name === actor.name && !unpack(r).deleted);
-    const id =
-      actor.name.trim() && members.length === 1 && members[0].id === actor.id && own.length === 1
-        ? own[0].id
-        : null;
+    const id = responsibleTeacher(linksByAccount, actor, members,
+      teachers.map(r => ({ ...unpack(r), id: r.id })), true);
     return { manager, total: list.length, list: list.filter((s) => id && s.teacher === id) };
   }
   const directoryService=createDirectory(db,store,scope,env);
@@ -141,7 +141,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     if (!get && request.method !== "POST") fail("不支持的请求", 405);
     const input = get ? Object.fromEntries(url.searchParams) : await body();
     if(op==="monitor"){
-      if(actor.role!=="admin")fail();
+      if(!managesAcademics(actor))fail();
       try{return json(get?monitor.report(actor.id,input.brief==="1"):await monitor.action(actor.id,input))}
       catch(e){if(e.publicStatus)throw e;fail("监控状态未知",503)}
     }

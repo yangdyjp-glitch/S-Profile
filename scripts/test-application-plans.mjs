@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tokyoDay, schoolCounts } from "../lib/profile/model.ts";
 import { defaultFilters, serviceRows } from "../lib/profile/list.ts";
 import { studentStatistics } from "../lib/profile/statistics.ts";
+import { responsibleTeacher, teacherLinks } from "../lib/profile/teacher-links.mjs";
 
 export async function checkPlans({
   runtime,
@@ -211,6 +212,31 @@ export async function checkPlans({
   await update(p2, "", { deadline: date(-1) });
   assert.equal((await plans()).find((p) => p.id === p2).deadline, date(-1));
   const other = { cookie: memberCookie };
+  const replacement = active("teacher");
+  const originalTeacher = (await svc()).teacher;
+  assert.notEqual(replacement, originalTeacher);
+  for (const teacher of [replacement, ""])
+    await write("", { teacher }, { ...other, status: 403 });
+  assert.equal((await svc()).teacher, originalTeacher);
+  const roster = (await get()).catalogs.find(c => c.id === originalTeacher);
+  await call("catalogs/teacher/"+originalTeacher, "PATCH", {expectedVersion:roster.version,name:"另一个名字"}, {...other,status:403});
+  await call("catalogs/teacher/"+originalTeacher, "DELETE", {expectedVersion:roster.version}, {...other,status:403});
+  // A named binding has priority over a different or missing display name.
+  const map = JSON.stringify({[staff.id]: originalTeacher});
+  const links = teacherLinks(map);
+  assert.throws(() => teacherLinks(JSON.stringify({first:originalTeacher,second:originalTeacher})));
+  assert.equal(responsibleTeacher(links, staff, [], [{...roster,active:false}]), "");
+  assert.equal(responsibleTeacher(links, ownerAccess, [ownerAccess], [roster]), "");
+  await runtime.configurePlans({...flags,APP_TEACHER_LINKS:map});
+  const linked = await call("workspace","GET",undefined,other);
+  assert.equal(linked.planAccess.teacher, originalTeacher);
+  assert.equal(linked.planAccess.manager, false);
+  assert.ok(linked.plans.some(p=>p.id===p2));
+  assert.ok(linked.applications.some(a=>a.id===first.id));
+  await update(p2, "", {remarks:"负责教务更新"}, other);
+  await app(first.id, "", {remarks:"已递交核对"}, other);
+  await write("", {teacher:replacement}, {...other,status:403});
+  await runtime.configurePlans(flags);
   assert.ok(!(await call("workspace", "GET", undefined, other)).plans.some((p) => p.id === p2));
   await call("applications/" + first.id, "GET", undefined, { ...other, status: 403 });
   await call("plans/" + p2, "GET", undefined, { ...other, status: 403 });
@@ -229,6 +255,10 @@ export async function checkPlans({
   );
   await supervise(staff.id, true);
   assert.ok((await call("workspace", "GET", undefined, other)).plans.some((x) => x.id === p2));
+  await write("", {teacher:replacement}, other);
+  assert.equal((await svc()).teacher, replacement);
+  await write("", {teacher:originalTeacher}, other);
+  await update(p2, "", {remarks:"主管核对"}, other);
   await app(first.id, "void", { reason: "需核对" }, { ...other, status: 403 });
   const supervisorView = await call("workspace?sync=1", "GET", undefined, other);
   assert.equal(supervisorView.data.applications.find((a) => a.id === first.id).guide, guide);

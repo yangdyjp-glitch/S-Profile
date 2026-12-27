@@ -30,8 +30,9 @@ try {
   });
   const ctx = () => browser.newContext({ baseURL: origin, viewport: { width: 1440, height: 950 } });
   const admin = await ctx();
-  async function post(c, path, data, headers = {}) {
-    const r = await c.request.post("/api/" + path, {
+  async function post(c, path, data, headers = {}, method = "POST") {
+    const r = await c.request.fetch("/api/" + path, {
+      method,
       data,
       headers: { origin, "idempotency-key": randomUUID(), ...headers },
     });
@@ -45,7 +46,7 @@ try {
   const teacher = await ctx();
   const teacherName = "试用教务";
   const { id: teacherId } = await post(admin, "catalogs/teacher", { name: teacherName });
-  await post(admin, "admin/users", { username: "qa.teacher", name: teacherName, password, role: "user" });
+  const member = await post(admin, "admin/users", { username: "qa.teacher", name: teacherName, password, role: "user" });
   await post(teacher, "auth/sign-in/username", { username: "qa.teacher", password });
   const name = "出愿测试学生";
   const { catalogs } = await (await admin.request.get("/api/workspace")).json();
@@ -109,6 +110,8 @@ try {
     const link = page.locator(".school-count-link");
     await link.waitFor();
     assert.equal(await link.count(), 1);
+    assert.equal(await page.locator('select[name="teacher"]').count(), 0);
+    assert.equal(await button(page, "同步监控").count(), 0);
     assert.equal(await link.innerText(), planned + "/" + submitted);
     const column = await link.evaluate((button) => {
       const cell = button.closest("td");
@@ -218,6 +221,20 @@ try {
   assert.equal(state.services[0].phase, "applying");
   await switchStage("进行中");
   await board("progress", 0, 2);
+  assert.equal(await page.locator('select[name="teacher"]').count(), 0);
+  await post(admin,"admin/users/"+member.id,{action:"academicSupervisor",enabled:true},{}, "PATCH");
+  await page.goto("/#services");
+  await page.reload();
+  await page.locator('select[name="teacher"]').first().waitFor();
+  await button(page, "打开导航").click();
+  await button(page, "同步监控").click();
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.getByRole("heading", {name:"邮件与 Drive 同步监控"}).waitFor();
+  assert.equal(await button(page,"教授库扫描报告").count(),0);
+  assert.equal(await button(page,"邮件准备看板").count(),0);
+  assert.equal(await button(page,"管理后台").count(),0);
+  await page.locator(".sm-heading").getByText("服务工作台").click();
+  await page.locator(".phase-card.progress").waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "School UI passed: assigned teacher, manual stages, both school counts, edits, reload, mobile and admissions.",

@@ -10,10 +10,13 @@ import type {
 } from "./model";
 import { all, one } from "./store";
 import { Problem } from "./validation";
+import { managesAcademics } from "./account-access.mjs";
+import { responsibleTeacher } from "./teacher-links.mjs";
 
 type Flags = {
   APP_PLAN_ENABLED?: string;
   APP_PLAN_USERS?: string;
+  TEACHER_LINKS?: Map<string, string>;
   MAIL?: { planContacts(student: string, service: string): ProfessorSnapshot[] };
 };
 export type PlanScope = {
@@ -30,7 +33,7 @@ export async function planScope(
   const settings = env as Flags;
   const ids = (settings.APP_PLAN_USERS || "").split(",").map((v) => v.trim());
   if (settings.APP_PLAN_ENABLED !== "1" || !actor.username || !ids.includes(actor.username)) return;
-  const manager = actor.role === "admin" || actor.isAcademicSupervisor === true;
+  const manager = managesAcademics(actor);
   const [users, teachers] = await Promise.all([
     db
       .prepare('SELECT id FROM "user" WHERE coalesce(banned,0)=0 AND name=?')
@@ -38,11 +41,7 @@ export async function planScope(
       .all<{ id: string }>(),
     all<Catalog>(db, "catalogs", "WHERE kind='teacher'"),
   ]);
-  const matches = teachers.filter((t) => !t.deleted && t.active && t.name === actor.name);
-  const teacher =
-    actor.name.trim() && users.results.length === 1 && users.results[0].id === actor.id && matches.length === 1
-      ? matches[0].id
-      : "";
+  const teacher = responsibleTeacher(settings.TEACHER_LINKS ?? new Map(), actor, users.results, teachers);
   return {
     manager,
     teacher,

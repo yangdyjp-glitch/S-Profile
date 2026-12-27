@@ -438,10 +438,10 @@ async function run() {
   const perfPath = "services/" + vid + "/performance";
   const recipients = { teacher: before.teacher, manager: cat("manager") };
   await call(perfPath, "PUT", { decision: "include", recipients, expectedVersion: before.version }, { status: 403 });
-  await call("services/" + vid, "PATCH", {
-    expectedVersion: (await svc()).version,
-    teacher: cat("teacher", 1),
-  });
+  const reassign = {expectedVersion: (await svc()).version, teacher: cat("teacher", 1)};
+  await call("services/" + vid, "PATCH", reassign, {status:403});
+  assert.equal((await svc()).teacher, before.teacher);
+  await call("services/" + vid, "PATCH", reassign, {cookie:adminCookie});
   assert.equal((await svc()).rewards.teacher, undefined);
   const version = (await svc()).version,
     updates = await Promise.all(

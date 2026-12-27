@@ -26,7 +26,7 @@ import {
   type Workspace,
 } from "../../lib/profile/model";
 import { defaultFilters, type Filters } from "../../lib/profile/list";
-import { profileRoleLabel } from "../../lib/profile/account-access.mjs";
+import { managesAcademics, profileRoleLabel } from "../../lib/profile/account-access.mjs";
 import type { StudentSort } from "../../lib/profile/student-list";
 import { logoutTyai, openTyaiLogin, profilePath, usesTyai } from "../../lib/profile/portal";
 import { mergeWorkspace, type WorkspaceUpdate } from "../../lib/profile/sync";
@@ -52,6 +52,7 @@ import {
 } from "./ui";
 import { ExportDialog, Students, Workbench } from "./workbench";
 const adminImportsRoute = "admin/imports";
+const tyaiWorkspaceHref = "/?view=workspace";
 const SyncMonitor = lazy(() => import("./sync-monitor"));
 function MonitorCount() {
   const [n,set]=useState(0);
@@ -75,7 +76,7 @@ type CrmAccess = "none" | "import" | "orders";
 type SiteAccess = { user: Account | null; canSetup: boolean; canManageAccounts: boolean; canViewCrmOrders: boolean; canImportCrmOrders: boolean; workspace?: WorkspaceUpdate };
 function crmAccessFor(a: SiteAccess): CrmAccess {
   if (!a.user || a.canImportCrmOrders !== true) return "none";
-  return a.user.role === "admin" && a.canViewCrmOrders === true ? "orders" : "import";
+  return managesAcademics(a.user) && a.canViewCrmOrders === true ? "orders" : "import";
 }
 const businessNav = [
   { key: "services", name: "服务工作台", en: "Services", icon: LayoutDashboard },
@@ -422,12 +423,12 @@ export default function Site() {
   }
   if (checking && !user) return <div role="status" className="desk-loading">正在打开工作台</div>;
   if ((!user || !site) && usesTyai())
-    return <Empty title={error || "正在前往 TYAI 登录"} action={<a className="btn" href="/?view=workspace">返回 TYAI 工作台</a>} />;
+    return <Empty title={error || "正在前往 TYAI 登录"} action={<a className="btn" href={tyaiWorkspaceHref}>返回 TYAI 工作台</a>} />;
   if (!user || !site)
     return <Login canSetup={canSetup} refresh={access} accessError={error} />;
   const [page, id, child, selectedServiceId] = (blockedOrderRoute ? "services" : route).split("/"),
-    monitorPage = route === "admin/sync" && user.role === "admin",
-    adminImports = (route === adminImportsRoute || monitorPage) && user.role === "admin",
+    monitorPage = route === "admin/sync" && managesAcademics(user),
+    adminImports = monitorPage || (route === adminImportsRoute && user.role === "admin"),
     studentDetail = page === "student" || page === "service",
     legacyService = page === "service" ? w.services.find((s) => s.id === id) : undefined,
     section = studentDetail ? detailList : page,
@@ -485,10 +486,10 @@ export default function Site() {
                   <Download size={18} aria-hidden="true" />导出 Excel
                 </button>
               )}
-              {user.role === "admin" && (
+              {managesAcademics(user) && (
                 <button type="button" className={adminImports ? "active" : undefined}
-                  aria-current={adminImports ? "page" : undefined} onClick={() => go(adminImportsRoute)}>
-                  <FolderInput size={18} aria-hidden="true" />管理后台<MonitorCount key={user.id}/>
+                  aria-current={adminImports ? "page" : undefined} onClick={() => go(user.role === "admin" ? adminImportsRoute : "admin/sync")}>
+                  <FolderInput size={18} aria-hidden="true" />{user.role === "admin" ? "管理后台" : "同步监控"}<MonitorCount key={user.id}/>
                 </button>
               )}
             </div>
@@ -504,7 +505,7 @@ export default function Site() {
             <div className="ty-account__tools" role="group" aria-label="账号操作">
               {inPortal ? (
                 <>
-                  <a className="ty-account__action" href="/?view=workspace" aria-label="返回 TYAI 工作台" title="返回 TYAI 工作台">
+                  <a className="ty-account__action" href={tyaiWorkspaceHref} aria-label="返回 TYAI 工作台" title="返回 TYAI 工作台">
                     <span className="ty-account__icon" data-icon="home" aria-hidden="true" />工作台
                   </a>
                   <a className="ty-account__action" href="/account" aria-label="个人账号" title="个人账号">
@@ -523,7 +524,7 @@ export default function Site() {
           </section>
         </aside>
         <div className="shell-body" inert={menu}>
-          <header className="ty-profile-bar"><span><LayoutDashboard size={16} />集团工作台<ChevronRight size={13} />{createElement('tyai-module', null, 'S-Profile')}<ChevronRight size={13} /><b>{adminImports ? "管理后台" : page === "student" ? "学生详情" : nav.find(n => n.key === active)?.name || "工作台"}</b></span><Density key={user.id} account={user.id} canAdjust={user.role === "admin"} /><span><CalendarDays size={15} />{new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" })}</span></header>
+          <header className="ty-profile-bar"><span><LayoutDashboard size={16} />集团工作台<ChevronRight size={13} />{createElement('tyai-module', null, 'S-Profile')}<ChevronRight size={13} /><b>{monitorPage ? "同步监控" : adminImports ? "管理后台" : page === "student" ? "学生详情" : nav.find(n => n.key === active)?.name || "工作台"}</b></span><Density key={user.id} account={user.id} canAdjust={user.role === "admin"} /><span><CalendarDays size={15} />{new Date().toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" })}</span></header>
           <main className="workspace-main">
             <button
               ref={navToggle}
@@ -593,7 +594,7 @@ export default function Site() {
               </Suspense>
             ) : adminImports ? (
               <Suspense fallback={<div role="status" className="desk-loading">正在打开管理后台</div>}>
-                                  {monitorPage?<SyncMonitor key={user.id}/>:<ImportPage />}
+                {monitorPage ? <SyncMonitor key={user.id + ":" + user.role} /> : <ImportPage />}
               </Suspense>
             ) : page === "catalogs" ? (
               <CatalogPage />

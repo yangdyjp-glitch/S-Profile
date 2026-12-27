@@ -175,24 +175,22 @@ export default function SyncMonitor() {
   }
   const heading = (
     <div className="sm-heading">
-      <button className="btn" onClick={() => (sub ? open("") : go("admin/imports"))}>
+      <button className="btn" onClick={() => (sub ? open("") : go(user.role === "admin" ? "admin/imports" : "services"))}>
         <ArrowLeft size={15} />
-        {sub ? "同步监控" : "管理后台"}
+        {sub ? "同步监控" : user.role === "admin" ? "管理后台" : "服务工作台"}
       </button>
       <h2>邮件与 Drive 同步监控</h2>
-      <button className="btn" onClick={() => open("readiness")}>
-        邮件准备看板
-      </button>
-      <button className="btn" onClick={() => open("report")}>
-        教授库扫描报告
-      </button>
+      {user.role === "admin" && <>
+        <button className="btn" onClick={() => open("readiness")}>邮件准备看板</button>
+        <button className="btn" onClick={() => open("report")}>教授库扫描报告</button>
+      </>}
       <button className="btn" onClick={load}>
         <RefreshCw size={14} />
         刷新
       </button>
     </div>
   );
-  if (sub)
+  if (sub && user.role === "admin")
     return (
       <section className="sync-view">
         {heading}

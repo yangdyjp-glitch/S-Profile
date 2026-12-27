@@ -1,4 +1,5 @@
 "use client";
+import { managesAcademics } from "../../lib/profile/account-access.mjs";
 import { PlanEditor, PreparationFields } from "./school-plans";
 import { Fragment, useId } from "react";
 import { Plus } from "lucide-react";
@@ -243,7 +244,7 @@ export function ServiceEditor({
   initialStatus?: string;
   onDismiss?: () => void;
 }) {
-  const { w, go, open } = useSite();
+  const { w, user, go, open } = useSite();
   const crm = useCrmOrderImport(studentId);
   const sourceOrder = crm.active ? crm.order : order,
     draftKey = crm.active ? "crm/" + (crm.order?.order_no ?? "") : "manual",
@@ -278,7 +279,7 @@ export function ServiceEditor({
   const newFormal = addingSchool && canSubmit && mode.v.submitted;
   const newPlan = addingSchool && !newFormal;
   const editedField = progressChange ? "progress" : field;
-  const keys = serviceFormKeys(b.v, editedField);
+  const keys = serviceFormKeys(b.v, editedField).filter(k => k !== "teacher" || !old || managesAcademics(user));
   const quick = !!editedField;
   const values = { ...b.v, targets: b.v.targets.filter(Boolean) };
   const updates = changed(old, values, keys);

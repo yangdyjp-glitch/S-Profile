@@ -63,7 +63,7 @@ import { ActionEditor, EntryEditor, SchoolEditor, ServiceEditor, StudentEditor, 
 import { projectLevel, ProjectNames } from "./project-names";
 import { WorkbenchChoices, workbenchChoiceFields } from "./workbench-choices";
 import { ColumnFilterPicker, CountedOptions, InstitutionPicker, OrderPeriodPicker, columnFilterOptions } from "./workbench-filters";
-type ListActions = Pick<ReturnType<typeof useSite>, "open" | "go" | "write" | "refresh" | "notice">;
+type ListActions = Pick<ReturnType<typeof useSite>, "open" | "go" | "write" | "refresh" | "notice" | "user">;
 type ListField = ServiceListField | "name" | "entry";
 const fieldNames: Record<ListField, string> = {
   name: "姓名", major: "专业", projects: "合同项目", statusTargets: "学生状况与目标时间",
@@ -521,9 +521,9 @@ export function Workbench({
   scrollPositionRef: RefObject<{ top: number; left: number }>;
   restoringScroll: boolean;
 }) {
-  const { w, open, go, write, refresh, notice } = useSite(),
+  const { w, user, open, go, write, refresh, notice } = useSite(),
     [more, setMore] = useState(false);
-  const actions = useMemo(() => ({ open, go, write, refresh, notice }), [open, go, write, refresh, notice]);
+  const actions = useMemo(() => ({ user, open, go, write, refresh, notice }), [user, open, go, write, refresh, notice]);
   const viewport = useRef<HTMLDivElement>(null);
   const set = (k: keyof Filters, v: string) => changeFilters({ ...f, [k]: v });
   const completed = f.phase === "completed";

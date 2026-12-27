@@ -9,6 +9,7 @@ import { legacyApplication, allowService, planData, planHistory, planScope } fro
 import type { Application, Workspace } from "./model";
 import { business } from "./business";
 import { channelStates, setChannelMode } from "./channel-sync";
+import { managesAcademics } from "./account-access.mjs";
 export { reconcileChannels } from "./channel-sync";
 import { attachCrmOrder, crmOrderCategories, crmOrders, crmOrderPage, orderIdentity, hasActiveCrmAccount, syncOrder, type CrmServiceType } from "./crm-orders";
 import {
@@ -146,7 +147,7 @@ export async function api(
       ]) : [false, undefined];
       return json({
         user: actor,
-        canViewCrmOrders: actor?.role === "admin" && canImportCrmOrders,
+        canViewCrmOrders: managesAcademics(actor) && canImportCrmOrders,
         canManageAccounts: portal ? portal.platformAdmin === true : actor?.role === "admin",
         canImportCrmOrders,
         canSetup: !actor && (await setupAvailable(request, env, isSetupOwner)),
@@ -200,8 +201,8 @@ export async function api(
     if (section === "tail-payments" && p.length === 1 && method === "GET")
       return json({ states: await crmTailStates(db, env.CRM_TAIL_SYNC === true) });
     const requireCrmAccess = async (scope: "page" | "import") => {
-      if (scope === "page" && actor.role !== "admin")
-        throw new Problem(403, "CRM 签约订单页面仅向管理员开放", "crmOrdersPage");
+      if (scope === "page" && !managesAcademics(actor))
+        throw new Problem(403, "CRM 签约订单页面仅向管理员和教务主管开放", "crmOrdersPage");
       if (!await hasActiveCrmAccount(db, portal?.crmLocalId))
         throw new Problem(403, "签约订单需要同时拥有 S Profile 和 CRM 权限", "crmOrderNo");
     };

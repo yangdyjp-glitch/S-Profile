@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempDisposable } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { syncMonitor } from "../railway/sync-monitor.mjs";
 import { bookId } from "../railway/sync-checks.mjs";
@@ -224,7 +225,7 @@ try {
   const storage = await openStorage(temp.path);
   const api = createMail(temp.path, "x".repeat(48), storage.DB, imap, { env: { ...env } });
   try {
-    for (const user of [{ role: "user" }, { role: "user", isAcademicSupervisor: true }])
+    for (const user of [{ role: "user" }, { role: "user", isAcademicSupervisor: false }])
       for (const method of ["GET", "POST"]) {
         const reply = await api.handle(
           new Request("https://example.invalid/api/mail/monitor", { method }),
@@ -234,6 +235,22 @@ try {
         assert.equal(reply.status, 403);
       }
     await new Promise((r) => setTimeout(r, 50));
+    const lead = {role: "user", isAcademicSupervisor: true, id: "lead"};
+    for (const path of ["monitor","monitor?brief=1","drive","readiness","archive","directory?action=report"]) {
+      const res = await api.handle(new Request("https://example.invalid/api/mail/" + path), lead);
+      assert.equal(res.status, path.startsWith("monitor") ? 200 : 403, path);
+    }
+    // The HTTP fixture has its own monitor database, separate from the simulated clock above.
+    const events = new DatabaseSync(join(temp.path, "sync-monitor.sqlite"));
+    try {
+      const result = events.prepare("INSERT INTO incidents(object,code,level,first,last,detail) VALUES('test','mail','block',?,?,'{}')")
+        .run(Date.now(), Date.now());
+      const id = Number(result.lastInsertRowid);
+      const claim = await api.handle(new Request("https://example.invalid/api/mail/monitor", {method:"POST"}),
+        lead, async () => ({action:"claim",id,note}));
+      assert.equal(claim.status,200);
+      assert.equal(events.prepare("SELECT owner FROM incidents WHERE id=?").get(id).owner,lead.id);
+    } finally { events.close(); }
     const reply = await api.handle(new Request("https://example.invalid/api/mail/monitor"), {
       role: "admin",
       id: actor,

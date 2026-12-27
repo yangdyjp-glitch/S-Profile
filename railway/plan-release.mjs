@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { responsibleTeacher, teacherLinks } from "../lib/profile/teacher-links.mjs";
 
 // Take one private recovery copy on the application volume, before migration 013.
 // Keep names, mail, credentials and workbooks out of the release log.
@@ -56,14 +57,26 @@ export async function reportPlanRollout(client) {
     .map((v) => v.trim())
     .filter(Boolean);
   if (!logins.length) return;
-  const result = await client.query(
-    `SELECT count(*)::int AS matched,
-    count(*) FILTER (WHERE u.role IN ('admin','admin_academic_supervisor','academic_supervisor'))::int AS managers,
-    count(*) FILTER (WHERE (SELECT count(*) FROM catalogs c WHERE c.kind='teacher'
-      AND c.data::jsonb->>'name'=u.name AND c.data::jsonb->>'active'='true')=1
-      AND (SELECT count(*) FROM "user" v WHERE coalesce(v.banned,0)=0 AND v.name=u.name)=1)::int AS assigned
-    FROM "user" u WHERE coalesce(u.banned,0)=0 AND u.username=ANY($1::text[])`,
+  const links = teacherLinks(process.env.APP_TEACHER_LINKS);
+  const { rows: users } = await client.query(
+    `SELECT id,name,role,(SELECT count(*)=1 FROM "user" v WHERE coalesce(v.banned,0)=0 AND v.name=u.name) AS unique_name
+       FROM "user" u WHERE coalesce(u.banned,0)=0 AND u.username=ANY($1::text[])`,
     [logins],
+  );
+  const { rows: teachers } = await client.query(
+    "SELECT id,data::jsonb->>'name' AS name FROM catalogs WHERE kind='teacher' AND data::jsonb->>'active'='true' AND (data::jsonb->>'deleted') IS DISTINCT FROM 'true'",
+  );
+  const catalog = teachers.map(t => ({ ...t, active: true }));
+  const assigned = users.filter(u => responsibleTeacher(links, u, u.unique_name ? [u] : [], catalog));
+  const bound = assigned.filter(u => links.has(u.id)).map(u => links.get(u.id));
+  const { rows: [counts] } = await client.query(
+    `SELECT count(DISTINCT data::jsonb->>'teacher')::int AS covered,
+            count(*)::int AS in_progress
+       FROM services s WHERE data::jsonb->>'teacher'=ANY($1::text[])
+        AND data::jsonb->>'phase' IN ('progress','applying')
+        AND (data::jsonb->>'serviceType') IS DISTINCT FROM 'teaching'
+        AND NOT EXISTS (SELECT 1 FROM deleted_students d WHERE d.student_id=s.student_id)
+        AND NOT EXISTS (SELECT 1 FROM deleted_services d WHERE d.service_id=s.id)`, [bound],
   );
   const enabled = process.env.APP_PLAN_ENABLED === "1";
   console.info(
@@ -71,7 +84,13 @@ export async function reportPlanRollout(client) {
     JSON.stringify({
       enabled,
       requested: logins.length,
-      ...result.rows[0],
+      matched: users.length,
+      // TYAI supervision is checked on each request, not stored in the base role.
+      localManagers: users.filter(u => ["admin","admin_academic_supervisor","academic_supervisor"].includes(u.role)).length,
+      assigned: assigned.length,
+      configuredBindings: links.size,
+      matchedBindings: bound.length,
+      ...counts,
     }),
   );
 }

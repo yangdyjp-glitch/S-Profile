@@ -1,3 +1,4 @@
+import { managesAcademics } from "./account-access.mjs";
 import {
   catalogs,
   closureKinds,
@@ -214,6 +215,8 @@ export async function business(
     if (!creating && !changing) throw new Problem(404, "名册操作不存在");
     const old = child ? await catalogItem(db, key, child) : null;
     if (old) {
+      if (old.kind === "teacher" && !managesAcademics(actor))
+        throw new Problem(403, "仅教务主管和管理员可修改教务名册");
       expect(old, input.expectedVersion);
       if (method === "DELETE") {
         const removed = { ...bump(old), active: false, deleted: true };
@@ -416,6 +419,8 @@ export async function business(
         version: old.version + 1,
         updatedAt: stamp(),
       });
+      if ((s.teacher || "") !== (old.teacher || "") && !managesAcademics(actor))
+        throw new Problem(403, "仅教务主管和管理员可更换负责教务", "teacher");
       if (Object.hasOwn(input, "original")) s.original.sort();
       if (
         (old.phase === "paused" || old.phase === "completed") &&

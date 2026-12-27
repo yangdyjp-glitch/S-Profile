@@ -30,10 +30,11 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
   const db = await openPostgres(appUrl, directory);
   const env = { DB: db.DB, CRM_TAIL_SYNC: true, BETTER_AUTH_SECRET: randomBytes(48).toString("hex") };
   try {
-    for (const role of ["admin", "user"]) for (const active of [true, false]) {
-      const member = { id: "test-" + role, name: "权限测试", username: role, role };
+    for (const role of ["admin", "academic_supervisor", "user"]) for (const active of [true, false]) {
+      const member = { id: "test-" + role, name: "权限测试", username: role,
+        role: role === "admin" ? "admin" : "user", isAcademicSupervisor: role === "academic_supervisor" };
       const portal = { member, crmLocalId: active ? "1" : "2" };
-      const page = role === "admin" && active;
+      const page = role !== "user" && active;
       const call = async (path, expected, data, method = data ? "POST" : "GET") => {
         const request = new Request("http://127.0.0.1/api/" + path, {
           method,

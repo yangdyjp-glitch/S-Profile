@@ -1,6 +1,7 @@
 "use client";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { managesAcademics } from "../../lib/profile/account-access.mjs";
 import {
   catalogOptionLabel, choices, hasLaterTargets, intakeLabel, labelOf, languageStatus, requiresActiveStatus,
   type Row, type Service, type Student,
@@ -74,7 +75,7 @@ export function editableFact(label: string, source: Source): Fact {
 }
 
 export function DetailValue(props: Source & { label: string; describedBy?: string }) {
-  const { w, write, refresh, notice } = useSite();
+  const { w, user, write, refresh, notice } = useSite();
   const panel = useContext(FieldContext)!;
   const [pending, setPending] = useState<string | null>(null);
   const { field, label } = props;
@@ -129,6 +130,8 @@ export function DetailValue(props: Source & { label: string; describedBy?: strin
     options = choices[field as keyof typeof choices].map((v) => [v, v]);
   }
   const display = options.find(([v]) => v === value)?.[1] || value || placeholder;
+  if (field === "teacher" && !managesAcademics(user))
+    return <span id={id} title="请联系教务主管或管理员改派">{display}</span>;
   const tone = fieldTone(field, value, w.catalogs);
 
   async function choose(next: string, anchor: HTMLSelectElement) {

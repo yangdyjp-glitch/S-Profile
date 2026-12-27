@@ -5,6 +5,7 @@ import { LoaderCircle } from "lucide-react";
 import { showsWorkbenchProgress, type WorkbenchGroup } from "../../lib/profile/list";
 import { catalogOptionLabel, choices, requiresActiveStatus, type Catalog, type Service, type Student } from "../../lib/profile/model";
 import { ApiError, type useSite } from "./ui";
+import { managesAcademics } from "../../lib/profile/account-access.mjs";
 
 const staffFields = [
   { key: "teacher", label: "教务", placeholder: "待分配" },
@@ -26,7 +27,7 @@ export function WorkbenchChoices({ group, service, student, staff, actions, draf
   service: Service;
   student: Student;
   staff: Catalog[];
-  actions: Pick<ReturnType<typeof useSite>, "write" | "refresh" | "notice">;
+  actions: Pick<ReturnType<typeof useSite>, "write" | "refresh" | "notice" | "user">;
   draftProgress?: string;
   setDraftProgress: (value: string | null) => void;
 }) {
@@ -73,6 +74,8 @@ export function WorkbenchChoices({ group, service, student, staff, actions, draf
     const allowEmpty = personnel || !!service.missing?.includes(field);
     const person = personnel && value ? staff.find((c) => c.kind === field && c.id === value) : undefined;
     const display = person ? catalogOptionLabel(person) : (personnel ? placeholder : value || placeholder);
+    if (field === "teacher" && !managesAcademics(actions.user))
+      return <td key={field} title="请联系教务主管或管理员改派">{display}</td>;
     const options = !opened[field] ? [] : personnel
       ? staff.filter((c) => c.kind === field && (c.active || c.id === stored)).map((c) => [c.id, catalogOptionLabel(c)])
       : choices[field].map((item) => [item, item]);
