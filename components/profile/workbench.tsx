@@ -346,11 +346,12 @@ function SortButton({ label, title = label, direction, initial = "ascending", on
     </button>
   );
 }
-const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, log, schools, admissions, staff, nameOf, actions, highlight }: {
+const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, log, showSchoolCounts, schools, admissions, staff, nameOf, actions, highlight }: {
   group: WorkbenchGroup;
   service: Service;
   student: Student;
   log?: Entry;
+  showSchoolCounts: boolean;
   schools?: { planned: number; submitted: number };
   admissions?: Application[];
   staff: Catalog[];
@@ -421,11 +422,6 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
               <Pencil size={13} aria-hidden="true" />
             </button>
           </div>
-          {schools && <button className="link school-count-link" type="button"
-            aria-label={st.name + "的出愿学校，拟出愿 " + schools.planned + "，已出愿 " + schools.submitted}
-            onClick={() => go(studentPath(st.id, s.id) + "/school/list")}>
-            拟出愿 {schools.planned} · 已出愿 {schools.submitted}
-          </button>}
         </td>
         <td className="status-target-cell">
           {fieldButton(result ? "targets" : "statusTargets", status + " · " + targets, undefined, <>
@@ -440,6 +436,18 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
         <td className="channel-cell" title={nameOf(s.channel, "渠道待补")}>{nameOf(s.channel, "渠道待补")}</td>
         <WorkbenchChoices group={group} service={s} student={st} staff={staff} actions={actions} draftProgress={progressChange?.value}
           setDraftProgress={(value) => setProgressChange(value ? { service: s, value } : null)} />
+        {showSchoolCounts && (
+          <td className="school-count-col">
+            {schools ? (
+              <button className="link school-count-link" type="button"
+                aria-label={st.name + "的出愿学校，拟出愿 " + schools.planned + "，已出愿 " + schools.submitted}
+                title={"拟出愿 " + schools.planned + "，已出愿 " + schools.submitted + " · 查看学校"}
+                onClick={() => go(studentPath(st.id, s.id) + "/school/list")}>
+                {schools.planned}/{schools.submitted}
+              </button>
+            ) : <span className="subtle" title="无查看权限">—</span>}
+          </td>
+        )}
         {result && (
           <td>
             {group === "admitted" || closure?.kind === "admission" ? (
@@ -469,7 +477,7 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
       </tr>
       {progressChange && showsWorkbenchProgress(group) && (
         <tr className="progress-status-row">
-          <td colSpan={11}>
+          <td colSpan={showSchoolCounts ? 12 : 11}>
             <section className="progress-status-editor" aria-label={st.name + "的申请进度与学生状况"}>
               <strong>申请进度改为「{progressChange.value}」，请确认学生状况</strong>
               <ServiceEditor key={progressChange.value} old={progressChange.service}
@@ -548,6 +556,7 @@ export function Workbench({
   const staff = useMemo(() => w.catalogs.filter((c) => c.kind === "teacher" || c.kind === "manager"), [w.catalogs]);
   const schools = useMemo(() => w.plans && schoolCounts(w.plans, w.applications), [w.plans, w.applications]);
   const managed = useMemo(() => new Set(w.planAccess?.services), [w.planAccess]);
+  const showSchoolCounts = !!w.planAccess && (f.phase === "progress" || f.phase === "applying");
   const counts = useMemo(() => {
     const result = { progress: 0, paused: 0, applying: 0, admitted: 0, completed: 0 };
     for (const service of w.services) {
@@ -685,7 +694,8 @@ export function Workbench({
               scrollPositionRef.current = { top: scrollTop, left: scrollLeft };
             }}
           >
-            <table className={"data-table sticky services-table" + (resultColumn ? " with-closures" : "")} data-phase={f.phase}>
+            <table className={"data-table sticky services-table" + (resultColumn ? " with-closures" : "")}
+              data-phase={f.phase} data-school-counts={showSchoolCounts || undefined}>
               <thead>
                 <tr>
                   <th scope="col" className="name-col" aria-sort={directionFor("name")}>{sortButton("name")}</th>
@@ -706,6 +716,7 @@ export function Workbench({
                     <th key={key} scope="col" className={"choice-col" + (key === "progress" ? " progress-sort-col" : "")}
                       aria-sort={directionFor(key)}>{columnHeading(key)}</th>
                   ))}
+                  {showSchoolCounts && <th scope="col" className="school-count-col">拟/已出愿</th>}
                   {resultColumn && <th scope="col" className="closure-col">{resultColumn}</th>}
                   {resultColumn && <th scope="col" className="performance-col">工资计入情况</th>}
                   {resultColumn && <th scope="col" className="tail-col">尾款</th>}
@@ -716,7 +727,8 @@ export function Workbench({
               <ServiceTableBody key={f.phase} rows={rows} restoringScroll={restoringScroll}
                 renderRow={(s) => (
                   <ServiceRow key={s.id} highlight={preview.selected(s.id)} group={f.phase} service={s} student={students.get(s.studentId)!}
-                    schools={(f.phase === "progress" || f.phase === "applying") && managed.has(s.id)
+                    showSchoolCounts={showSchoolCounts}
+                    schools={showSchoolCounts && managed.has(s.id)
                       ? schools?.get(s.id) ?? noSchools : undefined}
                     log={workbenchEntry(s, latest)}
                     admissions={admissions.get(s.id)} staff={staff} nameOf={cat} actions={actions} />

@@ -109,7 +109,23 @@ try {
     const link = page.locator(".school-count-link");
     await link.waitFor();
     assert.equal(await link.count(), 1);
-    assert.equal(await link.innerText(), "拟出愿 " + planned + " · 已出愿 " + submitted);
+    assert.equal(await link.innerText(), planned + "/" + submitted);
+    const column = await link.evaluate((button) => {
+      const cell = button.closest("td");
+      const headers = cell.closest("table").tHead.rows[0].cells;
+      return {
+        heading: headers[cell.cellIndex].innerText,
+        before: headers[cell.cellIndex - 1].innerText,
+        after: headers[cell.cellIndex + 1].innerText,
+        followUpWidth: headers[cell.cellIndex + 1].clientWidth,
+        aligned: cell.parentElement.cells.length === headers.length,
+      };
+    });
+    assert.equal(column.heading, "拟/已出愿");
+    if (phase === "progress") assert.equal(column.before, "潜在风险");
+    assert.equal(column.after, "最新跟进");
+    assert.ok(column.followUpWidth >= 100, "Keep the follow-up column readable");
+    assert.ok(column.aligned);
     if (planned && submitted) await screenshot("manual-stage-" + phase, page.locator(".list-panel").first());
     await link.click();
     await list.waitFor();
@@ -141,6 +157,7 @@ try {
   await save(dialog, "保存拟出愿");
   await list.getByLabel("甲大学出愿状态").waitFor();
   assert.equal((await read()).plans[0].school, first);
+  await board("progress", 1, 0);
   assert.equal(await page.getByText(/截止提醒/).count(), 0);
   assert.equal((await read()).services[0].phase, "progress");
   assert.equal(await list.getByRole("link").getAttribute("href"), guide);

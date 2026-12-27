@@ -187,13 +187,38 @@ dialog .context-note + .school-fields {
   min-width: 0;
   max-width: 100%;
 }
+.services-table .school-count-col {
+  width: 6em;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* Reserve room for the flexible follow-up column, including with the preview open. */
+.table-scroll:has(> .services-table[data-school-counts]) {
+  container: school-counts / inline-size;
+}
+@container school-counts (max-width: 1399px) {
+  .ty-profile .list-panel .services-table[data-school-counts] {
+    --cell-inset: 5px;
+    --choice-text-width: 4.4ic;
+    min-width: 1150px;
+  }
+  .ty-profile .list-panel .services-table[data-school-counts][data-phase="applying"] { min-width: 990px; }
+  .ty-profile .list-panel .services-table[data-school-counts] :is(th, td) { font-size: 13px; }
+  .ty-profile .services-table[data-school-counts] .major-col { width: 8em; }
+  .ty-profile .services-table[data-school-counts] .channel-col { width: 6.6em; }
+  .ty-profile .services-table[data-school-counts] .status-target-col { width: 151px; }
+  .ty-profile .services-table[data-school-counts] .contract-col { width: 6.5ic; }
+  .ty-profile .services-table[data-school-counts] .risk-col { width: 4.8ic; }
+  .ty-profile .services-table[data-school-counts] .progress-sort-col { width: 88px; }
+}
 .services-table .school-count-link {
-  display: block;
-  font-size: 12px;
-  margin-top: 4px;
+  justify-content: center;
+  width: 100%;
+  min-height: 28px;
+  font-size: inherit;
   padding: 0;
   line-height: 1.5;
-  overflow-wrap: anywhere;
 }
 .plan-contact > .mail-line {
   flex: 1 1 310px;
