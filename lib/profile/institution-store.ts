@@ -30,6 +30,7 @@ export async function editInstitution(db: D1Database, actor: Account, table: "st
   if (!channel && service.serviceType !== "teaching" && !service.missing?.includes("channel"))
     fail("channel", "申请服务需要选择签约机构");
   const next = { ...bump(service), channel };
+  if (channel !== service.channel) next.channelMode = "manual";
   updateExceptions(next, { channel });
   sql.push(...record(db, "services", service, next, actor, "修改签约机构", service.studentId, id));
   return { sql, result: { id, studentId: service.studentId, serviceId: id } };

@@ -30,7 +30,7 @@ function InstitutionSelect({ student, service, channels, description }: {
     setSaving(next); setError("");
     try {
       await write((service ? "services/" : "students/") + owner.id + "/institution", "PATCH", { channel: next, expectedVersion });
-      notice(student.name + "的签约机构已保存");
+      notice(student.name + "的签约机构已保存" + (service ? " · 手动指定" : ""));
     } catch (e) {
       const message = e instanceof ApiError ? e.message : "保存结果暂未确认，请刷新后核对";
       setError(message); notice(message);

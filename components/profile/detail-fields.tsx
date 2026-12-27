@@ -153,7 +153,7 @@ export function DetailValue(props: Source & { label: string; describedBy?: strin
     setPending(next);
     try {
       await write((service ? "services/" : "students/") + row.id, "PATCH", { [field]: next, expectedVersion: row.version });
-      notice(label + "已保存");
+      notice(label + "已保存" + (field === "channel" ? " · 手动指定" : ""));
     } catch (error) {
       const message = error instanceof ApiError ? error.message : "连接中断，请核对保存结果后重试";
       notice(label + " · " + message);

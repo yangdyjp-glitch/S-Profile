@@ -6,7 +6,8 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { compress } from "hono/compress";
-import { api } from "../dist/railway/server/api.mjs";
+import { api, reconcileChannels } from "../dist/railway/server/api.mjs";
+import { startChannelSync } from "./channel-sync.mjs";
 import { openStorage } from "./storage.mjs";
 import { readTyai, oldEntry, TyaiAssertionError } from "./tyai-assertion.mjs";
 import { profileIdentity } from "./tyai-users.mjs";
@@ -25,6 +26,10 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
   const mail = createMail(directory, process.env.SPROFILE_MAIL_KEY || secret, storage.DB);
   const bindings = { APP_PLAN_ENABLED: planFlags.APP_PLAN_ENABLED, APP_PLAN_USERS: planFlags.APP_PLAN_USERS, DB: storage.DB, BUCKET: storage.BUCKET, BETTER_AUTH_SECRET: secret, CRM_TAIL_SYNC: storage.backend === "postgresql", MAIL:mail };
   const app = new Hono();
+  const mode = process.env.SPROFILE_CHANNEL_SYNC ?? "audit";
+  const stopChannels = storage.backend === "postgresql" && process.env.RAILWAY_ENVIRONMENT_ID && mode !== "off"
+    ? startChannelSync(storage.DB, reconcileChannels, mode === "apply") : null;
+  bindings.CRM_CHANNEL_SYNC = !!stopChannels && mode === "apply";
   app.use("*", async (c, next) => {
     if(c.req.path==="/healthz")return next();
     try {
@@ -121,7 +126,7 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
     if (asset && /\.(js|css)$/.test(c.req.path)) c.header("Vary", "Accept-Encoding");
   });
   app.use("*", serveStatic({ root: "./dist/railway/client", precompressed: true }));
-  return { app, close: () => { mail.close(); return storage.close(); } };
+  return { app, close: async () => { mail.close(); await stopChannels?.(); return storage.close(); } };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

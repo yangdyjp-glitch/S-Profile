@@ -283,11 +283,12 @@ export async function business(
       closures: [],
       rewards: {},
     };
-    if (order?.channel_no) {
+    if (order?.channel_no || order?.acquisition_id) {
       const mapped = orderChannel(order, list);
       if (mapped && s.channel && s.channel !== mapped)
         throw new Problem(409, "签约机构与 CRM 渠道不一致，请核对渠道后再建档", "channel");
       if (mapped) s.channel = mapped;
+      else if (s.channel) s.channelMode = "manual";
     }
     if (existing) sql.push(...consumePendingInstitution(db, actor, st, s, list));
     if (teaching) {
@@ -424,6 +425,7 @@ export async function business(
       if (Object.hasOwn(input, "targets")) s.targets.sort();
       else if (!old.original.length && s.original.length) initializeCurrentTargets(s);
       updateExceptions(s, input);
+      if (s.channel !== old.channel) s.channelMode = "manual";
       action = "修改服务资料";
       if (input.student !== undefined) {
         const student = await one<Student>(db, "students", s.studentId);

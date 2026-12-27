@@ -335,6 +335,11 @@
 .ty-profile .workbench-orders th:nth-child(4) { width: 13%; }
 .ty-profile .workbench-orders th:last-child { width: 180px; }
 .ty-profile .workbench-orders .link { overflow-wrap: anywhere; text-align: start; }
+.ty-profile .crm-channel-mode { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:4px; font-size:.8rem; }
+.ty-profile .crm-channel-mode [data-mode] { background:#e6f4ec; color:#176345; border-radius:4px; padding:1px 6px; }
+.ty-profile .crm-channel-mode [data-mode="manual"] { background:#fff2d8; color:#804a10; }
+.ty-profile .crm-channel-mode [data-mode="review"] { background:#fff0f0; color:#962e39; }
+.ty-profile .workbench-orders .crm-channel-mode .link { font-size:inherit; font-weight:500; color:#215884; }
 .ty-profile .teaching-list th:first-child { width: 18%; }
 .ty-profile .teaching-list th:is(:nth-child(2),:nth-child(3),:nth-child(4)) { width: 14%; }
 

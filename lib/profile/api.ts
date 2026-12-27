@@ -8,6 +8,8 @@ import {
 import { legacyApplication, allowService, planData, planHistory, planScope } from "./plan-access";
 import type { Application, Workspace } from "./model";
 import { business } from "./business";
+import { channelStates, setChannelMode } from "./channel-sync";
+export { reconcileChannels } from "./channel-sync";
 import { attachCrmOrder, crmOrderCategories, crmOrders, crmOrderPage, orderIdentity, hasActiveCrmAccount, syncOrder, type CrmServiceType } from "./crm-orders";
 import {
   automatic,
@@ -212,10 +214,18 @@ export async function api(
       const available = url.searchParams.get("available");
       const importList = method === "GET" && p.length === 1 && (available === "application" || available === "teaching");
       await requireCrmAccess(importList || importType ? "import" : "page");
+      const syncActive=(env as {CRM_CHANNEL_SYNC?:boolean}).CRM_CHANNEL_SYNC===true;
+      if (key && child==="channel-mode" && p.length===3 && method==="POST") {
+        if (!syncActive) throw new Problem(409,"签约渠道自动同步尚未启用");
+        const input=await body();
+        return await saved(await commit(db,actor,request.headers.get("idempotency-key"),url.pathname,input,
+          ()=>setChannelMode(db,actor,key,input),cursorValue(request.headers.get("x-workspace-since"))));
+      }
       if (method === "GET" && p.length <= 2) {
         if (available !== null && available !== "teaching" && available !== "application")
           throw new Problem(422, "订单服务类型无效");
-        if (!available && url.searchParams.has("page")) return json(await crmOrderPage(db,url.searchParams,key));
+        if (!available && url.searchParams.has("page")) return json(await crmOrderPage(db,url.searchParams,key,
+          syncActive ? await channelStates(db) : {}));
         return json(await crmOrders(db, key, available ?? undefined));
       }
     }

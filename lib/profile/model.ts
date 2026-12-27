@@ -169,6 +169,7 @@ export interface PerformanceReview {
   adjustment?: { at: string; by: string; reason: string };
 }
 export interface Service extends Row {
+  channelMode?: "manual" | "auto";
   tailPayment?: ManualTailState;
   serviceType?: "application" | "teaching";
   teaching?: Teaching;
@@ -278,6 +279,8 @@ export const servicePhaseLabel = (s: Service) => s.serviceType === "teaching"
 export interface Catalog extends Row {
   /** Stable CRM third-party number, independent of display name and self-acquisition IDs. */
   crmChannelNo?: string;
+  crmAcquisitionId?: string;
+  crmSourceName?: string;
   kind: Kind;
   name: string;
   active: boolean;

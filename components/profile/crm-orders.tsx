@@ -54,6 +54,34 @@ function OrderActions({ order, choices, refresh }: { order: CrmOrder; choices: [
   </div>;
 }
 
+function ChannelMode({order, service, refresh}:{order:CrmOrder; service:Service; refresh:()=>void}) {
+  const { write, notice, refresh:reload }=useSite();
+  const [busy,setBusy]=useState(false);
+  const state=order.channel_states?.[service.id];
+  if (!state) return null;
+  const {manual,issue,target,pending}=state;
+  async function toggle() {
+    setBusy(true);
+    try {
+      await write("crm-orders/"+encodeURIComponent(order.order_no)+"/channel-mode","POST",{
+        serviceId:service.id,expectedVersion:service.version,mode:manual?"auto":"manual",target,
+      });
+      notice(manual?"已恢复渠道自动同步":"已保留当前签约机构，可在学生档案中修改");
+    } catch (error) {
+      notice(error instanceof Error?error.message:"请刷新后核对签约机构");
+    } finally {
+      setBusy(false);
+      refresh();
+      void reload().catch(()=>notice("请刷新核对服务资料"));
+    }
+  }
+  return <div className="crm-channel-mode">
+    <span data-mode={manual?"manual":issue?"review":"auto"}>{manual?"手动指定":issue?"需核对":pending?"待同步":"自动同步"}</span>
+    {(!manual || target) && <button type="button" className="link" disabled={busy || service.version!==state.version}
+      onClick={toggle}>{manual?"恢复自动同步 · "+target:"保留当前机构"}</button>}
+  </div>;
+}
+
 const emptyOrderList: Record<OrderTab,string> = {
   all:"暂无已开启同步的签约订单",
   pending:"暂无待关联的签约订单",
@@ -62,7 +90,7 @@ const emptyOrderList: Record<OrderTab,string> = {
 };
 
 export function CrmOrders({ no }: { no?: string }) {
-  const { w, go } = useSite();
+  const { w, go, refresh:reload } = useSite();
   const [q,setQ] = useState("");
   const [tab,setTab] = useState<OrderTab>("all"), [revision,setRevision] = useState(0);
   const [page,setPage] = useState(1);
@@ -99,7 +127,8 @@ export function CrmOrders({ no }: { no?: string }) {
   useEffect(() => {
     function focus() { if (!loading && Date.now()-(last.current?.time ?? 0)>15000) refresh(); }
     window.addEventListener("focus",focus);
-    return () => window.removeEventListener("focus",focus);
+    const timer=window.setInterval(()=>{if(!document.hidden)focus();},20000);
+    return () => {window.clearInterval(timer);window.removeEventListener("focus",focus);};
   }, [refresh,loading]);
   const list = result?.items || [];
   const index = useMemo(() => {
@@ -146,7 +175,9 @@ export function CrmOrders({ no }: { no?: string }) {
       <WorkbenchToolbar title="CRM 签约订单" count={result ? result.counts[tab] + " 单" : "—"}>
         <SearchBox label="搜索订单" placeholder="姓名、订单号或产品" value={q} change={v=>{setQ(v);setPage(1);}} />
         {preview.toggle}
-        <button className="btn primary create-service" disabled={loading} aria-busy={loading} onClick={refresh}>
+        <button className="btn primary create-service" disabled={loading} aria-busy={loading} onClick={()=>{
+          refresh();void reload().catch(()=>setResponse({key,revision:revision+1,error:"服务读取失败，请重试"}));
+        }}>
           {loading ? "正在读取订单…" : "刷新订单"}
         </button>
       </WorkbenchToolbar>
@@ -163,7 +194,8 @@ export function CrmOrders({ no }: { no?: string }) {
               ? <a className="link" href={"/crm/orders/"+o.order_id} target="_blank" rel="noreferrer">{o.order_no}</a> : o.order_no}
               <br/><small>{o.signed_day}</small>{o.reason && <div>{o.reason}</div>}</td>
             <td>{o.product}{o.teaching_units != null && <><br/><small>签约 {o.teaching_units} 课时</small></>}</td><td>{o.channel || "—"}</td><td>{linked.length ? linked.map(s=>
-              <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceIdentity(s,w.catalogs,w.services)}</button></div>)
+              <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceIdentity(s,w.catalogs,w.services)}</button>
+                <ChannelMode order={o} service={s} refresh={refresh} /></div>)
               : o.service_ids.length ? "关联服务当前不可见" : closedOrder(o) ? "不可关联" : "待关联"}</td>
             <td>{canLink && <OrderActions order={o} choices={candidates} refresh={refresh} />}</td></tr>;
         })}</tbody></table></div>{preview.panel}</div> : !error && (loading ? <div role="status" className="desk-loading">正在读取签约订单</div> : <Empty title={

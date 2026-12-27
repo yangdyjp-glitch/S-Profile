@@ -8,15 +8,18 @@ export interface CrmOrder {
   category: string;
   channel: string;
   channel_no?: string | null;
+  acquisition_id?: string | null;
+  channel_issue?: string | null;
   signed_day: string;
   service_ids: string[];
   teaching_units?: number | null;
   order_id?: number;
   order_status?: string;
   reason?: string;
+  channel_states?: Record<string,{manual:boolean;issue:string;target?:string;pending:boolean;version:number}>;
 }
 export function orderIdentity(o: CrmOrder) {
-  return JSON.stringify([o.student_name,o.product,o.channel,o.channel_no,o.signed_day,o.teaching_units,o.service_ids,o.order_status]);
+  return JSON.stringify([o.student_name,o.product,o.channel,o.channel_no,o.signed_day,o.teaching_units,o.service_ids,o.order_status,o.acquisition_id,o.channel_issue]);
 }
 export function closedOrder(order: CrmOrder) {
   return order.order_status === "REFUNDED" || order.order_status === "CANCELLED";
@@ -26,13 +29,16 @@ export type OrderPage = {
   items: CrmOrder[]; counts: Record<OrderTab, number>; links: Record<string,number>; version: string;
 };
 // Keep the scope, page, link counts and revision in one PostgreSQL snapshot.
-export async function crmOrderPage(db: D1Database, query: URLSearchParams, no?: string) {
+export async function crmOrderPage(db: D1Database, query: URLSearchParams, no?: string, states:object={}) {
   const tab = query.get("tab") || "all", page = Number(query.get("page"));
   if (!["all","pending","linked","review"].includes(tab) || !Number.isSafeInteger(page) || page < 1 || page > 1000000)
     throw new Problem(422, "订单分页或筛选条件无效");
   try {
     const result = await db.prepare(`WITH orders AS MATERIALIZED (
-      SELECT o.*,to_jsonb(o)->>'order_status' AS state FROM crm.profile_sync_orders o
+      SELECT o.*,to_jsonb(o)->>'order_status' AS state,
+        (SELECT jsonb_object_agg(sid,flags->sid) FROM unnest(o.service_ids) sid
+          WHERE flags->sid IS NOT NULL) AS channel_states
+      FROM crm.profile_sync_orders o CROSS JOIN (SELECT ?::jsonb AS flags) input
     ), links AS (
       SELECT sid,count(*) AS n FROM orders CROSS JOIN LATERAL unnest(service_ids) sid GROUP BY sid
     ), filtered AS (
@@ -40,6 +46,9 @@ export async function crmOrderPage(db: D1Database, query: URLSearchParams, no?: 
         WHEN state='REFUNDED' THEN '已退款' WHEN state='CANCELLED' THEN '已取消'
         WHEN EXISTS (SELECT 1 FROM unnest(service_ids) sid WHERE NOT EXISTS
           (SELECT 1 FROM crm_service_directory d WHERE d.service_id=sid)) THEN '关联服务不可见'
+        WHEN to_jsonb(o)->>'channel_issue' IS NOT NULL THEN to_jsonb(o)->>'channel_issue'
+        WHEN EXISTS (SELECT 1 FROM jsonb_each(channel_states) WHERE value->>'issue'<>'')
+          THEN (SELECT string_agg(DISTINCT value->>'issue','、') FROM jsonb_each(channel_states) WHERE value->>'issue'<>'')
         WHEN cardinality(service_ids)>1 THEN '一单多服务'
         WHEN EXISTS (SELECT 1 FROM links WHERE sid=ANY(service_ids) AND n>1) THEN '组合订单'
         ELSE '' END AS reason
@@ -68,7 +77,7 @@ export async function crmOrderPage(db: D1Database, query: URLSearchParams, no?: 
       FROM classified
     ), versioned AS (SELECT data,md5(data::text) AS version FROM payload)
     SELECT version,CASE WHEN version=? THEN NULL ELSE data END AS data FROM versioned`)
-      .bind(no || "", no || "", (query.get("q") || "").trim(),tab,tab,tab,(page-1)*24,tab,query.get("known") || "")
+      .bind(JSON.stringify(states),no || "", no || "", (query.get("q") || "").trim(),tab,tab,tab,(page-1)*24,tab,query.get("known") || "")
       .first<{ version: string; data: Omit<OrderPage,"version"> | null }>();
     if (!result) throw Error();
     return result.data ? { ...result.data, version:result.version } : { unchanged:true, version:result.version };
@@ -76,11 +85,18 @@ export async function crmOrderPage(db: D1Database, query: URLSearchParams, no?: 
 }
 export const crmOrderCategories = { application: "申请", teaching: "授课" } as const;
 export type CrmServiceType = keyof typeof crmOrderCategories;
-const channelNames: Record<string, string> = {
+export const channelNames: Record<string, string> = {
   "行知学园（日本）": "东京行知", "行知学园（上海）": "上海行知", "上海灏陆": "上海行知",
   "一嘉一 · 昭延（南宁）": "广西昭延", "一嘉一 · 言叶桥（深圳）": "深圳言叶桥",
 };
 export function orderChannel(order: CrmOrder, catalogs: Catalog[]) {
+  if (order.channel_issue || closedOrder(order)) return "";
+  if (order.acquisition_id) {
+    const rows = catalogs.filter(c => c.kind === "channel" && !c.deleted);
+    const match = rows.find(c => c.crmAcquisitionId === order.acquisition_id)
+      ?? rows.find(c => !c.crmAcquisitionId && !c.crmChannelNo && c.name === order.channel);
+    return match?.active ? match.id : "";
+  }
   if (order.channel_no) {
     const bound = catalogs.find(c => c.kind === "channel" && c.crmChannelNo === order.channel_no && !c.deleted);
     return bound?.active ? bound.id : "";

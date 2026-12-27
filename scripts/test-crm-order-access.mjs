@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
-import { api } from "../dist/railway/server/api.mjs";
+import { api, reconcileChannels } from "../dist/railway/server/api.mjs";
 import { openPostgres } from "../railway/postgres.mjs";
 
 // This fixture lives in the temporary local cluster created by test-postgres.
@@ -112,6 +112,11 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
       await fixture.query("UPDATE sprofile.services SET data='{\"channel\":\"other\",\"projects\":[]}' WHERE id='linked'");
       await assert.rejects(fixture.query(sync, ["L"]), /渠道不一致/);
       assert.equal((await read()).body.channel, "other");
+      await fixture.query(`UPDATE sprofile.services SET data='{"channel":"","channelMode":"manual","projects":[]}' WHERE id='linked'`);
+      await fixture.query(sync, ["L"]);
+      assert.equal((await read()).body.channel,"");
+      await fixture.query(`UPDATE sprofile.services SET data='{"channel":"other","projects":[]}' WHERE id='linked'`);
+      await checkChannels(fixture,env,read);
       await fixture.query("DROP TABLE crm.profile_service_tail_payments");
       const failed = await api(new Request("http://127.0.0.1/api/tail-payments"), env, false,
         { member: {id:"test-user",name:"测试",username:"test",role:"user"}, crmLocalId:"2" });
@@ -120,4 +125,63 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
   } finally {
     await db.close();
   }
+}
+
+async function checkChannels(pg,env,read) {
+  await pg.query(`UPDATE sprofile.services SET data=(data::jsonb || jsonb_build_object('studentId',student_id,'serviceType','teaching','teaching',jsonb_build_object('totalMinutes',4800)))::text WHERE id='linked';
+    CREATE TABLE crm.fixture_channels AS SELECT *,NULL::text acquisition_id,NULL::text channel_issue FROM crm.profile_sync_orders;
+    CREATE OR REPLACE VIEW crm.profile_sync_orders AS SELECT * FROM crm.fixture_channels;
+    UPDATE crm.fixture_channels SET channel='员工推荐',channel_no=NULL,acquisition_id='8' WHERE order_no='L'`);
+  const sync=(apply=true)=>reconcileChannels(env.DB,apply);
+  const dry=await sync(false);
+  assert.equal(dry.summary.correctable,1);
+  assert.equal((await read()).version,2);
+  assert.equal((await sync()).summary.newChannels,1);
+  const self=(await read()).body.channel;
+  assert.notEqual(self,"other");
+  assert.equal((await sync()).summary.correctable,0);
+  assert.equal((await read()).version,3);
+  const page=async(path,body,code=200,role="admin")=>{
+    const res=await api(new Request("http://127.0.0.1/api/"+path,{
+      method:body?"POST":"GET",body:body && JSON.stringify(body),
+      headers:{origin:"http://127.0.0.1","content-type":"application/json","idempotency-key":randomUUID()},
+    }),{...env,CRM_CHANNEL_SYNC:true},false,{member:{id:"fixture",name:"测试",role,username:role},crmLocalId:"1"});
+    assert.equal(res.status,code,path);
+    return res.json();
+  };
+  const lock={serviceId:"linked",mode:"manual",expectedVersion:3};
+  const route="crm-orders/L/channel-mode";
+  await page(route,lock,403,"user");
+  await page(route,lock);
+  await pg.query("UPDATE crm.fixture_channels SET channel='外部',channel_no='QDTEST',acquisition_id=NULL WHERE order_no='L'");
+  assert.equal((await sync()).summary.review,1);
+  assert.equal((await read()).body.channel,self);
+  const flagged=(await page("crm-orders?page=1&tab=review")).items.find(o=>o.order_no==="L");
+  assert.match(flagged.reason,/手动指定/);
+  assert.equal(flagged.channel_states.linked.manual,true);
+  const restore={...lock,mode:"auto",target:"学管机构改名",expectedVersion:4};
+  await page(route,{...restore,expectedVersion:3},409);
+  await page(route,restore);
+  assert.equal((await read()).body.channel,"bound");
+  await pg.query(`UPDATE sprofile.catalogs SET data=jsonb_set(data::jsonb,'{name}','"外部"')::text,name_key='外部' WHERE id='bound'`);
+  await pg.query("UPDATE crm.fixture_channels SET channel='新名称' WHERE order_no='L'");
+  assert.equal((await sync()).summary.renamed,1);
+  await pg.query("UPDATE crm.fixture_channels SET channel='员工推荐',acquisition_id='8',channel_no=NULL WHERE order_no='L'");
+  await sync();
+  assert.equal((await read()).body.channel,self);
+  const before=await read();
+  for(const issue of ["渠道已停用","渠道缺失","订单有退款"]) {
+    await pg.query("UPDATE crm.fixture_channels SET channel_issue=$1 WHERE order_no='L'",[issue]);
+    assert.equal((await sync()).summary.review,1);
+  }
+  await pg.query("UPDATE crm.fixture_channels SET channel_issue=NULL; UPDATE crm.fixture_channels SET service_ids=ARRAY['linked'] WHERE order_no='T'");
+  assert.equal((await sync()).summary.reasons["多笔订单的签约渠道不一致"],1);
+  await pg.query("UPDATE crm.fixture_channels SET order_status='CANCELLED' WHERE order_no='T'");
+  assert.equal((await sync()).summary.review,1);
+  assert.deepEqual(await read(),before);
+  assert.equal(before.body.teaching.totalMinutes,4800);
+  const actions=(await pg.query("SELECT action FROM sprofile.revisions WHERE entity_id='linked' AND actor_id='crm-channel-sync'")).rows;
+  assert.equal(actions.length,2);
+  assert.ok(actions.every(r=>r.action.includes("L")));
+  console.log("Channel reconciliation, manual override, access, restore and conflict checks passed");
 }
