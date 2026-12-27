@@ -52,6 +52,19 @@ import {
 } from "./ui";
 import { ExportDialog, Students, Workbench } from "./workbench";
 const adminImportsRoute = "admin/imports";
+const SyncMonitor = lazy(() => import("./sync-monitor"));
+function MonitorCount() {
+  const [n,set]=useState(0);
+  useEffect(()=>{
+    let active=true;
+    const read=()=>request<{notices?:unknown[]}>("mail/monitor?brief=1")
+      .then(data=>{if(active)set(data.notices?.length||0)}).catch(()=>{if(active)set(0)});
+    void read();
+    const timer=setInterval(()=>{if(!document.hidden)void read()},60000);
+    return ()=>{active=false;clearInterval(timer)};
+  },[]);
+  return n?<b aria-label="同步监控未读提醒"> · {n}</b>:null;
+}
 const ImportPage = lazy(() => import("./import-page"));
 const RewardsPage = lazy(() => import("./rewards-page"));
 const StatisticsPage = lazy(() => import("./statistics-page"));
@@ -397,7 +410,8 @@ export default function Site() {
   if (!user || !site)
     return <Login canSetup={canSetup} refresh={access} accessError={error} />;
   const [page, id, child, selectedServiceId] = (blockedOrderRoute ? "services" : route).split("/"),
-    adminImports = route === adminImportsRoute && user.role === "admin",
+    monitorPage = route === "admin/sync" && user.role === "admin",
+    adminImports = (route === adminImportsRoute || monitorPage) && user.role === "admin",
     studentDetail = page === "student" || page === "service",
     legacyService = page === "service" ? w.services.find((s) => s.id === id) : undefined,
     section = studentDetail ? detailList : page,
@@ -458,7 +472,7 @@ export default function Site() {
               {user.role === "admin" && (
                 <button type="button" className={adminImports ? "active" : undefined}
                   aria-current={adminImports ? "page" : undefined} onClick={() => go(adminImportsRoute)}>
-                  <FolderInput size={18} aria-hidden="true" />管理后台
+                  <FolderInput size={18} aria-hidden="true" />管理后台<MonitorCount key={user.id}/>
                 </button>
               )}
             </div>
@@ -563,7 +577,7 @@ export default function Site() {
               </Suspense>
             ) : adminImports ? (
               <Suspense fallback={<div role="status" className="desk-loading">正在打开管理后台</div>}>
-                <ImportPage />
+                                  {monitorPage?<SyncMonitor key={user.id}/>:<ImportPage />}
               </Suspense>
             ) : page === "catalogs" ? (
               <CatalogPage />

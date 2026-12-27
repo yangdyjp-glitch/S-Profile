@@ -11,6 +11,7 @@ import { archiveBook } from "../railway/archive-book.mjs";
 import { writeContact } from "../railway/professor-drive.mjs";
 import { patchBook } from "../railway/professor-sheet.mjs";
 import { parseProgressBook } from "../railway/professor-records.mjs";
+import { syncMonitor } from "../railway/sync-monitor.mjs";
 import { scanner } from "../railway/professor-scan.mjs";
 import { snapshot, directory } from "../railway/professor-store.mjs";
 
@@ -39,10 +40,17 @@ const drive = async (url, opts) => {
 };
 const adapters = {manual:true, auth:async()=>({}), roster:async()=>[applicant], inspect:async()=>({editable:true}),
   ai:async()=>identity, write:(target,item,h,active)=>writeContact(target,item,h,active,drive)};
+const watch=store.monitor=syncMonitor(":memory:",{SYNC_MONITOR_ENABLED:"1"});
 const mail = professorSync(store, async()=>file.name, env, adapters);
 const readOnly = {manual:true, account:"fake", auth:async(_,http,ro)=>{assert(ro);return {};},
   list:async()=>[{...file}], read:async()=>{reads++;return bytes;}};
 const scan = scanner(db, store, env, readOnly);
+const watchData=async()=>({store,people:[applicant],approved:true,hourly:true,configured:true,roots:[env.PROFESSOR_DRIVE_ROOTS],inspect:mail.inspect,flags:mail.flags});
+await watch.start({load:watchData});
+const evidence=async stage=>{
+  await watch.tick();
+  return watch.report("admin").checks.find(c=>c.stage===stage);
+};
 async function tick(extra={}) {
   const scheduled = scanner(db, store, {...env,...extra}, {...readOnly, manual:false});
   await scheduled.ready;
@@ -79,6 +87,8 @@ try {
   assert.equal((await parseProgressBook(bytes)).records[0].email,email);
   assert.equal(store.one("SELECT count(*) n FROM professor_email_exports WHERE issue IS NULL").n,1);
   assert.equal((await tick()).totals.imported,1);
+  assert.equal((await evidence("excel")).version,"2");
+  assert.equal((await evidence("directory")).state,"ok");
   const first = directory(await snapshot(db),store)[0].profile;
   assert.equal(first.email,email);
   assert.equal(first.contacts,1);
@@ -93,6 +103,9 @@ try {
   await mail.scan();
   assert.equal(puts,2);
   assert.equal((await tick()).totals.imported,1);
+  assert.equal((await evidence("excel")).version,"3");
+  assert.equal((await evidence("directory")).importedVersion,"3");
+  assert.equal((await evidence("directory")).state,"ok");
   const after = directory(await snapshot(db),store);
   assert.equal(after.length,1);
   assert.equal(after[0].profile.id,first.id);
@@ -156,6 +169,7 @@ try {
   console.log("Confirmed workbook → first sent email → Excel → hourly directory → reply and conflict checks OK.");
 } finally {
   scan.close();
+  watch.close();
   mail.close();
   store.close();
   await storage.close();

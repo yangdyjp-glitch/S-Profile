@@ -293,12 +293,16 @@ export function driveAutomation({
       run("UPDATE drive_schedule SET report=? WHERE id=1", JSON.stringify(report));
       audit(actor, "drive-check", report);
     });
+    store.monitor?.matches(latest,checks,report.at,root);
   }
   function start(actor) {
     if (task || closed || !enabled()) return;
     const token = generation;
+    store.monitor?.pulse("binding","start");
     task = execute(actor, token)
-      .catch(() => {
+      .then(()=>{if(!closed&&token===generation)store.monitor?.pulse("binding","success")})
+      .catch((error) => {
+        store.monitor?.pulse("binding","failed",error);
         if (!closed && token === generation) {
           const report = { at: Date.now(), error: "自动匹配未完成，请核对档案目录和访问权限后重试" };
           run("UPDATE drive_schedule SET report=? WHERE id=1", JSON.stringify(report));

@@ -4,7 +4,7 @@ import { compact, digest, evidence, extractProfessor, model, newText } from "./p
 import { driveCredential, mailCredential } from "./professor-credential.mjs";
 import { driveSession, writeContact } from "./professor-drive.mjs";
 
-const testSubject = /(?:【|\[|^|\s)TEST(?:】|\]|$|\s)|测试邮件|测试专用|测试记录/i;
+import { bookId, testSubject } from "./sync-checks.mjs";
 const check = (test, msg) => {
   if (!test) throw new Error(msg);
 };
@@ -152,11 +152,32 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     };
   }
 
-  async function processOne(t, c, rows, getHeaders) {
+  // Reuse the exporter's own fingerprint and eligibility rules. No raw mail.
+  function inspect(){
+    const result=[];
+    for(const c of all(`SELECT c.* FROM contacts c JOIN professor_targets t USING(service,student)
+      WHERE t.enabled=1 AND EXISTS(SELECT 1 FROM links l JOIN messages m ON m.id=l.msg
+        WHERE l.contact=c.id AND m.kind='sent' AND m.service=c.service)`)){
+      const t=getTarget(c.service), rows=source(c);
+      if(!rows.some(r=>r.kind==="sent")||rows.some(r=>testSubject.test(r.subject)))continue;
+      const fp=signature(c,rows), p=profile(c.id);
+      const same=p?.fingerprint===fp;
+      const email=one("SELECT stamp,issue FROM professor_email_exports WHERE contact=?",c.id);
+      if(t.test)t.liveBinding=!!email;
+      result.push({id:c.id,student:c.student,service:c.service,fp,enabled:rows.every(r=>r.enabled),
+        ready:!automatic(t)||rows.every(r=>r.last&&!r.failedAt),
+        identified:same&&!!p.fields,processed:p?.processed,
+        exported:same&&p.exported===fp,issue:same?p.issue:null,retry:p?.retry,
+        emailDue:needsEmail(t,c),emailIssue:email?.stamp===emailStamp(t,c)?email.issue:null});
+    }
+    return result;
+  }
+
+  async function processOne(t, c, rows, getHeaders, retry=false) {
     let fp = signature(c, rows);
     let cache = profile(c.id);
-    if (cache?.exported === fp && cache.fingerprint === fp && !cache.issue && !needsEmail(t,c)) return;
-    if (cache?.retry > Date.now() && cache.fingerprint === fp) return;
+    if (!retry && cache?.exported === fp && cache.fingerprint === fp && !cache.issue && !needsEmail(t,c)) return;
+    if (!retry && cache?.retry > Date.now() && cache.fingerprint === fp) return;
     const test = rows.some((r) => testSubject.test(r.subject));
     if (test && !t.test) return;
     check(!test || rows.every((r) => testSubject.test(r.subject)), "测试与正式邮件混合，请核对");
@@ -219,6 +240,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
         test,
         replies,
         previousReply: cache?.reply_hash,
+        trackVersion:store.monitor?.enabled&&!test,
       },
       headers,
       active,
@@ -242,6 +264,13 @@ export function professorSync(store, validate, env = process.env, adapters = {})
         JSON.stringify({ contact: c.id, row: result.row, emailIssue: result.emailIssue }),
       );
     });
+    if(!test&&store.monitor?.enabled){
+      const at=Date.now();
+      store.monitor.record("write:"+c.id,{at,book:bookId(t.file),fp,row:result.row,version:result.version||null,
+        changed:!!result.changed,email:includeEmail&&!result.emailIssue,
+        reply:rows.some(r=>r.kind==="reply"),success:result.emailIssue?null:at,
+        rounds:0,batch:null,matched:null,missing:false,importedVersion:null});
+    }
   }
   let lastSummary;
   function reportEmail(stats) {
@@ -262,9 +291,11 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     if (summary !== lastSummary) console.info("professor-email", summary);
     lastSummary = summary;
   }
-  async function scan() {
+  async function scan(only) {
     if (closed || running || !credential.key) return;
     running = true;
+    let attempted=false;
+    if(!only)store.monitor?.pulse("excel","start");
     let headers;
     const getHeaders = () => (headers ??= auth(drive.account));
     const stats = { readyInBatch: 0, officialContacts: 0, excludedTests: 0 };
@@ -273,7 +304,11 @@ export function professorSync(store, validate, env = process.env, adapters = {})
       const eligible = `FROM professor_targets t LEFT JOIN drive_holds h ON h.service=t.service
         WHERE t.enabled=1 AND EXISTS (SELECT 1 FROM boxes b WHERE b.student=t.student
           AND b.enabled=1 AND (h.service IS NULL OR (b.last IS NOT NULL AND b.failedAt IS NULL)))`;
-      for (const t of all("SELECT t.*,h.service AS pending " + eligible + " ORDER BY t.checked,t.service LIMIT 30")) {
+      const queue=only?all("SELECT t.*,h.service AS pending "+eligible+" AND t.service=? AND t.student=? AND h.service IS NULL",only.service,only.student):
+        all("SELECT t.*,h.service AS pending " + eligible + " ORDER BY t.checked,t.service LIMIT 30");
+      for (const t of queue) {
+        if(only&&bookId(t.file)!==only.book)continue;
+        if(!only)store.monitor?.pulse("excel","progress");
         if (closed) return;
         let issue = null;
         try {
@@ -297,15 +332,17 @@ export function professorSync(store, validate, env = process.env, adapters = {})
           );
           let count = 0;
           for (const c of people) {
+            if(only&&c.id!==only.contact)continue;
             if (closed) return;
             const rows = source(c);
             const testing = rows.some(r => testSubject.test(r.subject));
+            if(only&&testing)continue;
             if (testing) stats.excludedTests++;
             else if (automatic(t) && rows.some(r => r.kind === "sent")) stats.officialContacts++;
             const old = profile(c.id);
             const fp = signature(c, rows);
             if (
-              old?.fingerprint === fp &&
+              !only && old?.fingerprint === fp &&
               (old.retry > Date.now() || (old.exported === fp && (testing || !needsEmail(t,c))) || (old.fields && !drive.account))
             )
               continue;
@@ -322,7 +359,8 @@ export function professorSync(store, validate, env = process.env, adapters = {})
                 ),
                 "教授同名，请核实邮箱",
               );
-              await processOne(t, c, rows, getHeaders);
+              attempted=true;
+              await processOne(t, c, rows, getHeaders,!!only);
             } catch (e) {
               if (closed) return;
               const now = profile(c.id);
@@ -346,8 +384,11 @@ export function professorSync(store, validate, env = process.env, adapters = {})
           run("UPDATE professor_targets SET issue=?,checked=? WHERE enabled=1 AND service=? AND student=? AND file=?",
             issue, Date.now(), t.service, t.student, t.file);
       }
+      if(only)return attempted;
       reportEmail(stats);
+      store.monitor?.pulse("excel","success");
     } catch {
+      if(!only)store.monitor?.pulse("excel","failed");
       if (!closed) console.warn("Professor synchronization unavailable");
     } finally {
       running = false;
@@ -434,7 +475,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
   if (!adapters.manual && !credential.key && autoEmail)
     console.warn("professor-email", JSON.stringify({ automatic: true, extraction: false }));
   return {
-    scan,
+    scan, inspect, flags:{ai:!!credential.key,drive:!!drive.account,email:autoEmail},
     matches,
     configure,
     settings,

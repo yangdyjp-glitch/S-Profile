@@ -346,6 +346,7 @@ export function archiveWorker({
     const token = generation;
     const live = () => !closed && token === generation && enabled();
     busy = true;
+    store.monitor?.pulse("archive","start");
     try {
       const cutoff = settings().first_seq;
       // Use the committed creation revision, shared by manual and CRM entry.
@@ -408,7 +409,9 @@ export function archiveWorker({
         }
       }
       if (live()) run("UPDATE archive_settings SET checked=?, issue=NULL WHERE root=?", Date.now(), root);
+      if(live())store.monitor?.pulse("archive","success");
     } catch (e) {
+      if(live())store.monitor?.pulse("archive","failed",e);
       if (live())
         run("UPDATE archive_settings SET checked=?,issue=? WHERE root=?", Date.now(), safe(e), root);
     } finally {

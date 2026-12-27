@@ -61,6 +61,7 @@ export function mailStore(path, secret) {
     }
     db.exec("PRAGMA user_version=1");
   });
+  const resultMonitor = {};
   function key(purpose) {
     return hkdfSync("sha256", secret, "s-profile/mail/v1", purpose, 32);
   }
@@ -206,6 +207,7 @@ export function mailStore(path, secret) {
         );
       return insert.changes ? id : null;
     });
+    if(id&&dir==="out"&&!partial)resultMonitor.monitor?.record("message:"+id,{since:Date.now(),fresh:true});
     // The notification has committed independently of matching. Retry interrupted work on the next pass.
     if (id && !partial)
       try {
@@ -238,5 +240,5 @@ export function mailStore(path, secret) {
         AND upper(coalesce(m.subject,'')) NOT LIKE '%TEST%' AND coalesce(m.subject,'') NOT LIKE '%测试%'
         AND NOT EXISTS (SELECT 1 FROM links x WHERE x.msg=m.id AND x.contact<>c.id)`);
   }
-  return { one, all, run, tx, seal, read, contact, ingest, retry, professorEvidence, close: () => db.close() };
+  return Object.assign(resultMonitor,{one, all, run, tx, seal, read, contact, ingest, retry, professorEvidence, close: () => db.close()});
 }

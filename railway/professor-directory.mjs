@@ -260,5 +260,5 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
     });
     return { ok: true };
   }
-  return { handle, close: () => scan.close() };
+  return { handle, scan, close: () => scan.close() };
 }

@@ -480,7 +480,7 @@ function ResolveForm({ row, done }: { row: Source; done: () => void }) {
   );
 }
 export default function ImportPage() {
-  const { open, refresh, notice } = useSite(),
+  const { open, refresh, notice,go:goAdmin } = useSite(),
     [list, setList] = useState<Batch[]>([]),
     [chosen, setChosen] = useState(""),
     [state, setState] = useState("pending"),
@@ -585,7 +585,8 @@ export default function ImportPage() {
         title="导入核对"
         count={list.length + " 个批次"}
         subtitle="保存原始工作簿，逐项确认学生身份、服务归属和历史字段。"
-        actions={
+        actions={<>
+          <button className="btn" onClick={()=>goAdmin("admin/sync")}>邮件与 Drive 同步监控</button>
           <button
             className="btn primary"
             disabled={!!busy}
@@ -593,7 +594,7 @@ export default function ImportPage() {
           >
             <Upload size={16} />
             导入工作簿
-          </button>
+          </button></>
         }
       />
       <input

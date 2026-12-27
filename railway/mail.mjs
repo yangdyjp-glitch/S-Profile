@@ -1,4 +1,6 @@
 import { join } from "node:path";
+import { checkpoint } from "./sync-preflight.mjs";
+import { syncMonitor } from "./sync-monitor.mjs";
 import { mailStore } from "./mail-store.mjs";
 import { synchronizer } from "./mail-sync.mjs";
 import { professorSync } from "./professor-sync.mjs";
@@ -21,6 +23,12 @@ const servicesSQL = `SELECT s.id,s.student_id,s.data FROM services s
 export function createMail(directory, secret, db, client, matchOptions = {}) {
   const store = mailStore(join(directory, "application-mail.sqlite"), secret);
   const { one, all, run, tx } = store;
+  const env=matchOptions.env??process.env;
+  if(env.RAILWAY_ENVIRONMENT_ID && env.SYNC_MONITOR_ENABLED==="0")
+    void checkpoint(directory).then(result=>console.info("sync-monitor checkpoint",JSON.stringify(result)))
+      .catch(()=>console.warn("sync-monitor checkpoint unavailable"));
+  const monitor=syncMonitor(join(directory,"sync-monitor.sqlite"),env);
+  store.monitor=monitor;
   const query = async (q, ...args) =>
     (
       await db
@@ -83,6 +91,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     directory,
     async (student) => (await services([student])).map((s) => s.id),
     client,
+    monitor,
   );
   async function scope(actor, student) {
     const manager = actor.role === "admin" || actor.isAcademicSupervisor === true;
@@ -100,13 +109,42 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
         : null;
     return { manager, total: list.length, list: list.filter((s) => id && s.teacher === id) };
   }
-  const directoryService=createDirectory(db,store,scope);
+  const directoryService=createDirectory(db,store,scope,env);
+  const {scan}=directoryService;
+  const roots=(env.PROFESSOR_DRIVE_ROOTS||"").split(",").map(s=>s.trim()).filter(Boolean);
+  async function load(){
+    const [people,approval]=await Promise.all([roster(),scan.configured?scan.baseline():null]);
+    return {store,people,approved:!!approval,hourly:scan.hourly,configured:scan.configured,roots,
+      inspect:professors.inspect,flags:professors.flags};
+  }
+  monitor.start({load,async retry(c){
+    const people=await roster();
+    if(c.retry==="mail"&&people.some(p=>p.student===c.student)&&
+      one("SELECT 1 FROM boxes WHERE id=? AND student=? AND enabled=1 AND coalesce(issue,'') NOT LIKE '163 授权失败%'",c.box,c.student))
+      return sync.sync(c.box);
+    if(c.retry==="contact"&&people.some(p=>p.service===c.service&&p.student===c.student&&p.phase!=="paused"))
+      return professors.scan(c);
+    return false;
+  }});
+  // One aggregate preflight at deployment, even before switching collection on.
+  if(!monitor.enabled&&env.RAILWAY_ENVIRONMENT_ID)void load().then(({people,approved,flags})=>{
+    const students=new Set(people.map(p=>p.student)),services=new Set(people.map(p=>p.service));
+    console.info("sync-monitor baseline",JSON.stringify({enabled:false,notify:false,services:people.length,
+      mailboxes:all("SELECT student FROM boxes WHERE enabled=1").filter(b=>students.has(b.student)).length,
+      workbooks:all("SELECT service FROM professor_targets WHERE enabled=1").filter(t=>services.has(t.service)).length,
+      approvedRoots:approved?roots.length:0,hourly:scan.hourly,...flags}));
+  }).catch(()=>console.warn("sync-monitor baseline unavailable"));
   async function handle(request, actor, body) {
     const url = new URL(request.url);
     const op = url.pathname.split("/")[3] || "summary";
     const get = request.method === "GET";
     if (!get && request.method !== "POST") fail("不支持的请求", 405);
     const input = get ? Object.fromEntries(url.searchParams) : await body();
+    if(op==="monitor"){
+      if(actor.role!=="admin")fail();
+      try{return json(get?monitor.report(actor.id,input.brief==="1"):await monitor.action(actor.id,input))}
+      catch(e){if(e.publicStatus)throw e;fail("监控状态未知",503)}
+    }
     if (op === "directory") return json(await directoryService.handle(actor,input,get));
     const student = String(input.student || "");
     if(op==="readiness"){
@@ -305,6 +343,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
         return id;
       });
       sync.cancel(id);
+      monitor.record("mail:"+id,{enabledAt:Date.now()});
       setTimeout(() => sync.sync(id), 80).unref();
       return json({ id });
     }
@@ -317,6 +356,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
         run("UPDATE boxes SET enabled=? WHERE id=?", +(op === "resume"), id);
         audit(op, { student, id });
       }
+      if(op==="resume")monitor.record("mail:"+id,{enabledAt:Date.now()});
       if (op === "pause") sync.cancel(id);
       else void sync.sync(id);
       return json({ ok: true });
@@ -450,6 +490,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       }
     },
     close() {
+      monitor.close();
       directoryService.close();
       professors.close();
       sync.close();

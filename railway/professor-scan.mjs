@@ -133,6 +133,7 @@ export function scanner(db, store, env = process.env, adapters = {}) {
         .bind(batch.id, batch.started, JSON.stringify(batch))
         .run();
     if (!plan) await persist();
+    let committed;
     try {
       const account = adapters.account || driveCredential(store, env).account;
       if (!account) throw new Error("Google 服务账号未配置");
@@ -299,6 +300,7 @@ export function scanner(db, store, env = process.env, adapters = {}) {
           }
           batch.files.push(r);
         }
+        if(importing)store.monitor?.pulse("directory","progress");
         if (i % 40 === 0) {
           log("reading", { processed: batch.files.length, total: books.length });
           if (!plan) await persist();
@@ -321,6 +323,7 @@ export function scanner(db, store, env = process.env, adapters = {}) {
           },
         );
       }
+      committed=state;
       batch.totals = reportTotals(batch.files, records);
       if (mode === "sync") {
         batch.totals.refreshedRows = records.length;
@@ -390,12 +393,21 @@ export function scanner(db, store, env = process.env, adapters = {}) {
     batch.done = true;
     batch.finished = Date.now();
     await persist();
+    if(importing)store.monitor?.formal(batch,committed,store);
     log(mode, batch.error ? { error: batch.error } : batch.totals);
     return batch;
   }
   function start(...args) {
     requireValue(!working, "已有扫描任务进行中", 409);
-    working = run(...args).finally(() => {
+    const formal=args[0]!=="preview";
+    if(formal)store.monitor?.pulse("directory","start");
+    working = run(...args).then(batch=>{
+      if(formal)store.monitor?.pulse("directory",batch.error?"failed":"success",batch.error);
+      return batch;
+    },e=>{
+      if(formal)store.monitor?.pulse("directory","failed",e);
+      throw e;
+    }).finally(() => {
       working = null;
     });
     return working;

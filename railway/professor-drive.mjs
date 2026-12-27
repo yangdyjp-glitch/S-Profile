@@ -105,24 +105,31 @@ export async function writeContact(target, item, headers, active, http = fetch) 
   const after = await meta();
   if (after.etag !== info.etag || after.version !== info.version || !(await active()))
     throw new Error("Excel 或邮件已变更，下轮重试");
+  let version=info.version;
   if (change.output) {
-    await request(
+    const upload=await request(
       http,
       "https://www.googleapis.com/upload" +
         path +
-        "?uploadType=media&supportsAllDrives=true&newRevision=true&fields=id",
+        "?uploadType=media&supportsAllDrives=true&newRevision=true&fields=id"+(item.trackVersion?",version":""),
       {
         method: "PUT",
         headers: { ...headers, "Content-Type": mime, "If-Match": info.etag },
         body: change.output,
       },
     );
+    // Capture a revision only for verified bytes. Extra observation failures
+    // must never replay a successful upload or invalidate the business write.
+    if(item.trackVersion){
+      try{version=(await upload.json()).version||(await meta()).version}catch{version=null}
+    }
     const check = await patchBook(await read(), { ...item, previousReply: change.hash });
     if (check.output || check.hash !== change.hash || check.row !== change.row ||
       check.emailColumn !== change.emailColumn || check.emailIssue !== change.emailIssue)
       throw new Error("Excel 回读不一致，请核对");
+    if(item.trackVersion&&version){try{if((await meta()).version!==version)version=null}catch{version=null}}
   }
-  return { row: change.row, hash: change.hash, ...(change.emailIssue && { emailIssue: change.emailIssue }) };
+  return { row: change.row, hash: change.hash, ...(item.trackVersion&&{version,changed:!!change.output}), ...(change.emailIssue && { emailIssue: change.emailIssue }) };
 }
 
 const filesUrl = "https://www.googleapis.com/drive/v3/files";

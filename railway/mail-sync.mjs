@@ -23,18 +23,22 @@ export function client163(address, pass) {
   return imap;
 }
 
-export function synchronizer(store, directory, services, client = client163) {
+export function synchronizer(store, directory, services, client = client163, monitor) {
   const { one, run, all } = store;
   const current = new Map();
   let stopped = false,
     scanning = false;
   async function pull(imap, box, dir, folder, ids, active) {
+    const key = dir + ":" + box.id;
     const state = await imap.mailboxOpen(folder, { readOnly: true });
     const epoch = String(state.uidValidity);
     if (!state.uidValidity) throw gap("服务器未提供文件夹标识");
     const cursor = one("SELECT * FROM cursors WHERE box=? AND folder=? AND epoch=?", box.id, folder, epoch);
     const start = (cursor?.uid || 0) + 1;
-    if (!state.exists || (state.uidNext && state.uidNext <= start)) return false;
+    if (!state.exists || (state.uidNext && state.uidNext <= start)) {
+      monitor?.record(key,{remaining:0,uid:cursor?.uid||0});
+      return false;
+    }
     const query = cursor ? { uid: start + ":*" } : { since: new Date(box.since + "T00:00:00Z") };
     const found = await imap.search(query, { uid: true });
     if (!Array.isArray(found)) throw gap("邮件检索未完成");
@@ -53,7 +57,9 @@ export function synchronizer(store, directory, services, client = client163) {
       if (!bytes) throw gap("未能读取原信");
       if (!active()) return false;
       await store.ingest(box, dir, folder, epoch, uid, bytes, received, ids, partial);
+      monitor?.record(key,{progress:Date.now(),uid,remaining:uids.length-uids.indexOf(uid)-1});
     }
+    if(!uids.length)monitor?.record(key,{remaining:0});
     return uids.length > 40;
   }
   async function sync(id) {
@@ -62,6 +68,7 @@ export function synchronizer(store, directory, services, client = client163) {
     if (!box) return;
     const task = {};
     current.set(id, task);
+    monitor?.record("mail:"+id,{start:Date.now()});
     const active = () => !stopped && !task.cancel;
     let imap;
     try {
@@ -87,13 +94,19 @@ export function synchronizer(store, directory, services, client = client163) {
         ["out", sent?.path],
       ]) {
         if (!active()) return;
+        const key=dir+":"+id;
+        monitor?.record(key,{start:Date.now()});
         if (!folder) {
+          monitor?.record(key,{end:Date.now(),ok:false,remaining:null});
           issues.push("找不到已发送文件夹，发件统计不完整");
           continue;
         }
         try {
-          if (await pull(imap, box, dir, folder, ids, active)) more = true;
+          const pending=await pull(imap, box, dir, folder, ids, active);
+          if(pending)more=true;
+          if(active())monitor?.record(key,{end:Date.now(),ok:true,...(!pending&&{success:Date.now()})});
         } catch (e) {
+          if(active())monitor?.record(key,{end:Date.now(),ok:false,remaining:null});
           issues.push((dir === "in" ? "收件" : "发件") + "：" + (e.gap || "拉取中断，将自动重试"));
         }
       }
@@ -120,12 +133,14 @@ export function synchronizer(store, directory, services, client = client163) {
       }
     } finally {
       current.delete(id);
+      if(active())monitor?.record("mail:"+id,{end:Date.now()});
       try {
         imap?.close();
       } catch {
         /* closed */
       }
     }
+    return true;
   }
   function cancel(id) {
     const task = current.get(id);
@@ -137,13 +152,20 @@ export function synchronizer(store, directory, services, client = client163) {
   async function scan() {
     if (scanning || stopped) return;
     scanning = true;
+    monitor?.pulse("mail","start");
     try {
-      const queue = all("SELECT id FROM boxes WHERE enabled=1 ORDER BY last ASC");
+      const queue = all("SELECT id,issue FROM boxes WHERE enabled=1 ORDER BY last ASC")
+        .filter(b=>!monitor?.enabled || !b.issue?.startsWith("163 授权失败"));
       async function work() {
-        while (queue.length && !stopped) await sync(queue.shift().id);
+        while (queue.length && !stopped) {
+          await sync(queue.shift().id);
+          monitor?.pulse("mail","progress");
+        }
       }
       await Promise.all([work(), work(), work()]);
+      monitor?.pulse("mail","success");
     } catch {
+      monitor?.pulse("mail","failed");
       console.warn("Mail synchronization temporarily unavailable");
     } finally {
       scanning = false;
