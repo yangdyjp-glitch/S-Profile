@@ -13,7 +13,7 @@ import { profileIdentity } from "./tyai-users.mjs";
 import { managementEvents } from "./overview.mjs";
 import { createMail } from "./mail.mjs";
 
-export async function createRailwayApp({ directory, origin, secret, ownerDigest, databaseUrl }) {
+export async function createRailwayApp({ directory, origin, secret, ownerDigest, databaseUrl, planFlags = process.env }) {
   if (!directory || !secret || secret.length < 32) {
     throw new Error("A persistent data directory and a session secret of at least 32 characters are required.");
   }
@@ -23,7 +23,7 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
     : null;
   const storage = await openStorage(directory, databaseUrl);
   const mail = createMail(directory, process.env.SPROFILE_MAIL_KEY || secret, storage.DB);
-  const bindings = { DB: storage.DB, BUCKET: storage.BUCKET, BETTER_AUTH_SECRET: secret, CRM_TAIL_SYNC: storage.backend === "postgresql", MAIL:mail };
+  const bindings = { APP_PLAN_ENABLED: planFlags.APP_PLAN_ENABLED, APP_PLAN_USERS: planFlags.APP_PLAN_USERS, DB: storage.DB, BUCKET: storage.BUCKET, BETTER_AUTH_SECRET: secret, CRM_TAIL_SYNC: storage.backend === "postgresql", MAIL:mail };
   const app = new Hono();
   app.use("*", async (c, next) => {
     if(c.req.path==="/healthz")return next();

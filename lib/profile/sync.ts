@@ -23,7 +23,8 @@ export function mergeWorkspace(current: Workspace, update: WorkspaceUpdate): Wor
   return {
     students: mergeRows(current.students, delta.students),
     services: mergeRows(current.services, delta.services),
-    applications: mergeRows(current.applications, delta.applications),
+    ...(delta.planAccess && {plans:delta.plans,planAccess:delta.planAccess}),
+    applications: delta.planAccess ? delta.applications : mergeRows(current.applications, delta.applications),
     entries: mergeRows(current.entries, delta.entries),
     catalogs: mergeRows(current.catalogs, delta.catalogs),
   };

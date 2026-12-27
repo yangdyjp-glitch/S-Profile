@@ -1,15 +1,17 @@
+import { beforePlanMigration, reportPlanRollout } from "./plan-release.mjs";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { entryFormatMigration, entryFormatUpdates } from "./entry-migration.mjs";
 
 // Parent tables precede their dependants so every foreign key is checked on import.
+const planTables = ["application_plans", "application_plan_links"];
 const professorTables = ["professor_people","professor_files","professor_sources","professor_choices","professor_events","professor_runs"];
 const tables = [
   "user", "account", "session", "verification", "rate_limit", "students", "catalogs",
   "services", "applications", "entries", "imports", "sources", "guards", "mutations",
   "revisions", "setup_tickets", "deleted_students", "deleted_services",
-  ...professorTables,
+  ...professorTables, ...planTables,
 ];
 const identifier = (name) => '"' + name.replaceAll('"', '""') + '"';
 
@@ -48,7 +50,7 @@ async function transferSqlite(client, directory) {
         throw new Error("Supabase already contains data without a completed transfer marker: " + table);
       }
       // Older snapshots predate one or both recycle tables.
-      if (["deleted_students", "deleted_services", ...professorTables].includes(table) && !sourceTables.some(row => row.name === table)) continue;
+      if (["deleted_students", "deleted_services", ...professorTables, ...planTables].includes(table) && !sourceTables.some(row => row.name === table)) continue;
       const stmt = source.prepare(`SELECT * FROM ${name}`);
       const columns = stmt.columns().map((column) => column.name);
       stmt.setReturnArrays(true);
@@ -90,7 +92,10 @@ export async function initializePostgres(client, directory) {
       await mark(file);
     };
     await migrate("001-initial.sql");
-    const beforeTransfer = ["007-deleted-students.sql", "008-deleted-services.sql", "012-professors.sql"];
+    const beforeTransfer = ["007-deleted-students.sql", "008-deleted-services.sql", "012-professors.sql", "013-application-plans.sql"];
+    const existing = applied.has("railway-sqlite-transfer-v1") && applied.has("012-professors.sql");
+    const verify = existing && !applied.has("013-application-plans.sql")
+      ? await beforePlanMigration(client,directory) : null;
     for (const file of beforeTransfer) await migrate(file);
     let counts;
     if (!applied.has("railway-sqlite-transfer-v1")) {
@@ -110,6 +115,8 @@ export async function initializePostgres(client, directory) {
     }
     for (const file of readdirSync(folder).filter(f => f.endsWith(".sql") && f !== "001-initial.sql" && !beforeTransfer.includes(f)).sort())
       await migrate(file);
+    await verify?.();
+    await reportPlanRollout(client);
     await client.query("COMMIT");
     if (counts) console.info("Verified SQLite transfer to PostgreSQL", JSON.stringify(counts));
   } catch (error) {

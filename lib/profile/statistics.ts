@@ -1,5 +1,5 @@
 import {
-  catalogOptionLabel, currentClosure, phases, roles,
+  validFormal, preparing, type Application, catalogOptionLabel, currentClosure, phases, roles,
   type Catalog, type Phase, type Service, type Student, type Workspace,
 } from "./model.ts";
 import { compareStudentNames } from "./student-list.ts";
@@ -12,7 +12,7 @@ const statusLabels = ["当期申请", "延期", "暂停中", "未开始", "状�
 export type StudentMatches = { student: Student; services: Service[] };
 export type Metric = { key: string; title: string; members: Map<string, StudentMatches> };
 type AxisItem = { id: string; name: string };
-type TargetGroup = { label: string; total: Metric; applying: Metric; submitted: Metric };
+type TargetGroup = { label: string; total: Metric; applying: Metric; submitted: Metric; formal:number; planned:number };
 
 export function targetCombination(targets: string[]) {
   return [...new Set(targets.map((month) => month.trim()).filter(Boolean))].sort().join(" / ");
@@ -34,12 +34,19 @@ function addMember(metric: Metric, student: Student, service: Service) {
 }
 
 export function studentStatistics(
-  data: Pick<Workspace, "students" | "services" | "applications" | "catalogs">,
+  data: Pick<Workspace, "students" | "services" | "applications" | "catalogs" | "plans">,
   scope: StatisticsScope, role: StaffRole,
 ) {
   const students = new Map(data.students.map((s) => [s.id, s]));
   const catalogs = new Map(data.catalogs.map((c) => [c.id, c]));
-  const submittedServices = new Set(data.applications.filter((a) => !a.voided && a.school.trim()).map((a) => a.serviceId));
+  const byService = new Map<string, Application[]>(), planCounts=new Map<string,number>();
+  for(const a of data.applications.filter(validFormal)){
+    const rows=byService.get(a.serviceId)||[];
+    rows.push(a); byService.set(a.serviceId,rows);
+  }
+  for(const p of data.plans||[]) if(p.state==="active") planCounts.set(p.serviceId,(planCounts.get(p.serviceId)||0)+1);
+  const months=new Map<string,number>();
+  let planned=0,formal=0;
   const usedStaff = new Set<string>(), usedProjects = new Set<string>();
   const records = data.services.flatMap((service) => {
     if (service.serviceType === "teaching") return [];
@@ -64,6 +71,7 @@ export function studentStatistics(
   }
   const totalLabel = { active: "在服总人数", completed: "已完成人数", all: "学生总人数" }[scope];
   const total = metric(totalLabel, "total");
+  const submitted=metric("正式递交","submitted");
   const statuses = new Map(statusLabels.map((label) => [label, metric(label, "status", label)] as const));
   const targets = new Map<string, TargetGroup>();
   const phaseColumns = (Object.keys(phases) as Phase[]).filter((phase) =>
@@ -93,7 +101,7 @@ export function studentStatistics(
     if (!target) {
       const label = key || "目标待补";
       target = {
-        label, total: metric(label + " · 目标学生", "target", key, "total"),
+        label, formal:0, planned:0, total: metric(label + " · 目标学生", "target", key, "total"),
         applying: metric(label + " · 当前出愿中", "target", key, "applying"),
         submitted: metric(label + " · 已正式递交", "target", key, "submitted"),
       };
@@ -101,7 +109,15 @@ export function studentStatistics(
     }
     add(target.total);
     if (service.phase === "applying") add(target.applying);
-    if (submittedServices.has(service.id)) add(target.submitted);
+    const rows=byService.get(service.id)||[];
+    const count=preparing(service) ? planCounts.get(service.id)||0 : 0;
+    target.planned+=count; planned+=count;
+    target.formal+=rows.length; formal+=rows.length;
+    if (rows.length) { add(target.submitted); add(submitted); }
+    for (const a of rows) {
+      const month=a.submittedOn?.slice(0,7)||"日期未知";
+      months.set(month,(months.get(month)||0)+1);
+    }
 
     const person = personById.get(staffId)!;
     add(person.total);
@@ -112,5 +128,5 @@ export function studentStatistics(
     }
   }
   const orderedTargets = [...targets].sort(([a], [b]) => Number(!a) - Number(!b) || a.localeCompare(b));
-  return { total, statuses, targets: orderedTargets.map(([, group]) => group), staff, projects, phaseColumns, metrics };
+  return { planned, formal, submitted, months, byService, total, statuses, targets: orderedTargets.map(([, group]) => group), staff, projects, phaseColumns, metrics };
 }

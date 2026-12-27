@@ -1,0 +1,284 @@
+.plan-section {
+  min-width: 0;
+}
+.school-list {
+  padding: 0 20px 18px;
+  container-type: inline-size;
+  border-bottom: 1px solid var(--line);
+}
+.school-list:focus {
+  outline-offset: -2px;
+}
+.school-list header,
+.school-list header > div,
+.school-actions,
+.school-quick,
+.school-history > div,
+.plan-contact {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.school-list header {
+  justify-content: space-between;
+  padding: 4px 0 12px;
+}
+.school-empty {
+  margin: 0;
+  color: var(--muted);
+  text-align: center;
+  padding: 12px 0;
+}
+.school-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.school-table :is(th, td) {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.school-table th {
+  font-weight: 600;
+  background: var(--tint);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.school-table td:nth-child(1),
+.school-table td:nth-child(2) {
+  max-width: 15rem;
+}
+.school-table td:nth-child(3) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.school-table small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.school-table small:empty {
+  display: none;
+}
+.school-table select,
+.school-stage {
+  width: auto;
+  display: inline-block;
+  min-height: 0;
+  height: auto;
+  padding: 5px 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.school-table select {
+  appearance: auto;
+  cursor: pointer;
+  background: white;
+  border-color: var(--line);
+}
+.school-table select:disabled,
+.school-list button:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+.school-list .school-stage {
+  color: #80510a;
+  background: #fff2cf;
+  font-weight: 600;
+}
+.school-list .submitted {
+  color: #175698;
+  background: #e5f1ff;
+}
+.school-table select[data-result="合格"] {
+  color: #116942;
+  background: #e7f7ef;
+}
+.school-table a.link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.school-table .editing,
+.school-inline {
+  background: var(--tint);
+}
+.school-table .school-inline > td {
+  max-width: none;
+  padding: 0;
+}
+.school-inline .dialog-foot {
+  position: static;
+  border: 0;
+  padding: 0 16px 14px;
+  display: flex;
+  gap: 8px;
+}
+.school-inline .dialog-body {
+  padding: 14px 16px;
+}
+.school-inline .dialog-body:has(.school-quick) {
+  flex: 1 1 300px;
+}
+.school-inline form:has(.school-quick) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.school-inline form:has(.school-quick) .dialog-foot {
+  padding: 14px 16px;
+}
+.school-quick {
+  gap: 16px;
+}
+.school-quick strong {
+  overflow-wrap: anywhere;
+}
+.school-quick .field {
+  min-width: 10rem;
+}
+.school-actions {
+  gap: 8px;
+}
+.school-actions details[open] {
+  display: grid;
+  gap: 6px;
+}
+.school-actions details[open] button {
+  display: block;
+  margin-top: 6px;
+  white-space: nowrap;
+}
+.school-actions summary,
+.school-extra summary,
+.school-history summary,
+.plan-months summary {
+  cursor: pointer;
+  font-size: 14px;
+}
+.school-actions summary {
+  color: var(--muted);
+}
+.school-history,
+.school-extra > div {
+  margin-top: 12px;
+}
+.school-history > div {
+  padding: 8px 0;
+}
+.school-extra summary {
+  color: var(--primary);
+  font-weight: 600;
+}
+dialog .context-note + .school-fields {
+  margin-top: 14px;
+}
+.school-fields:has(+ .checkbox-line) {
+  margin-bottom: 14px;
+}
+.school-fields input {
+  min-width: 0;
+  max-width: 100%;
+}
+.services-table .school-count-link {
+  display: block;
+  font-size: 12px;
+  margin-top: 4px;
+  padding: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.plan-contact > .mail-line {
+  flex: 1 1 310px;
+  min-width: 0;
+}
+.plan-contact:not(:has(.plan-add-contact)) {
+  display: contents;
+}
+.plan-months {
+  padding: 0 15px 10px;
+}
+.plan-months summary {
+  padding-block: 10px;
+  font-weight: 600;
+}
+.plan-months span {
+  display: inline-block;
+  margin-right: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.stats-targets tfoot {
+  font-weight: 600;
+  background: #f3f7fc;
+}
+@container (max-width: 820px) {
+  .school-table,
+  .school-table tbody,
+  .school-table .school-inline,
+  .school-table .school-inline > td {
+    display: block;
+  }
+  .school-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .school-table tr:not(.school-inline) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+    border-top: 1px solid var(--line);
+    padding: 12px 0;
+  }
+  .school-table tr td[data-label] {
+    display: block;
+    padding: 0;
+    max-width: none;
+    border: 0;
+  }
+  .school-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+    margin-bottom: 2px;
+  }
+  .school-table td:last-child {
+    grid-column: 1/-1;
+  }
+  .school-table td:last-child::before {
+    display: none;
+  }
+  .school-inline .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .school-inline .dialog-body {
+    padding: 12px;
+  }
+  .school-actions {
+    gap: 16px;
+  }
+}
+@media (max-width: 600px) {
+  .school-list {
+    padding: 0 12px 14px;
+  }
+  .school-list header {
+    gap: 6px;
+  }
+  .school-list header > div {
+    gap: 4px;
+  }
+  .school-list .school-stage {
+    padding: 4px 6px;
+  }
+}

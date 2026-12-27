@@ -35,6 +35,12 @@ export function workbenchGroup(service: Service, admissions: ReadonlyMap<string,
   return admissions.has(service.id) ? "admitted" : service.phase;
 }
 
+// In the pilot, admission is a result filter. Other schools may still be in progress.
+export function serviceGroups(service: Service, admissions: ReadonlyMap<string, Application[]>, managed: Set<string>): WorkbenchGroup[] {
+  const group = workbenchGroup(service, admissions);
+  return group === "admitted" && managed.has(service.id) ? [service.phase, group] : [group];
+}
+
 // Business date selects the text. Save times determine when the row was updated.
 export function latestEntries(entries: Entry[]) {
   const index = new Map<string, Entry>();
@@ -188,10 +194,11 @@ export function workbenchList(w: Workspace, filters: Filters, admissions = admis
   }
   const counts = Object.fromEntries(columnFilterKeys.map(key =>
     [key, { total: 0, byValue: new Map<string, number>() }])) as Record<ColumnFilter, FilterCounts>;
+  const managed = new Set(w.planAccess?.services);
   const matched: { service: Service; name: string; value: string | number }[] = [];
   for (const s of w.services) {
     const st = students.get(s.studentId);
-    if (!st || s.serviceType === "teaching" || workbenchGroup(s, admissions) !== f.phase) continue;
+    if (!st || s.serviceType === "teaching" || !serviceGroups(s, admissions, managed).includes(f.phase)) continue;
     if (term && !st.name.toLowerCase().includes(term) && !matching.has(s.id)) continue;
     const values = {
       status: [s.status || missingFilterValue], intake: distinctFilterValues(s.targets),

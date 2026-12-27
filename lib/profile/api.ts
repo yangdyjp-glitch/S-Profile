@@ -5,6 +5,8 @@ import {
   member,
   setupAvailable,
 } from "./auth";
+import { legacyApplication, allowService, planData, planHistory, planScope } from "./plan-access";
+import type { Application, Workspace } from "./model";
 import { business } from "./business";
 import { attachCrmOrder, crmOrderCategories, crmOrders, crmOrderPage, orderIdentity, hasActiveCrmAccount, syncOrder, type CrmServiceType } from "./crm-orders";
 import {
@@ -125,6 +127,15 @@ export async function api(
         await bootstrap(request, env, auth, key, await body(), isSetupOwner),
       );
     const actor = portal?.member || await member(auth, request.headers);
+    const scope = actor && section!=="mail" ? await planScope(db,env,actor) : undefined;
+    const attach = async (update: {data:Workspace; full:boolean}) => {
+      await planData(db,scope,update.data,!update.full);
+      return update;
+    };
+    const saved = async (result: Record<string,unknown>) => {
+      if (result.workspace) await attach(result.workspace as {data:Workspace; full:boolean});
+      return json(result);
+    };
     if (section === "access" && method === "GET") {
       const since = actor ? cursorValue(url.searchParams.get("since")) : null;
       const [canImportCrmOrders, workspace] = actor ? await Promise.all([
@@ -137,7 +148,7 @@ export async function api(
         canManageAccounts: portal ? portal.platformAdmin === true : actor?.role === "admin",
         canImportCrmOrders,
         canSetup: !actor && (await setupAvailable(request, env, isSetupOwner)),
-        ...(workspace && { workspace }),
+        ...(workspace && { workspace:await attach(workspace) }),
       });
     }
     if (!actor) throw new Problem(401, "请先使用内部账号登录");
@@ -165,7 +176,7 @@ export async function api(
       const restore = serviceBin && p.length === 3 && child === "restore" && method === "POST";
       if (!deleteService && !restore) throw new Problem(404, "回收站操作不存在");
       const input = await body();
-      return json(await commit(db, actor, request.headers.get("idempotency-key"), method + " " + url.pathname, input,
+      return await saved(await commit(db, actor, request.headers.get("idempotency-key"), method + " " + url.pathname, input,
         () => {
           if (!teaching) return changeApplicationVisibility(db, actor, key, input, restore);
           return restore ? restoreTeachingService(db, actor, key, input) : removeTeachingService(db, actor, key, input);
@@ -179,7 +190,7 @@ export async function api(
       if (section === "deleted-students" && p.length === 1 && method === "GET") return json(await recycleBin(db, actor));
       if (!deleteStudent && !restoreStudent) throw new Problem(404, "回收站操作不存在");
       const input = await body();
-      return json(await commit(db, actor, request.headers.get("idempotency-key"), method + " " + url.pathname, input,
+      return await saved(await commit(db, actor, request.headers.get("idempotency-key"), method + " " + url.pathname, input,
         () => changeStudentVisibility(db, actor, key, input, restoreStudent), cursorValue(request.headers.get("x-workspace-since"))));
     }
     if (section === "services" && p.length === 3 && child === "performance" && method === "PUT")
@@ -210,7 +221,7 @@ export async function api(
     }
     if (section === "crm-orders" && key && child === "link" && method === "POST") {
       const input = await body();
-      return json(await commit(db, actor, request.headers.get("idempotency-key"), url.pathname, input, async () => {
+      return await saved(await commit(db, actor, request.headers.get("idempotency-key"), url.pathname, input, async () => {
         const s = await one<Service>(db, "services", String(input.serviceId));
         const order = await syncOrder(db,key);
         if (input.serviceVersion !== undefined && input.serviceVersion !== s.version)
@@ -224,7 +235,7 @@ export async function api(
     if (section === "workspace" && method === "GET") {
       const since = cursorValue(url.searchParams.get("since"));
       return json(since !== null || url.searchParams.has("sync")
-        ? await workspaceUpdate(db, since) : await snapshot(db));
+        ? await attach(await workspaceUpdate(db, since)) : await planData(db,scope,await snapshot(db)));
     }
     if (section === "admin" && key === "users")
       return json(
@@ -239,15 +250,15 @@ export async function api(
       );
     if (section === "history" && method === "GET")
       return json(
-        await history(
+        await planHistory(db,scope,await history(
           db,
           key,
           child,
           Number(url.searchParams.get("before")) || Number.MAX_SAFE_INTEGER,
-        ),
+        )),
       );
     if (section === "exports" && method === "POST")
-      return json(await exportData(db, env.BUCKET!, await body()));
+      return json(await exportData(db, env.BUCKET!, await body(),scope));
     if (section === "imports") {
       if (actor.role !== "admin") throw new Problem(403, "导入核对仅向管理员开放");
       if (!env.BUCKET) throw new Problem(503, "文件存储暂不可用");
@@ -288,10 +299,29 @@ export async function api(
       throw new Problem(404, "导入操作不存在");
     }
     if (method === "GET") {
+      if (section==="services" && child==="plan-contacts") {
+        const s=await allowService(db,scope,key);
+        return json(scope!.contacts(s));
+      }
+      if (section==="plans") {
+        if (!scope) throw new Problem(403,"未启用拟出愿");
+        const row=await one<import("./model").ApplicationPlan>(db,"application_plans",key);
+        await allowService(db,scope,row.serviceId);
+        return json(row);
+      }
+      if (scope && section==="services" && child==="applications") await allowService(db,scope,key);
+      if (scope && section==="applications") {
+        if (!key) return json((await planData(db,scope,await snapshot(db))).applications);
+        const a=await one<Application>(db,"applications",key);
+        await allowService(db,scope,a.serviceId);
+        return json(a);
+      }
       if (section === "students" && child === "entries")
         return json(await all(db, "entries", "WHERE student_id=?", [key]));
       if (section === "services" && child === "applications")
-        return json(await all(db, "applications", "WHERE service_id=?", [key]));
+        return json((await all<Application>(db, "applications", "WHERE service_id=?", [key])).map(a=>scope?a:legacyApplication(a)));
+      if (section==="applications")
+        return json(key?legacyApplication(await one<Application>(db,"applications",key)):(await all<Application>(db,"applications")).map(legacyApplication));
       if (section === "catalogs") {
         if (child) return json(await catalogItem(db, key, child));
         const items = await all<Catalog>(db, "catalogs", "WHERE kind=?", [key]);
@@ -304,7 +334,6 @@ export async function api(
       }
       if (
         section === "students" ||
-        section === "applications" ||
         section === "entries"
       )
         return json(key ? await one(db, section, key) : await all(db, section));
@@ -315,7 +344,7 @@ export async function api(
       throw new Problem(422, "请选择" + crmOrderCategories[importType] + "服务", "serviceType");
     const creatingFromOrder = section === "services" && !key && method === "POST" && Boolean(input.crmOrderNo);
     if (creatingFromOrder) await requireCrmAccess("page");
-    return json(
+    return await saved(
       await commit(
         db,
         actor,
@@ -335,7 +364,8 @@ export async function api(
               throw new Problem(409, "CRM 签约课时已变化，请刷新订单后重新建档", "totalUnits");
             payload = input.service ? { ...input, service: { ...service, totalUnits: units } } : { ...input, totalUnits: units };
           }
-          const plan = await business(db, actor, method, importType ? ["services"] : p, payload, order);
+          const plan = await business(db, actor, method, importType ? ["services"] : p, payload, order, scope,
+            (env as {APP_PLAN_ENABLED?:string}).APP_PLAN_ENABLED==="1");
           if (order) plan.sql.push(attachCrmOrder(db, order, plan.result.id, actor.name, importType ?? "create"));
           return plan;
         },

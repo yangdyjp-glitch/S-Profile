@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import {
   choices,
+  schoolCounts,
   closureKinds,
   compareNewestEntry,
   currentClosure,
@@ -45,7 +46,7 @@ import {
   showsWorkbenchProgress,
   workbenchEntry,
   workbenchUpdatedAt,
-  workbenchGroup,
+  serviceGroups,
   workbenchGroups,
   workbenchList,
   type ColumnFilter,
@@ -68,6 +69,7 @@ const fieldNames: Record<ListField, string> = {
   name: "姓名", major: "专业", projects: "合同项目", statusTargets: "学生状况与目标时间",
   targets: "目标时间", entry: "最新跟进",
 };
+const noSchools = { planned: 0, submitted: 0 };
 const phaseIcons = {
   progress: CirclePlay,
   paused: CirclePause,
@@ -344,11 +346,12 @@ function SortButton({ label, title = label, direction, initial = "ascending", on
     </button>
   );
 }
-const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, log, admissions, staff, nameOf, actions, highlight }: {
+const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, log, schools, admissions, staff, nameOf, actions, highlight }: {
   group: WorkbenchGroup;
   service: Service;
   student: Student;
   log?: Entry;
+  schools?: { planned: number; submitted: number };
   admissions?: Application[];
   staff: Catalog[];
   nameOf: (id: string, blank?: string) => string;
@@ -418,6 +421,11 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
               <Pencil size={13} aria-hidden="true" />
             </button>
           </div>
+          {schools && <button className="link school-count-link" type="button"
+            aria-label={st.name + "的出愿学校，拟出愿 " + schools.planned + "，已出愿 " + schools.submitted}
+            onClick={() => go(studentPath(st.id, s.id) + "/school/list")}>
+            拟出愿 {schools.planned} · 已出愿 {schools.submitted}
+          </button>}
         </td>
         <td className="status-target-cell">
           {fieldButton(result ? "targets" : "statusTargets", status + " · " + targets, undefined, <>
@@ -538,11 +546,16 @@ export function Workbench({
   const students = useMemo(() => new Map(w.students.map((s) => [s.id, s])), [w.students]);
   const names = useMemo(() => new Map(w.catalogs.map((c) => [c.id, c.name])), [w.catalogs]);
   const staff = useMemo(() => w.catalogs.filter((c) => c.kind === "teacher" || c.kind === "manager"), [w.catalogs]);
+  const schools = useMemo(() => w.plans && schoolCounts(w.plans, w.applications), [w.plans, w.applications]);
+  const managed = useMemo(() => new Set(w.planAccess?.services), [w.planAccess]);
   const counts = useMemo(() => {
     const result = { progress: 0, paused: 0, applying: 0, admitted: 0, completed: 0 };
-    for (const service of w.services) if (service.serviceType !== "teaching") result[workbenchGroup(service, admissions)]++;
+    for (const service of w.services) {
+      if (service.serviceType === "teaching") continue;
+      for (const group of serviceGroups(service, admissions, managed)) result[group]++;
+    }
     return result;
-  }, [w.services, admissions]);
+  }, [w.services, managed, admissions]);
   const cat = useCallback((v: string, blank = "待补") => names.get(v) || blank, [names]),
     nFilters = Object.entries(activeFilters).filter(
       ([k, v]) => !["phase", "q", "sort", "sortDirection"].includes(k) && v,
@@ -703,6 +716,8 @@ export function Workbench({
               <ServiceTableBody key={f.phase} rows={rows} restoringScroll={restoringScroll}
                 renderRow={(s) => (
                   <ServiceRow key={s.id} highlight={preview.selected(s.id)} group={f.phase} service={s} student={students.get(s.studentId)!}
+                    schools={(f.phase === "progress" || f.phase === "applying") && managed.has(s.id)
+                      ? schools?.get(s.id) ?? noSchools : undefined}
                     log={workbenchEntry(s, latest)}
                     admissions={admissions.get(s.id)} staff={staff} nameOf={cat} actions={actions} />
                 )} />
@@ -742,6 +757,8 @@ export function Workbench({
               ? "调整搜索词或筛选条件后再试。"
               : f.phase === "progress"
                 ? "新建服务时可选择已有学生，也可以同时建立学生档案。"
+                : f.phase === "applying" && w.planAccess
+                  ? "在学生详情的「当前服务」中点击「转为出愿中」，这份服务就会显示在这里。"
                 : f.phase === "admitted"
                   ? "在学校申请中登记收到合格通知书后，这份服务会显示在这里。"
                   : "进入此阶段的服务会显示在这里。"}

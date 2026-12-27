@@ -57,6 +57,13 @@ export const applications = sqliteTable(
   },
   (t) => [index("applications_service").on(t.serviceId)],
 );
+export const applicationPlans = sqliteTable("application_plans", {
+  ...fields(), serviceId: text("service_id").notNull().references(() => services.id),
+}, t => [index("plans_by_service").on(t.serviceId)]);
+export const applicationPlanLinks = sqliteTable("application_plan_links", {
+  planId: text("plan_id").primaryKey().references(() => applicationPlans.id),
+  applicationId: text("application_id").notNull().unique().references(() => applications.id),
+});
 export const entries = sqliteTable(
   "entries",
   {

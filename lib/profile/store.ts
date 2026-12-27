@@ -1,6 +1,6 @@
 import type {
   Account,
-  Application,
+  Application, ApplicationPlan,
   Catalog,
   Entry,
   Revision,
@@ -15,8 +15,8 @@ import { cleanStoredEntry } from "./entry-text.mjs";
 import type { WorkspaceUpdate } from "./sync";
 import { Problem, stamp } from "./validation";
 export type Table =
-  "students" | "services" | "applications" | "entries" | "catalogs";
-export type Entity = Student | Service | Application | Entry | Catalog;
+  "students" | "services" | "applications" | "entries" | "catalogs" | "application_plans";
+export type Entity = Student | Service | Application | ApplicationPlan | Entry | Catalog;
 export type Input = Record<string, unknown>;
 type SqlRow = { id: string; data: string; version: number; updated_at: string };
 function entityData(table: Table, data: string) {
@@ -47,7 +47,7 @@ const activeConditions = {
 };
 export function activeWhere(table: Table, where = "") {
   if (table === "catalogs") return where;
-  const condition = activeConditions[table];
+  const condition = activeConditions[table === "application_plans" ? "applications" : table];
   return where ? where + " AND " + condition : "WHERE " + condition;
 }
 export async function all<T>(
@@ -145,7 +145,7 @@ const snapshotSql = `SELECT NULL AS entity,NULL AS id,NULL AS data,NULL AS versi
   FROM (${tables.map((table) => selectEntities(table)).join(" UNION ALL ")}) AS workspace_rows`;
 async function fullWorkspace(db: D1Database): Promise<WorkspaceUpdate> {
   const [{ results }, teachers] = await Promise.all([
-    db.prepare(snapshotSql).all<(SqlRow & { entity: Table }) | { entity: null; cursor: number }>(),
+    db.prepare(snapshotSql).all<(SqlRow & { entity: Exclude<Table, "application_plans"> }) | { entity: null; cursor: number }>(),
     teacherDirectory(db).all<Teacher>(),
   ]);
   const data: Workspace = { students: [], services: [], applications: [], entries: [], catalogs: [] };
@@ -181,10 +181,10 @@ export async function workspaceUpdate(
       restoreActions.has(row.action))) {
       const latest = new Map<string, ChangeRow>();
       for (const row of rows) {
-        if (row.seq !== null) latest.set(row.entity + "/" + row.entity_id, row);
+        if (row.seq !== null && row.entity !== "application_plans") latest.set(row.entity + "/" + row.entity_id, row);
       }
       const data: Workspace = { students: [], services: [], applications: [], entries: [], catalogs: [] };
-      for (const row of latest.values()) data[row.entity].push(entityData(row.entity, row.after));
+      for (const row of latest.values()) if (row.entity !== "application_plans") data[row.entity].push(entityData(row.entity, row.after));
       await resolveLessonNames(db, data.services);
       return { cursor, full: false, data };
     }
@@ -249,14 +249,14 @@ export function record(
   }
   if (table === "services" || table === "entries")
     extras.student_id = (next as Service | Entry).studentId;
-  if (table === "applications")
+  if (table === "applications" || table === "application_plans")
     extras.service_id = (next as Application).serviceId;
   const cols = Object.keys(extras),
     vals = Object.values(extras),
     data = JSON.stringify(body);
   const sqls: D1PreparedStatement[] = [];
   // Existing rows are checked for both visibility and version in the same query below.
-  if (serviceId && (table === "entries" || table === "applications") && (!prior || (prior as Entry | Application).serviceId !== serviceId))
+  if (serviceId && (table === "entries" || table === "applications" || table === "application_plans") && (!prior || (prior as Entry | Application).serviceId !== serviceId))
     sqls.push(activeServiceGuard(db, studentId, serviceId));
   else if (studentId && !prior && table !== "students") sqls.push(activeStudentGuard(db, studentId));
   // A deletion can commit between form validation and this write. Keep prior links valid.

@@ -517,6 +517,7 @@ export function CatalogField({
   required = false,
   multiple = false,
   editable = false,
+  title,
 }: {
   b: Binder;
   k: string;
@@ -524,6 +525,7 @@ export function CatalogField({
   required?: boolean;
   multiple?: boolean;
   editable?: boolean;
+  title?: string;
 }) {
   const { w, write } = useSite(),
     [adding, setAdding] = useState(false),
@@ -554,7 +556,7 @@ export function CatalogField({
   return (
     <div className={"field" + (multiple ? " wide-field" : "")}>
       <div className="field-label">
-        {labels[k] || catalogs[kind]}
+        {title || labels[k] || catalogs[kind]}
         {required && <b> *</b>}
         {editable && (
           <button
@@ -639,7 +641,7 @@ export function CatalogField({
         </div>
       ) : (
         <select
-          aria-label={labels[k] || catalogs[kind]}
+          aria-label={title || labels[k] || catalogs[kind]}
           name={k}
           data-project-level={kind === "project" ? projectLevel(labelOf(items, b.v[k], "")) : undefined}
           required={required}

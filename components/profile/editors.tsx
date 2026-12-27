@@ -1,4 +1,5 @@
 "use client";
+import { PlanEditor, PreparationFields } from "./school-plans";
 import { Fragment, useId } from "react";
 import { Plus } from "lucide-react";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
@@ -6,7 +7,7 @@ import { CrmImportFields, CrmImportSource, useCrmOrderImport } from "./crm-impor
 import {
   choices,
   closureKinds,
-  emptyApplication,
+  emptyApplication, preparation,
   emptyService,
   emptyStudent,
   englishExams,
@@ -261,7 +262,7 @@ export function ServiceEditor({
       reason: "",
     }, draftKey),
     cl = useValues({ kind: "", note: "", confirmed: false }, draftKey),
-    app = useValues(emptyApplication, draftKey);
+    school = useValues(w.planAccess ? { ...preparation, ...emptyApplication, submittedOn: tokyoDay(), project: undefined } : emptyApplication, draftKey);
   if (crm.denied) return null;
   const selectedStudentId = crm.active ? crm.archiveId : mode.v.mode === "existing" ? mode.v.studentId : "";
   const pendingInstitution = !old && !form.v.channel && selectedStudentId
@@ -269,6 +270,13 @@ export function ServiceEditor({
   const b = pendingInstitution && w.catalogs.some(c => c.id === pendingInstitution && c.kind === "channel" && c.active && !c.deleted)
     ? { ...form, v: { ...form.v, channel: pendingInstitution } as Values } : form;
   const needApp = !old && mode.v.phase === "completed" && cl.v.kind === "admission";
+  const app = w.planAccess ? { ...school, v: { ...school.v,
+    project: school.v.project ?? (b.v.projects.length === 1 ? b.v.projects[0] : ""),
+  } } : school;
+  const addingSchool = !!w.planAccess && !old && mode.v.phase !== "completed" && mode.v.addSchool;
+  const canSubmit = mode.v.phase !== "paused" && b.v.status !== "未开始";
+  const newFormal = addingSchool && canSubmit && mode.v.submitted;
+  const newPlan = addingSchool && !newFormal;
   const editedField = progressChange ? "progress" : field;
   const keys = serviceFormKeys(b.v, editedField);
   const quick = !!editedField;
@@ -314,7 +322,9 @@ export function ServiceEditor({
       }}
       save={(vs, key, write) => {
         if (!old) {
-          const payload = { phase: mode.v.phase, reason: mode.v.reason, closure: cl.v, applications: needApp ? [app.v] : [] };
+          const payload = { phase: mode.v.phase, reason: mode.v.reason, closure: cl.v,
+            applications: needApp ? [app.v] : newFormal ? [changed(undefined, app.v, [...Object.keys(preparation), "submittedOn"])] : [],
+            ...(newPlan && { plans: [changed(undefined, app.v, Object.keys(preparation))] }) };
           if (crm.active) {
             if (!crm.order || !crm.ready) throw new Error("请选择申请订单并核对学生档案");
             return write("crm-orders/" + encodeURIComponent(crm.order.order_no) + "/application-service", "POST", {
@@ -372,10 +382,17 @@ export function ServiceEditor({
                   <Select b={mode} k="phase" items={Object.entries(phases)} required />
                   {mode.v.phase === "paused" && <Text b={mode} k="reason" title="暂停原因" type="area" />}
                   {mode.v.phase === "completed" && <ClosureFields b={cl} />}
+                  {w.planAccess && mode.v.phase!=="completed" && <>
+                    <Toggle b={mode} k="addSchool" title="同时新增学校" />
+                    {addingSchool && <>
+                      <PreparationFields b={app} formal={newFormal} />
+                      {canSubmit && <Toggle b={mode} k="submitted" title="已递交" />}
+                    </>}
+                  </>}
                   {needApp && (
                     <>
                       <h3 className="form-head">已递交的合格申请</h3>
-                      <SchoolFields b={app} />
+                      {w.planAccess?<PreparationFields b={app} formal results/>:<SchoolFields b={app} />}
                     </>
                   )}
                 </>
@@ -482,6 +499,11 @@ export function SchoolEditor({
   voiding?: boolean;
 }) {
   const b = useValues(old || emptyApplication);
+  const {w}=useSite();
+  if (w.planAccess) {
+    if (!w.planAccess.services.includes(s.id)) return <p className="context-note">请由本服务负责教务办理。</p>;
+    return <PlanEditor s={s} app={old} mode={voiding?"void":old?"result":"direct"}/>;
+  }
   return (
     <FormShell
       submit={voiding ? "确认作废" : "保存申请"}

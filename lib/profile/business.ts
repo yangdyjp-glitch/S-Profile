@@ -45,6 +45,8 @@ import { orderChannel, type CrmOrder } from "./crm-orders";
 import type { TailEvent } from "./tail-payment";
 import { startPerformanceReview } from "./performance";
 import { handlePerformance } from "./performance-store";
+import { newSchoolRows, checkPlanAccess, schoolChange } from "./application-plans";
+import { allowed, requirePlan, type PlanScope } from "./plan-access";
 export interface Plan {
   sql: D1PreparedStatement[];
   result: { id: string; studentId?: string; serviceId?: string; tailEvent?: TailEvent; performancePending?: true };
@@ -98,11 +100,12 @@ export function transition(
   input: Input,
   apps: Application[],
   actor: Account,
+  planAccess = false,
 ): string {
   const at = stamp();
   switch (action) {
     case "pause":
-      if (s.phase !== "progress") fail("phase", "只有进行中的服务可以暂停");
+      if (s.phase !== "progress" && !(planAccess && s.phase === "applying")) fail("phase", "只有在办服务可以暂停");
       s.pauses = [
         ...s.pauses,
         {
@@ -118,7 +121,7 @@ export function transition(
       return "暂停服务";
     case "resume": {
       if (s.phase !== "paused") fail("phase", "只有暂停中的服务可以恢复");
-      const target = string(input.phase) || "progress";
+      const target = string(input.phase) || (planAccess && s.pauses.at(-1)?.from) || "progress";
       if (target !== "progress" && target !== "applying")
         fail("phase", "请确认恢复阶段");
       const status = string(input.status);
@@ -192,9 +195,17 @@ export async function business(
   p: string[],
   input: Input,
   order?: CrmOrder,
+  scope?: PlanScope,
+  rollout = false,
 ): Promise<Plan> {
   const [section, key, child, arg] = p;
   let sql: D1PreparedStatement[] = [];
+  const schoolRoute = section==="plans" || section==="applications" ||
+    (section==="services" && key && (child==="plans" || child==="applications"));
+  if (scope && schoolRoute) return schoolChange(db,actor,scope,method,p,input);
+  if (!scope && (section==="plans" || child==="plans" || child==="withdraw" || input.plans ||
+      (schoolRoute && ["submittedOn","professorId","planId","withdrawnOn"].some(k=>k in input))))
+    throw new Problem(403,"当前账号未开放该出愿操作");
   if ((section === "services" || section === "students") && key && p.length === 3 && child === "institution" && method === "PATCH")
     return editInstitution(db, actor, section, key, input);
   if (section === "catalogs" && Object.hasOwn(catalogs, key)) {
@@ -280,6 +291,7 @@ export async function business(
     }
     if (existing) sql.push(...consumePendingInstitution(db, actor, st, s, list));
     if (teaching) {
+      if (input.plans || (Array.isArray(input.applications) && input.applications.length)) fail("serviceType","授课服务不能登记学校申请");
       if (input.phase && input.phase !== "progress") fail("phase", "新建授课服务从正在授课开始");
       s.serviceType = "teaching";
       s.teaching = teachingHours(payload);
@@ -289,9 +301,12 @@ export async function business(
     }
     s.targets.sort();
     initializeCurrentTargets(s);
-    const apps = (
-      Array.isArray(input.applications) ? input.applications : []
-    ).map((raw) => application(object(raw), s.id, list));
+    const raw = (Array.isArray(input.applications) ? input.applications : []).map(object);
+    if (scope && input.phase!=="completed" && raw.some(a=>a.admitted===true || a.final===true))
+      fail("admitted","请在递交后单独登记合格");
+    const planned = (Array.isArray(input.plans) ? input.plans : []).map(object);
+    const {apps,plans} = scope ? newSchoolRows(scope,s,raw,planned,list)
+      : {apps:raw.map(row=>application(row,s.id,list)),plans:[]};
     validateService(s, list, apps);
     const phase = string(input.phase) || "progress";
     if (!Object.hasOwn(phases, phase)) fail("phase", "阶段无效");
@@ -311,6 +326,9 @@ export async function business(
         s.id,
       ),
     );
+    if (plans.length && s.phase==="completed") fail("phase","结案时不能新增拟出愿");
+    for (const plan of plans)
+      sql.push(...record(db,"application_plans",null,plan,actor,"建立服务 · 新增拟出愿",st.id,s.id));
     for (const a of apps)
       sql.push(
         ...record(
@@ -345,7 +363,10 @@ export async function business(
       return { sql: record(db, "services", old, s, actor, action, s.studentId, s.id), result: { id: s.id, serviceId: s.id } };
     }
     if ((section === "services" && child === "applications") || oldApp) {
+      if (rollout && (await all<import("./model").ApplicationPlan>(db,"application_plans","WHERE service_id=?",[s.id])).some(p=>p.state==="active"))
+        throw new Problem(403,"该服务已有拟出愿，请由试用教务核对后登记");
       if (oldApp) {
+        if (oldApp.planId || oldApp.submittedOn || oldApp.withdrawnOn) throw new Problem(403,"该申请需从新版出愿入口更正");
         expect(oldApp, input.expectedVersion);
         if (oldApp.voided) fail("voided", "申请已作废");
       }
@@ -381,7 +402,8 @@ export async function business(
       return { sql, result: { id: a.id, serviceId: s.id, ...(tailEvent && { tailEvent }) } };
     }
     if (child === "actions") {
-      action = transition(s, arg, input, apps, actor);
+      if (scope && (arg === "apply" || arg === "return")) requirePlan(scope, s);
+      action = transition(s, arg, input, apps, actor, !!scope && allowed(scope, s));
     } else if (child === "performance" && p.length === 3 && method === "PUT") {
       action = handlePerformance(s, list, input, actor);
       return { sql: record(db, "services", old, s, actor, action, s.studentId, s.id),
@@ -409,6 +431,7 @@ export async function business(
       }
     } else throw new Problem(404, "此服务操作不存在");
     validateService(s, list, apps, old);
+    if (rollout) await checkPlanAccess(db, scope, old, s);
     sql.push(...record(db, "services", old, s, actor, action, s.studentId, s.id));
     return { sql, result: { id: s.id, serviceId: s.id,
       ...(child === "actions" && arg === "close" && { tailEvent: "closed" as const,

@@ -154,13 +154,29 @@ export default function Site() {
   const cursor = useRef<number | null>(null);
   const session = useRef(0);
   const refreshing = useRef<Promise<void> | null>(null);
-  const apply = useCallback((update: WorkspaceUpdate, base: number | null, generation: number) => {
+  const planViewer = useRef("");
+  const apply = useCallback(function acceptUpdate(update: WorkspaceUpdate, base: number | null, generation: number) {
     if (session.current !== generation) return;
     // A delayed focus request must not replace a newer edit or another user's workspace.
     const current = cursor.current;
     // A full response to the current cursor can also signal a restored database.
     const reset = update.full && current !== null && base === current && update.cursor < current;
-    if (current !== null && update.cursor <= current && !reset) return;
+    if (current !== null && (update.cursor < current || (update.cursor === current && base !== current)) && !reset) return;
+    // An account's school access can change without a service revision. Discard
+    // the previous view and fetch its replacement before showing school details.
+    const scope = update.data.planAccess;
+    const viewer = scope ? JSON.stringify([scope.manager, scope.teacher]) : "";
+    if (!update.full && viewer !== planViewer.current) {
+      cursor.current = null;
+      setView(null);
+      setW(emptyWorkspace);
+      setLoaded(false);
+      void request<WorkspaceUpdate>("workspace?sync=1")
+        .then(full => acceptUpdate(full, null, generation))
+        .catch(e => { if (session.current === generation) setError(e.message); });
+      return;
+    }
+    planViewer.current = viewer;
     cursor.current = update.cursor;
     setW((current) => mergeWorkspace(current, update));
     setLoaded(true);

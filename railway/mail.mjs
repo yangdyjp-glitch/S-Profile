@@ -480,6 +480,16 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
   }
   return {
     publicKey: professors.publicKey,
+    planContacts(student, service) {
+      return all(`SELECT c.* FROM contacts c WHERE c.student=? AND c.service=? AND EXISTS (
+        SELECT 1 FROM links l JOIN messages m ON m.id=l.msg
+        WHERE l.contact=c.id AND m.service=c.service AND m.kind IN ('sent','reply'))`, student, service)
+        .map(c => {
+          const info = professors.details(c).info;
+          return { id:String(c.id), name:c.name || c.address, school:c.school || info?.school || "",
+            faculty:c.faculty || info?.faculty || "", major:info?.major || "" };
+        });
+    },
     async handle(...args) {
       try {
         return await handle(...args);

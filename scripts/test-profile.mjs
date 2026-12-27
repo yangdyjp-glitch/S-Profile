@@ -908,6 +908,10 @@ async function run() {
       return book;
     }
     const output = await renderReport(exp);
+    const withPlans=await renderReport({...exp,plans:[{id:"PL-qa",serviceId:vid,state:"active",school:S.id,materials:"未开始"}]});
+    assert.equal(withPlans.getWorksheet("拟出愿").getCell("A2").text,"PL-qa");
+    assert.ok(!withPlans.getWorksheet("学校申请").getSheetValues().some(r=>r?.[1]==="PL-qa"));
+    assert.equal(withPlans.getWorksheet("学校申请").getSheetValues().find(r=>r?.[1]===a1.id)[16],"日期未知");
     const courseSheet = output.getWorksheet("授课服务").getSheetValues(), lessonSheet = output.getWorksheet("授课总结").getSheetValues();
     assert.deepEqual(courseSheet[1].slice(-3), ["总课时", "已授课时", "剩余课时"]);
     assert.deepEqual(courseSheet.find(row => row?.[1] === exportCourse.id).slice(-3), [2.5, 1.5, 1]);
@@ -1250,6 +1254,10 @@ async function run() {
   assert.equal(importedTeacher.confirmed, true);
   assert.equal(importedTeacher.month, "2025-09");
   await checkStudentRecycling(call, { id: sid, applicationId: vid, staffCookie: renewed, adminCookie, grant: enabled => supervise(staff.id, enabled) });
+  if (railway) {
+    const { checkPlans } = await import("./test-application-plans.mjs");
+    await checkPlans({ runtime, call, student, service, staff, ownerAccess, memberCookie: renewed, supervise });
+  }
   await call("admin/users/" + staff.id, "PATCH", { action: "disable" });
   await call("workspace", "GET", undefined, { cookie: renewed, status: 401 });
   await call(

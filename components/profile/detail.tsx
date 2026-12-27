@@ -1,4 +1,5 @@
 "use client";
+import { SchoolPlans } from "./school-plans";
 import { TailField } from "./tail-payments";
 import { StudentMailCard } from "./mail";
 import { RecommendButton } from "./professor-recommend";
@@ -24,6 +25,7 @@ import {
   newestEntries,
   orderedApps,
   phases,
+  preparing,
   serviceLabel,
   timeLabel,
   type EntryKind,
@@ -414,18 +416,45 @@ const stageActions = {
   close: { label: "办理结案", icon: CircleCheck },
   reopen: { label: "撤回误结案", icon: Undo2 },
 };
+function StageSwitch({ s }: { s: Service }) {
+  const { write, notice, refresh } = useSite();
+  const [busy, setBusy] = useState(false);
+  const applying = s.phase === "progress";
+  const target = applying ? "出愿中" : "进行中";
+  async function changeStage() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await write("services/" + s.id + "/actions/" + (applying ? "apply" : "return"), "POST", {
+        expectedVersion: s.version,
+      });
+      notice("已转为" + target + "，学校记录保持不变");
+    } catch (error) {
+      notice(error instanceof Error ? error.message : "切换失败，请刷新后重试");
+      await refresh().catch(() => notice("请刷新后核对服务阶段"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <button type="button" className="btn primary" disabled={busy} aria-busy={busy} onClick={changeStage}>
+      <ArrowRight size={15} aria-hidden="true" />转为{target}
+    </button>
+  );
+}
 function StageActions({ s }: { s: Service }) {
-  const { open } = useSite();
-  const ops: (keyof typeof stageActions)[] =
-    s.phase === "progress"
-      ? ["apply", "pause", "close"]
-      : s.phase === "paused"
-        ? ["resume", "close"]
-        : s.phase === "applying"
-          ? ["return", "close"]
-          : ["reopen"];
+  const { open, w } = useSite();
+  const managed = w.planAccess?.services.includes(s.id);
+  const ops: (keyof typeof stageActions)[] = [];
+  if (preparing(s)) {
+    if (!w.planAccess) ops.push(s.phase === "progress" ? "apply" : "return");
+    if (s.phase === "progress" || managed) ops.push("pause");
+  }
+  if (s.phase === "paused") ops.push("resume");
+  ops.push(s.phase === "completed" ? "reopen" : "close");
   return (
     <div className="stage-actions" role="group" aria-label="服务阶段操作">
+      {managed && preparing(s) && <StageSwitch key={s.id} s={s} />}
       {ops.map((action) => {
         const { label, icon: Icon } = stageActions[action];
         return (
@@ -615,8 +644,8 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
         {s && <ServiceHistoryPanels s={s} />}
         <Timeline key={selectedId || st.id} st={st} serviceId={selectedId} kind="progress" />
         <Section title="申请与出愿">
-          <div className={s ? "detail-grid application-grid" : undefined}>
-            {s && <Applications s={s} />}
+          <div className={s ? w.planAccess ? "plan-section" : "detail-grid application-grid" : undefined}>
+            {s && (w.planAccess?<SchoolPlans key={s.id} s={s}/>:<Applications s={s} />)}
             <Timeline key={selectedId || st.id} st={st} serviceId={selectedId} kind="application" nested />
           </div>
         </Section>

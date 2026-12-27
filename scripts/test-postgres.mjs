@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtempDisposable, writeFile } from "node:fs/promises";
+import { initializePostgres } from "../railway/postgres-migrations.mjs";
+import { mkdtempDisposable, writeFile, readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -120,6 +121,26 @@ try {
   await admin.connect();
   try {
     await admin.query("CREATE ROLE sprofile_test_app LOGIN PASSWORD '" + password + "'");
+    // A populated PostgreSQL release at 012, separate from the empty and SQLite fixtures.
+    await admin.query("CREATE DATABASE sprofile_test_upgrade");
+    const upgrade=new pg.Client({connectionString:url("sprofile_test_owner","sprofile_test_upgrade")});
+    await upgrade.connect();
+    try {
+      await upgrade.query("CREATE SCHEMA sprofile; SET search_path=sprofile; CREATE SCHEMA crm; CREATE TABLE crm.profile_service_tail_payments(service_id text PRIMARY KEY,state text NOT NULL); CREATE TABLE sprofile_migrations(name text PRIMARY KEY)");
+      for (const file of ["001-initial.sql","007-deleted-students.sql","008-deleted-services.sql","012-professors.sql"]) {
+        await upgrade.query(await readFile(new URL("../railway/postgres/"+file,import.meta.url),"utf8"));
+        await upgrade.query("INSERT INTO sprofile_migrations VALUES($1)",[file]);
+      }
+      await upgrade.query(`INSERT INTO sprofile_migrations VALUES('railway-sqlite-transfer-v1');
+        INSERT INTO students VALUES ('st','{}',1,'','test');
+        INSERT INTO services VALUES ('sv','{"phase":"progress","projects":[],"rewards":{"teacher":{"confirmed":true,"month":"2025-01"}}}',1,'','st');
+        INSERT INTO applications VALUES ('a','{"school":"test","admitted":true}',1,'','sv');
+        INSERT INTO crm.profile_service_tail_payments VALUES ('sv','pending')`);
+      await initializePostgres(upgrade,scratch.path);
+      await initializePostgres(upgrade,scratch.path);
+      assert.deepEqual((await upgrade.query("SELECT data FROM applications")).rows,[{data:'{"school":"test","admitted":true}'}]);
+      assert.equal((await upgrade.query("SELECT count(*)::int AS n FROM application_plans")).rows[0].n,0);
+    } finally {await upgrade.end();}
     for (const mode of ["fresh", "cutover"]) {
       const db = "sprofile_test_" + mode;
       await admin.query("CREATE DATABASE " + db);

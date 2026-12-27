@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef } from "react";
 import { ArrowLeft, ChevronRight, ListFilter, UserRound } from "lucide-react";
-import { phases, roles, type Catalog } from "../../lib/profile/model";
+import { labelOf, phases, roles, type Catalog } from "../../lib/profile/model";
 import { statisticsScopes, studentStatistics, targetCombination, type Metric, type StaffRole, type StatisticsScope } from "../../lib/profile/statistics";
 import { compareStudentNames } from "../../lib/profile/student-list";
 import { ProjectNames } from "./project-names";
@@ -93,7 +93,11 @@ function StudentRoster({ metric, scope, role, page, path, catalogs, report }: {
               <tbody>{members.slice((current - 1) * pageSize, current * pageSize).map(({ student, services }) => (
                 <tr key={student.id}>
                   <th scope="row"><a className="row-name" href={"#" + studentPath(student.id, services[0].id)}>{student.name}</a></th>
-                  <td><ul className="stats-service-list">{services.map((service) => (
+                  <td><ul className="stats-service-list">{services.map((service) => metric.key.split("/").at(-1)==="submitted" ?
+                    report.byService.get(service.id)?.map(a=><li key={a.id}><a href={"#"+studentPath(student.id,service.id)+"/school/"+a.id}>
+                      <strong>{labelOf(catalogs,a.school)}</strong><span>{[a.faculty,labelOf(catalogs,a.project,""),a.program,a.intake].filter(Boolean).join(" · ")}</span>
+                      <span>{a.submittedOn||"日期未知"}{a.withdrawnOn && " · 已撤回"}</span><ChevronRight size={14} aria-hidden="true" />
+                    </a></li>) : (
                     <li key={service.id}>
                       <a href={"#" + studentPath(student.id, service.id)}>
                         <span className={"stage-pill " + service.phase}>{phases[service.phase]}</span>
@@ -117,13 +121,13 @@ function StudentRoster({ metric, scope, role, page, path, catalogs, report }: {
 }
 
 export default function StatisticsPage({ route }: { route: string }) {
-  const { w: { students, services, applications, catalogs }, go } = useSite();
+  const { w: { students, services, applications, catalogs, plans }, go } = useSite();
   const [path, query] = route.split("?");
   const [, scopePart, rolePart, ...metricParts] = path.split("/");
   const scope: StatisticsScope = scopePart === "completed" ? "completed" : scopePart === "all" ? "all" : "active";
   const role: StaffRole = rolePart === "manager" ? "manager" : "teacher";
-  const report = useMemo(() => studentStatistics({ students, services, applications, catalogs }, scope, role),
-    [students, services, applications, catalogs, scope, role]);
+  const report = useMemo(() => studentStatistics({ students, services, applications, catalogs, plans }, scope, role),
+    [students, services, applications, catalogs, plans, scope, role]);
   const metricKey = metricParts.join("/");
   if (metricKey) {
     const selected = report.metrics.get(metricKey);
@@ -162,12 +166,16 @@ export default function StatisticsPage({ route }: { route: string }) {
         <Section title="各目标时间的出愿情况">
           {report.targets.length ? (
             <div className="table-scroll"><table className="data-table stats-table stats-targets" aria-label="各目标时间的出愿情况">
-              <thead><tr><th scope="col">目标时间</th><th scope="col">目标学生</th><th scope="col">当前出愿中</th><th scope="col">已正式递交</th></tr></thead>
+              <thead><tr><th scope="col">目标时间</th><th scope="col">目标学生</th><th scope="col">当前出愿中</th>{plans && <th scope="col">拟出愿条数</th>}<th scope="col">递交人数</th><th scope="col">正式条数</th></tr></thead>
               <tbody>{report.targets.map((row) => <tr key={row.total.key}><th scope="row">{row.label}</th>
-                <td>{count(row.total)}</td><td>{count(row.applying)}</td><td>{count(row.submitted)}</td></tr>)}</tbody>
+                <td>{count(row.total)}</td><td>{count(row.applying)}</td>{plans && <td>{row.planned}</td>}<td>{count(row.submitted)}</td><td>{row.formal}</td></tr>)}</tbody>
+              <tfoot><tr><th scope="row">跨组去重</th><td>{count(report.total)}</td><td>—</td>{plans && <td>{report.planned}</td>}
+                <td>{count(report.submitted)}</td><td>{report.formal}</td></tr></tfoot>
             </table></div>
           ) : <Empty title="当前范围暂无服务" />}
-          <p className="stats-note">同一份服务的多个目标月份合为一组。已正式递交按有效学校申请统计，同一学生递交多校计一人。</p>
+          {plans && report.months.size>0 && <details className="plan-months"><summary>按实际递交月查看</summary>
+              {[...report.months].sort(([a],[b])=>a.localeCompare(b)).map(([month,n])=><span key={month}>{month} · {n} 条</span>)}</details>}
+            <p className="stats-note">同一份服务的多个目标月份合为一组。已正式递交按有效学校申请统计，同一学生递交多校计一人。</p>
         </Section>
         <Section title="老师负责人数" action={<StaffSwitch label="负责人数的老师类型" role={role} change={changeRole} />}>
           <div className="table-scroll"><table className="data-table stats-table stats-staff" aria-label={roles[role] + "负责人数"}>

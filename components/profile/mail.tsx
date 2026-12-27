@@ -4,6 +4,7 @@ import { Mail, ArrowLeft, Paperclip, RefreshCw, ChevronRight, Settings } from "l
 import { profilePath } from "../../lib/profile/portal";
 import { serviceIdentity, tokyoDay } from "../../lib/profile/model";
 import { request, useSite, studentPath } from "./ui";
+import { AddContactPlan } from "./school-plans";
 import { DriveEntry, DriveMatches } from "./drive-matches";
 import "./mail.css";
 
@@ -629,7 +630,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                 ))}
               </div>
               {people.map((c) => (
-                <button
+                <div className="plan-contact" key={c.id}><button
                   className="mail-line"
                   key={c.id}
                   onClick={() => {
@@ -654,6 +655,8 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                     首次 {time(c.firstSent)}　最近发件 {time(c.lastSent)}　最近回信 {time(c.lastReply)}
                   </small>
                 </button>
+                <AddContactPlan service={c.service} contact={{id:String(c.id),name:c.name||c.address,school:c.school,faculty:c.faculty,major:c.info?.major||""}}/>
+                </div>
               ))}
               {tab === "回复教授" && contacts.length > 0 && !responders.length && <small>暂无已回复的教授</small>}
               {!contacts.length && (

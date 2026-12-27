@@ -3,7 +3,7 @@ import type { ExportData } from "./exports";
 import { filterColumns, isColumnFilter, latestEntries, missingFilterValue, serviceSortLabels, workbenchEntry, workbenchGroups, workbenchUpdatedAt } from "./list";
 import { performanceText } from "./performance";
 import {
-  closureKinds,
+  validFormal, preparing, closureKinds,
   courseUnits,
   currentClosure,
   entryKinds,
@@ -312,44 +312,6 @@ function workbook(data: ExportData) {
         s.missing?.map((k) => labels[k] || k),
       ]),
     );
-    table(
-      "学校申请",
-      [
-        "申请编号",
-        "服务编号",
-        "学校",
-        "实际项目",
-        "具体项目",
-        "入学年月",
-        "截止日",
-        "工作开始月",
-        "合格",
-        "收到合格日期",
-        "最终选择",
-        "需要内诺",
-        "内诺年月",
-        "作废",
-        "待补字段",
-      ],
-      data.applications.map((a) => [
-        a.id,
-        a.serviceId,
-        cat(a.school),
-        cat(a.project),
-        a.program,
-        a.intake,
-        a.deadline,
-        a.workMonth,
-        a.admitted ? "已合格" : "未登记",
-        a.received,
-        a.final ? "是" : "",
-        a.needsOffer ? "是" : "",
-        a.offer,
-        a.voided ? "已作废" : "",
-        a.missing?.map((k) => labels[k] || k),
-      ]),
-      2,
-    );
     for (const [kind, title] of Object.entries(entryKinds)) {
       const entries = data.entries.filter((e) => e.kind === kind && !e.voided),
         months = [
@@ -506,6 +468,55 @@ function workbook(data: ExportData) {
       ),
       2,
     );
+  }
+    table(
+      "学校申请",
+      [
+        "申请编号",
+        "服务编号",
+        "学校",
+        "实际项目",
+        "具体项目",
+        "入学年月",
+        "截止日",
+        "工作开始月",
+        "合格",
+        "收到合格日期",
+        "最终选择",
+        "需要内诺",
+        "内诺年月",
+        "作废",
+        "待补字段",
+        "递交日期","研究科","专攻","教授联系编号","教授","截止要求","材料状态","募集要项链接","备注","计划编号","撤回日期","撤回原因","作废原因","已核实内诺年月","正式计数",
+      ],
+      data.applications.map((a) => [
+        a.id,
+        a.serviceId,
+        cat(a.school),
+        cat(a.project),
+        a.program,
+        a.intake,
+        a.deadline,
+        a.workMonth,
+        a.admitted ? "已合格" : a.rejected ? "不合格" : "未登记",
+        a.received,
+        a.final ? "是" : "",
+        a.needsOffer ? "是" : "",
+        a.offer,
+        a.voided ? "已作废" : "",
+        a.missing?.map((k) => labels[k] || k),
+        a.submittedOn||"日期未知",a.faculty,a.majorField,a.professorId,a.professor?.name,a.deadlineRule,a.materials,a.guide,a.remarks,a.planId,a.withdrawnOn,a.withdrawalReason,a.voidReason,a.verifiedOffer,validFormal(a)?1:0,
+      ]),
+      2,
+    );
+  if (data.plans) {
+    const services=new Map(data.services.map(s=>[s.id,s]));
+    table("拟出愿",["计划编号","服务编号","学生","学校","研究科","专攻","实际项目","具体项目","入学年月","截止日","截止要求","材料状态","工作开始月","募集要项链接","备注","教授联系编号","教授","已核实内诺年月","计划状态","有效准备条数","申请编号"],
+      data.plans.map(p=>{
+        const service=services.get(p.serviceId)!;
+        return [p.id,p.serviceId,studentName(service.studentId),cat(p.school),p.faculty,p.majorField,cat(p.project),p.program,p.intake,p.deadline,p.deadlineRule,p.materials,p.workMonth,p.guide,p.remarks,p.professorId,p.professor?.name,p.verifiedOffer,
+          {active:"准备中",cancelled:"已取消",converted:"已递交"}[p.state],p.state==="active" && preparing(service)?1:0,p.applicationId];
+      }),2);
   }
   table("工作表索引", ["工作表", "资料", "首个数据列"], [...contents]);
   return book;

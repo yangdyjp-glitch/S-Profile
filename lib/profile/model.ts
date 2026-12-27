@@ -194,7 +194,27 @@ export interface Service extends Row {
   performance?: PerformanceReview;
   missing?: string[];
 }
-export interface Application extends Row {
+export const materialOptions = ["未开始", "准备中", "待学生补充", "待学校确认", "材料齐全"];
+export const deadlineOptions = ["网上提交截止", "邮寄必着", "邮戳有效", "现场提交", "其他"];
+export const preparation = {
+  school: "", project: "", program: "", faculty: "", majorField: "", intake: "", workMonth: "",
+  deadline: "", deadlineRule: "", materials: "未开始", guide: "", remarks: "", professorId: "", verifiedOffer: "",
+};
+export type ProfessorSnapshot = { id: string; name: string; school: string; faculty: string; major: string; verifiedOffer?: string };
+type Preparation = typeof preparation;
+export interface ApplicationPlan extends Row, Preparation {
+  serviceId: string;
+  state: "active" | "cancelled" | "converted";
+  professor?: ProfessorSnapshot;
+  applicationId?: string;
+}
+export interface Application extends Row, Partial<Preparation> {
+  planId?: string;
+  professor?: ProfessorSnapshot;
+  submittedOn?: string;
+  withdrawnOn?: string;
+  withdrawalReason?: string;
+  voidReason?: string;
   serviceId: string;
   school: string;
   project: string;
@@ -203,6 +223,7 @@ export interface Application extends Row {
   deadline: string;
   workMonth: string;
   admitted: boolean;
+  rejected?: boolean;
   received: string;
   final: boolean;
   needsOffer: boolean;
@@ -301,7 +322,10 @@ export interface DeletedTeachingService extends DeletedStudent {
 }
 export type DeletedApplicationService = DeletedStudent & Pick<Service, "studentId" | "projects" | "targets" | "phase" | "major">;
 export type RecycledItem = (DeletedStudent & { kind: "student" }) | (DeletedApplicationService & { kind: "application" }) | (DeletedTeachingService & { kind: "teaching" });
+export type PlanAccess = { manager: boolean; teacher: string; services: string[] };
 export interface Workspace {
+  plans?: ApplicationPlan[];
+  planAccess?: PlanAccess;
   students: Student[];
   services: Service[];
   applications: Application[];
@@ -447,10 +471,15 @@ export const labels: Record<string, string> = {
   school: "学校名称",
   project: "实际项目",
   program: "具体项目名称",
+  faculty: "研究科", majorField: "专攻", materials: "材料状态", deadlineRule: "截止要求",
+  guide: "募集要项链接", remarks: "备注与缺少材料", submittedOn: "实际递交日", professorId: "关联教授",
+  professor: "教授快照", verifiedOffer: "已核实内诺年月", planId: "原计划", state: "计划状态",
+  withdrawnOn: "撤回日期", withdrawalReason: "撤回原因", voidReason: "作废原因", applicationId: "正式申请",
   intake: "学校入学时间",
   deadline: "出愿截止日期",
   workMonth: "出愿工作月份",
   admitted: "正式合格",
+  rejected: "不合格",
   received: "收到合格日期",
   final: "最终选择",
   needsOffer: "需要内诺",
@@ -476,3 +505,25 @@ export const orderedApps = (list: Application[]) =>
 export const compareNewestEntry = (a: Entry, b: Entry) =>
   b.date.localeCompare(a.date) || b.recorded.localeCompare(a.recorded);
 export const newestEntries = (list: Entry[]) => [...list].sort(compareNewestEntry);
+
+export const validFormal = (a: Application) => !a.voided && Boolean(a.school?.trim());
+export const preparing = (s: Service) => s.serviceType !== "teaching" && (s.phase === "progress" || s.phase === "applying");
+
+// One entry per service. A withdrawal remains a historical submission only.
+export function schoolCounts(plans: ApplicationPlan[], applications: Application[]) {
+  const counts = new Map<string, { planned: number; submitted: number }>();
+  function add(id: string, field: "planned" | "submitted") {
+    const count = counts.get(id) ?? { planned: 0, submitted: 0 };
+    count[field]++;
+    counts.set(id, count);
+  }
+  for (const p of plans) if (p.state === "active") add(p.serviceId, "planned");
+  for (const a of applications) if (validFormal(a) && !a.withdrawnOn) add(a.serviceId, "submitted");
+  return counts;
+}
+
+export function similarSchool(a: Partial<Application>, b: Partial<Application>) {
+  const norm=(v?:string)=>v?.normalize("NFKC").toLowerCase().replace(/\s/g,"");
+  return a.school===b.school && (["faculty","project","program","majorField","intake"] as const)
+    .every(k=>!norm(a[k]) || !norm(b[k]) || norm(a[k])===norm(b[k]));
+}

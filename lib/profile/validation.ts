@@ -1,5 +1,5 @@
 import {
-  choices, currentClosure, englishExams, hasLanguageScore, hasLaterTargets,
+  tokyoDay, preparation, materialOptions, deadlineOptions, choices, currentClosure, englishExams, hasLanguageScore, hasLaterTargets,
   identity, isExamScore, isYearMonth, labels, languageScoreKeys, requiresActiveStatus, retiredProgress,
 } from "./model";
 import type { Application, Catalog, Service, Student } from "./model";
@@ -219,4 +219,20 @@ export function updateExceptions<T extends { missing?: string[] }>(
     (string(input.declaration) === "暂无语言成绩" || hasLanguageScore(input))
   )
     row.missing = row.missing.filter((k) => k !== "scores");
+}
+
+export function submittedDate(value: string) {
+  if (!day(value) || value > tokyoDay()) fail("submittedOn","请填写实际递交日，不能晚于东京今天");
+}
+export function validatePreparation(row: typeof preparation, list: Catalog[], old?: Partial<typeof preparation>) {
+  required(row, ["school","materials"]);
+  reference(list, "school", row.school, "school", old?.school);
+  reference(list, "project", row.project, "project", old?.project);
+  if (row.intake && !intake(row.intake)) fail("intake","学校入学时间只接受 4 月或 10 月");
+  if (row.deadline && !day(row.deadline)) fail("deadline","请填写有效的截止日");
+  if (row.workMonth && !month(row.workMonth)) fail("workMonth","请填写办理开始年月");
+  if (row.verifiedOffer && !month(row.verifiedOffer)) fail("verifiedOffer","请填写有效的内诺年月");
+  if (!materialOptions.includes(row.materials)) fail("materials","请选择材料状态");
+  if (row.deadlineRule && !deadlineOptions.includes(row.deadlineRule)) fail("deadlineRule","请选择截止要求");
+  if (row.guide && (!URL.canParse(row.guide) || !/^https?:\/\//i.test(row.guide))) fail("guide","请使用 http 或 https 募集要项链接");
 }

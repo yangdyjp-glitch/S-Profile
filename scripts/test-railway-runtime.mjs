@@ -20,6 +20,7 @@ export async function createRailwayTestRuntime() {
   }
   const config = {
     directory: scratch.path,
+    planFlags: {},
     origin: "http://127.0.0.1",
     secret: randomBytes(48).toString("hex"),
     ownerDigest: createHash("sha256").update(key).digest("hex"),
@@ -48,6 +49,12 @@ export async function createRailwayTestRuntime() {
   await start();
   return {
     key,
+    directory: scratch.path,
+    async configurePlans(flags) {
+      await stop();
+      config.planFlags = flags;
+      await start();
+    },
     async withTestDatabase(run) {
       const storage = await openStorage(scratch.path, config.databaseUrl);
       try { return await run(storage.DB); }

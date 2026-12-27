@@ -11,6 +11,7 @@ import {
 } from "./store";
 import { Problem, stamp } from "./validation";
 import { showLessonNames, teacherDirectory, type Teacher } from "./lesson-names";
+import { planData, planHistory, type PlanScope } from "./plan-access";
 export interface ExportData extends Workspace {
   at: string;
   scope: "full" | "filtered";
@@ -23,6 +24,7 @@ export async function exportData(
   db: D1Database,
   bucket: R2Bucket,
   input: Input,
+  scope?: PlanScope,
 ): Promise<ExportData> {
   const full = input.scope === "full",
     filters = activeWorkbenchFilters({ ...defaultFilters, ...(input.filters as Partial<Filters>) });
@@ -37,12 +39,13 @@ export async function exportData(
   const rows = await db.batch<Record<string, unknown>>(queries),
     w = unpackWorkspace(rows);
   showLessonNames(w.services, rows[queries.length - 1].results as Teacher[]);
+  await planData(db,scope,w);
   const data: ExportData = {
     ...w,
     at: stamp(),
     scope: full ? "full" : "filtered",
     filters,
-    revisions: full ? (rows[5].results as unknown as Revision[]) : [],
+    revisions: full ? await planHistory(db,scope,rows[5].results as unknown as Revision[]) : [],
     imports: full ? rows[6].results : [],
     sources: [],
   };
@@ -52,6 +55,7 @@ export async function exportData(
       vids = new Set(data.services.map((s) => s.id));
     data.students = w.students.filter((s) => sids.has(s.id));
     data.applications = w.applications.filter((a) => vids.has(a.serviceId));
+    if (w.plans) data.plans=w.plans.filter(p=>vids.has(p.serviceId));
     data.entries = w.entries.filter((e) => sids.has(e.studentId));
     return data;
   }
