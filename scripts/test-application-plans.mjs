@@ -212,6 +212,32 @@ export async function checkPlans({
   await update(p2, "", { deadline: date(-1) });
   assert.equal((await plans()).find((p) => p.id === p2).deadline, date(-1));
   const other = { cookie: memberCookie };
+  const denied = { ...other, status: 403 };
+  const studentPath = "students/" + studentId;
+  const profile = () => call(studentPath);
+  const patchStudent = async (fields, opts = {}) => call(studentPath, "PATCH",
+    { expectedVersion: (await profile()).version, ...fields }, opts);
+  const manager = active("manager");
+  const managerPath = "catalogs/manager/" + manager;
+  const managerVersion = (await call(managerPath)).version;
+  await call(managerPath, "PATCH", { expectedVersion: managerVersion, name: "变更学管" }, denied);
+  await call(managerPath, "PATCH", { expectedVersion: managerVersion, active: false }, denied);
+  await call(managerPath, "DELETE", { expectedVersion: managerVersion }, denied);
+  await patchStudent({ manager }, denied);
+  assert.equal((await profile()).manager, "");
+  await patchStudent({ manager });
+  const nextManager = (await call("catalogs/manager", "POST", { name: "改派学管验收" })).id;
+  await patchStudent({ manager, location: "日本" }, other);
+  assert.equal((await profile()).location, "日本");
+  const assignedStudent = await profile();
+  const assignedService = await svc();
+  for (const next of ["", nextManager]) {
+    await patchStudent({ manager: next }, denied);
+    await write("", { major: "不应写入", student: { expectedVersion: assignedStudent.version, manager: next } }, denied);
+  }
+  assert.equal((await profile()).manager, manager);
+  assert.equal((await profile()).version, assignedStudent.version);
+  assert.equal((await svc()).version, assignedService.version);
   const replacement = active("teacher");
   const originalTeacher = (await svc()).teacher;
   assert.notEqual(replacement, originalTeacher);
@@ -254,6 +280,10 @@ export async function checkPlans({
     !(await call("history/services/" + id, "GET", undefined, other)).some((r) => r.entity === "application_plans"),
   );
   await supervise(staff.id, true);
+  await patchStudent({ manager: nextManager }, other);
+  assert.equal((await profile()).manager, nextManager);
+  await write("", { student: { expectedVersion: (await profile()).version, manager: "" } }, other);
+  assert.equal((await profile()).manager, "");
   assert.ok((await call("workspace", "GET", undefined, other)).plans.some((x) => x.id === p2));
   await write("", {teacher:replacement}, other);
   assert.equal((await svc()).teacher, replacement);

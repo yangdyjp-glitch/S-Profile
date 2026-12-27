@@ -110,7 +110,7 @@ try {
     const link = page.locator(".school-count-link");
     await link.waitFor();
     assert.equal(await link.count(), 1);
-    assert.equal(await page.locator('select[name="teacher"]').count(), 0);
+    assert.equal(await page.locator('select[name="teacher"], select[name="manager"]').count(), 0);
     assert.equal(await button(page, "同步监控").count(), 0);
     assert.equal(await link.innerText(), planned + "/" + submitted);
     const column = await link.evaluate((button) => {
@@ -132,6 +132,8 @@ try {
     if (planned && submitted) await screenshot("manual-stage-" + phase, page.locator(".list-panel").first());
     await link.click();
     await list.waitFor();
+    assert.equal(await page.locator('select[name="teacher"], select[name="manager"]').count(), 0);
+    assert.equal(await page.locator('.service-overview [title="请联系教务主管或管理员改派"]').count(), 2);
     assert.ok(page.url().endsWith("/#student/" + studentId + "/service/" + applicationId + "/school/list"));
     assert.equal(await list.locator("header .school-stage").first().innerText(), "拟出愿 " + planned);
     assert.equal(await list.locator("header .school-stage").last().innerText(), "已出愿 " + submitted);
@@ -226,6 +228,7 @@ try {
   await page.goto("/#services");
   await page.reload();
   await page.locator('select[name="teacher"]').first().waitFor();
+  await page.locator('select[name="manager"]').first().waitFor();
   await button(page, "打开导航").click();
   await button(page, "同步监控").click();
   await page.setViewportSize({ width: 1440, height: 950 });
@@ -235,6 +238,13 @@ try {
   assert.equal(await button(page,"管理后台").count(),0);
   await page.locator(".sm-heading").getByText("服务工作台").click();
   await page.locator(".phase-card.progress").waitFor();
+  await page.locator(".school-count-link").click();
+  await list.waitFor();
+  await page.locator('.service-overview select[name="teacher"]').waitFor();
+  const managerSelect = page.locator('.service-overview select[name="manager"]');
+  await managerSelect.selectOption({ value: "" });
+  await page.getByText("当前学管已保存", { exact: true }).waitFor();
+  assert.equal((await read()).students.find(s => s.id === studentId).manager, "");
   assert.deepEqual(errors, []);
   console.log(
     "School UI passed: assigned teacher, manual stages, both school counts, edits, reload, mobile and admissions.",

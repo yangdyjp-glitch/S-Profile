@@ -54,6 +54,7 @@ export function LanguageFields({ b }: { b: Binder }) {
   );
 }
 function StudentFields({ b, old, showName = true }: { b: Binder; old?: Student; showName?: boolean }) {
+  const { user } = useSite();
   const req = (k: string) => !old?.missing?.includes(k);
   return (
     <div className="form-grid">
@@ -65,7 +66,7 @@ function StudentFields({ b, old, showName = true }: { b: Binder; old?: Student; 
         items={choices.location}
         required={req("location")}
       />
-      <CatalogField b={b} k="manager" kind="manager" />
+      {(!old || managesAcademics(user)) && <CatalogField b={b} k="manager" kind="manager" />}
       <LanguageFields b={b} />
     </div>
   );

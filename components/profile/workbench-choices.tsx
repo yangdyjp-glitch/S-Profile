@@ -74,7 +74,7 @@ export function WorkbenchChoices({ group, service, student, staff, actions, draf
     const allowEmpty = personnel || !!service.missing?.includes(field);
     const person = personnel && value ? staff.find((c) => c.kind === field && c.id === value) : undefined;
     const display = person ? catalogOptionLabel(person) : (personnel ? placeholder : value || placeholder);
-    if (field === "teacher" && !managesAcademics(actions.user))
+    if (personnel && !managesAcademics(actions.user))
       return <td key={field} title="请联系教务主管或管理员改派">{display}</td>;
     const options = !opened[field] ? [] : personnel
       ? staff.filter((c) => c.kind === field && (c.active || c.id === stored)).map((c) => [c.id, catalogOptionLabel(c)])

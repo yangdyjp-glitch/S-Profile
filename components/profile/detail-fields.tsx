@@ -130,7 +130,7 @@ export function DetailValue(props: Source & { label: string; describedBy?: strin
     options = choices[field as keyof typeof choices].map((v) => [v, v]);
   }
   const display = options.find(([v]) => v === value)?.[1] || value || placeholder;
-  if (field === "teacher" && !managesAcademics(user))
+  if ((field === "teacher" || field === "manager") && !managesAcademics(user))
     return <span id={id} title="请联系教务主管或管理员改派">{display}</span>;
   const tone = fieldTone(field, value, w.catalogs);
 

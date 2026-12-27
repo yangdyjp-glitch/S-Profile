@@ -129,7 +129,7 @@ export function CatalogPage() {
                       </span>
                     </td>
                     <td>
-                      {kind === "teacher" && !managesAcademics(user) ? "仅主管或管理员可修改" : <div className="actions">
+                      {(kind === "teacher" || kind === "manager") && !managesAcademics(user) ? "仅主管或管理员可修改" : <div className="actions">
                         <button
                           className="row-action edit"
                           onClick={() =>

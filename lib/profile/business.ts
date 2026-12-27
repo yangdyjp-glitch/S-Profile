@@ -87,6 +87,8 @@ function studentChange(
     ...(old ? bump(old) : meta(id("ST"))),
     ...fields(emptyStudent, input, old ?? undefined),
   } as Student;
+  if (old && (student.manager || "") !== (old.manager || "") && !managesAcademics(actor))
+    throw new Problem(403, "仅教务主管和管理员可更换负责学管", "manager");
   updateExceptions(student, input);
   syncStudentLanguage(student, old ? input : undefined);
   validateStudent(student, list, old ?? undefined);
@@ -215,8 +217,8 @@ export async function business(
     if (!creating && !changing) throw new Problem(404, "名册操作不存在");
     const old = child ? await catalogItem(db, key, child) : null;
     if (old) {
-      if (old.kind === "teacher" && !managesAcademics(actor))
-        throw new Problem(403, "仅教务主管和管理员可修改教务名册");
+      if ((old.kind === "teacher" || old.kind === "manager") && !managesAcademics(actor))
+        throw new Problem(403, "仅教务主管和管理员可修改" + catalogs[old.kind] + "名册");
       expect(old, input.expectedVersion);
       if (method === "DELETE") {
         const removed = { ...bump(old), active: false, deleted: true };
