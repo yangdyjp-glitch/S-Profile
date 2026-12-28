@@ -195,6 +195,20 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
           review?.id === reviewId && review.mode === "preview" && review.done && !review.error,
           "请重新试扫描",
         );
+      // Only compare a selected workbook on migration. Never write IDs or cell contents to logs.
+      const auditKey=env.PROFESSOR_CATALOG_VERIFY;
+      const compare = formal && previous && !previous?.checkedLinks && /^[a-f0-9]{24}$/.test(auditKey||"");
+      const selected=compare && previous.files.find(f=>digest(["review", f.id]).slice(0,24)===auditKey);
+      function stats(file,data) {
+        const src=[...data.sources.values()].filter(s=>s.catalog&&s.file===file.id);
+        const skipped=file.rejected||[];
+        return {readable:!file.error,headerProblem:file.bad||"",sheets:file.sheets||0,
+          scanned:file.rows+skipped.length,accepted:file.rows,stored:src.length,
+          people:new Set(src.map(s=>s.professor)).size,onlyI:skipped.filter(r=>r[2]==="I").length,
+          missingD:skipped.filter(r=>r[2].includes("D")).length,issues:file.issues,
+          blankLab:src.filter(s=>!s.lab).length};
+      }
+      if (compare) info("workbook-before", selected ? stats(selected,await snapshot(db)):{found:false});
       const account = adapters.account || driveCredential(store, env).account;
       const auth = () => (adapters.auth || driveSession)(account, fetch, true);
       const headers = await auth();
@@ -217,19 +231,19 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
           old.get(s.file).push(s);
         }
       const cache = new Map(previous?.files?.map((f) => [f.id, f]));
-      if (mode==="sync" && !adapters.manual && !adapters.account && !previous?.formatChecked) {
+      if (mode==="sync" && !adapters.manual && !adapters.account && !previous?.checkedLinks) {
         const probe=inventoryFormats();
         const sorted=[...books].sort((a,b)=>Number(!!cache.get(b.id)?.bad)-Number(!!cache.get(a.id)?.bad));
         let count=0,failures=0;
         info("examining",{files:books.length});
         await parallel(sorted,async f=>{
-          if(closed)return;
-          try{await parseCatalog(await readCatalogBook(f,headers),wb=>probe.inspect(wb,!!cache.get(f.id)?.bad))}
+          if(closed||!cache.get(f.id)?.bad && f.id!==selected?.id)return;
+          try{await parseCatalog(await readCatalogBook(f,headers),wb=>probe.inspect(wb,!!cache.get(f.id)?.bad,f.id===selected?.id))}
           catch{failures++}
           if(++count%100===0){pulse("progress");info("examining",{count,failures})}
         });
-        if(!closed){probe.dump();info("examined",{count,failures});batch.formatChecked=!failures}
-      } else if(previous?.formatChecked)batch.formatChecked=true;
+        if(!closed){probe.dump();info("examined",{count,failures});batch.checkedLinks=!failures}
+      } else if(previous?.checkedLinks)batch.checkedLinks=true;
       const rows = [],
         issues = {},
         mismatches = {};
