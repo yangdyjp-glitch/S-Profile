@@ -31,6 +31,7 @@ const pairs=new Map([[profile.key,[listing]]]);
 assert(lookup(profile,pairs)?.evidence.url===url);
 assert(!lookup({...profile,unique:false},pairs));
 assert(!lookup({...profile,domain:"other.ac.jp"},pairs));
+assert(!lookup(profile,new Map([[profile.key,[listing,{...listing,values:{major:"教育学専攻"}}]]])));
 assert(!lookup(profile,new Map([[profile.key,[listing,{...listing,values:{reference:url+"2"}}]]])));
 const dir=await mkdtemp(join(tmpdir(),"uni-audit-"));
 const storage=await openStorage(dir),db=storage.DB;

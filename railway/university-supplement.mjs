@@ -7,6 +7,12 @@ import {saveGroup} from "./university-save.mjs";
 import {summarizeRuns} from "./university-worker.mjs";
 
 const supported={
+ "nagoya-u.ac.jp":["名古屋大学"],"tmu.ac.jp":["東京都立大学"],
+ "tsukuba.ac.jp":["筑波大学"],"yamagata-u.ac.jp":["山形大学"],
+ "utsunomiya-u.ac.jp":["宇都宮大学"],"kyoto-u.ac.jp":["京都大学"],
+ "hokudai.ac.jp":["北海道大学"],"osaka-u.ac.jp":["大阪大学"],
+ "tohoku.ac.jp":["東北大学"],"kobe-u.ac.jp":["神戸大学","神户大学"],
+ "hiroshima-u.ac.jp":["広島大学"],
  "hit-u.ac.jp":["一橋大学"],"iwate-u.ac.jp":["岩手大学"],
  "u-tokyo.ac.jp":["東京大学"],
  "yokohama-cu.ac.jp":["横浜市立大学"],
@@ -52,6 +58,8 @@ export function lookup(item,idx){
  if(!hits||hits.length===0||(!item.unique&&item.name.length<3))return;
  const refs=new Set(hits.map(z=>z.values.reference).filter(Boolean));
  if(refs.size>1||new Set(hits.map(z=>z.values.title).filter(Boolean)).size>1)return;
+ // A single name in the catalog is insufficient for two different faculty entries.
+ if(hits.length>1 && (!refs.size||hits.some(z=>!z.values.reference)))return;
  if(item.domain&&item.domain!==hits[0].domain)return;
  const ref=[...refs][0],exact=ref&&item.urls.includes(ref);
  if((!item.unique||hits[0].name.length<3)&&!exact)return;
@@ -91,14 +99,21 @@ export async function supplement(db,state,env,info){
    await saveGroup(db,ids,group,"supplement:"+tag+":group:"+digest(group.map(x=>x.item.id)),info);
  }
  const jobs=await previous(),sum=summarizeRuns(jobs);
- const all=new Set(jobs.flatMap(g=>g.outcome.filter(t=>t[1]==="verified").map(t=>t[0])));
+ // Include earlier imports in the readback and the per-reason pending counts.
+ const rows=await db.prepare("SELECT data FROM professor_runs WHERE id LIKE ?").bind(wave+":supplement:%:group:%").all();
+ const history=rows.results.map(r=>JSON.parse(r.data));
+ const totals=summarizeRuns(history);
+ const all=new Set(history.flatMap(g=>g.outcome.filter(t=>t[1]==="verified").map(t=>t[0])));
+ if(all.size!==totals.verified||[...all].some(id=>!ids.has(id)))throw Error("scope");
  const verified=(await db.prepare("SELECT id,data FROM professor_people").all()).results.filter(r=>all.has(r.id)&&JSON.parse(r.data).academicReview?.checkedAt).length;
- if(verified!==sum.verified||sum.verified+base.confirmed>ids.size)throw Error("readback");
+ if(verified!==totals.verified||verified+base.confirmed>ids.size)throw Error("readback");
  const first=(await db.prepare("SELECT data FROM professor_runs WHERE id LIKE ?").bind(wave+":first:%").all()).results;
  const reasons={};
  for (const row of first)for(const [id,why] of JSON.parse(row.data).outcome)
    if(why!=="verified"&&!all.has(id))reasons[why]=(reasons[why]||0)+1;
- const final={...sum,confirmed:verified,totalVerified:verified+base.confirmed,pending:ids.size-verified-base.confirmed,remain:reasons};
+ const pendingCount=ids.size-verified-base.confirmed;
+ if(Object.values(reasons).reduce((s,n)=>s+n,0)!==pendingCount)throw Error("readback");
+ const final={...sum,confirmed:sum.verified,totalVerified:verified+base.confirmed,pending:pendingCount,remain:reasons,supplementTotals:totals};
  await db.prepare("INSERT INTO professor_runs(id,started,data) VALUES(?,0,?)").bind(done,JSON.stringify(final)).run();
  info("supplement-complete",final);
 }
