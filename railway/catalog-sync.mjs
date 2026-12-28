@@ -1,4 +1,5 @@
 import { supplement } from "./university-supplement.mjs";
+import { launchWindow, issue, windowKey } from "./university-window.mjs";
 import { keywordsOf, keywordStats, keywordLimit } from "./professor-keywords.mjs";
 import { wave } from "./university-cohort.mjs";
 import { launchUniversity } from "./university-worker.mjs";
@@ -177,6 +178,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
     allowImport = env.PROFESSOR_IMPORT === "1";
   const hourly = !!(roots.length && allowImport && env.PROFESSOR_SYNC === "1");
   let universityTask;
+  let windowTask, recovery;
   let working,
     closed = false,
     timer;
@@ -193,6 +195,30 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         "INSERT INTO professor_runs(id,started,data) VALUES(?,0,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
       )
       .bind("catalog:" + key, JSON.stringify(data));
+  async function startWindow(saved){
+    if (!env.PROFESSOR_TEN_HOUR_SEEDS || closed || windowTask) return;
+    const retry=()=>{
+      if(closed||recovery)return;
+      recovery=setTimeout(async()=>{
+        recovery=null;
+        if(closed||windowTask)return;
+        try{
+          if(await db.prepare("SELECT id FROM professor_runs WHERE id=?").bind(windowKey+":complete").first())return;
+          if(working){retry();return}
+          await startWindow(await snapshot(db));
+        }catch{retry()}
+      },180000);
+      recovery.unref();
+    };
+    try {
+      const job=await launchWindow(db,saved,env,info,()=>closed,()=>!!working);
+      if(!job){
+        if (!await db.prepare("SELECT id FROM professor_runs WHERE id=?").bind(windowKey+":complete").first()) retry();
+        return;
+      }
+      windowTask=job.run().catch(e=>{info("deep-hold",{reason:issue(e)});retry()}).finally(()=>{windowTask=null});
+    }catch(e){info("deep-hold",{reason:issue(e)});if(issue(e)==="transient")retry()}
+  }
   async function run(mode, actor, reviewId) {
     const formal = mode !== "preview";
     const batch = {
@@ -504,6 +530,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       check(verified, "入库回读异常");
       info("keyword-audit",keywordStats(saved));
       pulse("success");
+      if(mode==="sync"&&!adapters.manual&&env.PROFESSOR_TEN_HOUR_SEEDS)await startWindow(saved);
       if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {
         try {
           await supplement(db,saved,env,info);
@@ -575,6 +602,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
     close() {
       closed = true;
       clearInterval(timer);
+      clearTimeout(recovery);
       return working;
     },
   };

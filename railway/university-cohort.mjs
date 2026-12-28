@@ -35,7 +35,7 @@ export function cohort(state) {
     if(urls.length)links++;
     if(rows.some(r=>webDomain(r.reference)))reference++;
     if(rows.some(r=>webDomain(r.lab)))labs++;
-    index.set(id,{id,key,school,name:p.name,mail:shared(p.email)?"":compact(p.email),domain,urls,prior:!!person.academicReview,identity:personKey(p)});
+    index.set(id,{id,key,school,name:p.name,faculty:p.faculty,mail:shared(p.email)?"":compact(p.email),domain,urls,prior:!!person.academicReview,identity:personKey(p)});
   }
   for(const item of index.values())item.unique=counts.get(item.key)===1;
   const top=[...domains.entries()].filter(([,v])=>v>=25).sort((a,b)=>b[1]-a[1]);

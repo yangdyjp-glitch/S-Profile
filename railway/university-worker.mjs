@@ -5,7 +5,7 @@ import { inventory, wave, nkey, webDomain } from "./university-cohort.mjs";
 import { digest } from "./professor-ai.mjs";
 import {setTimeout as wait} from "node:timers/promises";
 
-const guides=[
+export const guides=[
  "https://www.u-tokyo.ac.jp/focus/ja/people/index.php",
  "https://www.ist.hokudai.ac.jp/staff/index_faculty50.html",
  "https://www.i.kyoto-u.ac.jp/faculty/professor/",

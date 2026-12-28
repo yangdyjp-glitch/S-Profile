@@ -17,6 +17,9 @@ export function publicURL(raw,domain,base){
     const path=decodeURIComponent(u.pathname);
     if(/[@\\\x00-\x1f%]|(?:admin|login|logout|private|settings|callback|account|reset|unsubscribe|delete|update|wp-json|calendar|edit\.|mailform|shibboleth|contact-form|signin|signout|download|api\/|\/auth\/|\/cgi-bin\/.*mail)|\.(?:zip|png|ico|jpg|webp|pdf|docx?|pptx?|xlsx?|js|css|exe|csv|mp4|svg)$/i.test(path))return "";
     for(const [k,v]of u.searchParams){
+      if(k==="q" && v==="" && u.hostname==="www.u-tokyo.ac.jp" && path==="/focus/ja/people/index.php")continue;
+      if(k==="set_language" && /^(ja|en)$/.test(v))continue;
+      if(k==="st"&&/^(researcher|field|seeds)$/.test(v))continue;
       if(!/^(?:lang|l|id|uid|rid|person_id|researcher_id|page|p|pageid|per|pp|scrolltop|submit|m|s|a[1-4]|o|org[1-3]_cd|systemid|code|no|pid|teacher|uid|view|post_type|page_id|cid|mode|cat|keyid)$/i.test(k)||
         !/^[a-zA-Z0-9._-]{0,48}$/.test(v)||/delete|logout|reset|edit|login|admin/i.test(v))return "";
     }
@@ -70,16 +73,17 @@ async function request(href,robots=false){
    req.on("error",reject);
   });
 }
-export function reader(stopped){
+export function reader(stopped,minDelay=1600){
  const times=new Map(),bots=new Map(),paused=new Set();
  const stats={requests:0,html:0,denied:0,failed:0};
  async function pace(u,ms){
   const next=Math.max(Date.now(),times.get(u.host)||0);
+  ms=Math.max(ms,minDelay);
   times.set(u.host,next+ms);
   if(next>Date.now())await wait(next-Date.now());
   if(stopped()||paused.has(u.host))throw Error("stop");
  }
- async function read(h,domain){
+ async function read(h,domain,task){
    try{
     let url=publicURL(h,domain);
     for(let k=0;k<4&&url;k++){
@@ -97,11 +101,12 @@ export function reader(stopped){
       await pace(u,pol.delay);stats.requests++;
       const r=await request(url);
       if([429,503].includes(r.status))paused.add(u.host);
+      if(task&&[408,500,502,504].includes(r.status))task.transient=true;
       if([301,302,303,307,308].includes(r.status)){url=publicURL(r.location,domain,url);continue}
       if(r.text){stats.html++;return {url,html:r.text,checkedAt:Date.now()}}
       break;
     }
-   }catch{}
+   }catch{if(task)task.transient=true}
    stats.failed++;
  }
  return {read,stats}
