@@ -12,6 +12,8 @@ import { parseCatalog, catalogEmail } from "./professor-catalog.mjs";
 import { shared, parseProgressBook } from "./professor-records.mjs";
 import { change, snapshot, sourceRows, requireValue as check } from "./professor-store.mjs";
 
+import { historyBatches, appendHistory, historyStats } from "./catalog-history.mjs";
+
 const parserVersion = 2;
 const schema = "application-school-v1";
 const scopeKey = (roots) => digest([schema, ...roots]);
@@ -201,6 +203,8 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
     try {
       check(roots.length && (!formal || allowImport), "未开启教授库导入");
       const previous = await read("catalog:active");
+      const history = historyBatches(env, await read("catalog:history:" + scope));
+      batch.historyVersion = digest(Object.keys(history.batches));
       const review = mode === "import" ? await latest() : null;
       if (mode === "import")
         check(
@@ -243,6 +247,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       check(books.length && new Set(books.map((f) => f.id)).size === books.length, "申请校信息库文件清单异常");
       batch.manifest = manifest(books);
       if (review) check(review.parserVersion === parserVersion, "字段规则有变，请重新试扫描");
+      if (review) check(batch.historyVersion === review.historyVersion, "历史资料已变化，请重新试扫描");
       if (review) check(batch.manifest === review.manifest, "文件版本已变化，请重新试扫描");
       const state = await snapshot(db);
       const old = new Map();
@@ -328,6 +333,9 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         }
       });
       payloads.clear();
+      const driveRows = rows.length,
+        driveUnchanged = batch.files.filter((f) => f.unchanged).length;
+      appendHistory(history, batch.files, rows, cache);
       rows.sort(
         (a, b) =>
           b.modified.localeCompare(a.modified) ||
@@ -338,7 +346,8 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       const rejected = batch.files.reduce((n, f) => n + f.rejected.length, 0);
       const incomplete = batch.files.reduce((n, f) => n + f.rejected.filter((r) => r[3]).length, 0);
       const totals = (batch.totals = {
-        files: books.length,
+        files: batch.files.length,
+        driveFiles: books.length,
         incomplete,
         formatOnly: rejected - incomplete,
         readable: batch.files.filter((f) => !f.error).length,
@@ -367,10 +376,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       info("coverage", { old: totals.legacy, all: splitStats(batch.files) });
       info("validated", { ...totals, mismatches, withRows: batch.files.filter((f) => f.rows).length });
       check(!closed && !transientErrors, "部分文件在读取期间变化或暂时不可访问，保留上次成功版本");
-      check(
-        rows.length > 0 || (previous && totals.readable && !totals.failed),
-        "没有可发布的完整记录，保留原版本",
-      );
+      check(driveRows > 0 || (previous && totals.readable && !totals.failed), "没有可发布的完整记录，保留原版本");
       pulse("progress");
       const audit = formal ? await verifyWrites(all, targets, state, headers, adapters) : null;
       const next = assemble(state, batch.files, rows, audit?.transient.files);
@@ -391,7 +397,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         await save("report", batch).run();
         return batch;
       }
-      if (!previous || mode === "import" || totals.unchanged < books.length) {
+      if (!previous || mode === "import" || driveUnchanged < books.length || history.changed) {
         const after = (await inventory(await auth())).filter((f) => isCatalog(f.name));
         check(manifest(after) === batch.manifest, "扫描期间文件发生变化，将重新核对");
       }
@@ -403,6 +409,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         save("report", batch),
         save("live", { id: batch.id, scope, started: batch.started, cutover: receipt.cutover }),
       ];
+      if (history.changed) extra.push(save("history:" + scope, { scope, batches: history.batches }));
       const revision = state.seq;
       await change(
         db,
@@ -426,6 +433,8 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       old.clear();
       next.sources.clear();
       const saved = await snapshot(db);
+      const supplemental = historyStats(saved);
+      if (supplemental) info("history", { ...supplemental, seeded: history.changed });
       let invalidSources = 0,
         restored = 0,
         invalidMail = 0,

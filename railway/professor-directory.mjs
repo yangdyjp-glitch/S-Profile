@@ -284,6 +284,7 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
       s.people.set(id, {
         ...p,
         edits,
+        reviewDate:new Date(now+8*3600000).toISOString().slice(0,10),
         ...(verified && { verified: true, verifiedAt: now }),
         ...(changedResearch && { researchAt: now }),
       });

@@ -269,13 +269,13 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
                 {files.slice(0, limit).map((f) => (
                   <tr key={f.id}>
                     <td>
-                      <a
+                      {f.id.startsWith("history:") ? <span>{f.title}</span> : (<a
                         href={"https://drive.google.com/open?id=" + encodeURIComponent(f.id)}
                         target="_blank"
                         rel="noreferrer"
                       >
                         {f.title} ↗
-                      </a>
+                      </a>)}
                     </td>
                     <td>{f.error ? "—" : f.rows}</td>
                     <td>{f.error ? "—" : (f.people ?? "—")}</td>

@@ -349,6 +349,16 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
       at(m.at);
     }
   }
+  const checks = active.filter(s=>s.reviewDate).sort((a,b)=>b.reviewDate.localeCompare(a.reviewDate));
+  const checked=checks[0];
+  const reviewDate=[person.reviewDate, checked?.reviewDate].filter(Boolean).sort().at(-1);
+  if(reviewDate){
+    profile.reviewDate=reviewDate;
+    if(checked?.reviewDate===reviewDate && (!person.reviewDate||person.reviewDate<reviewDate)) {
+      profile.reviewBasis=checked.reviewUrl?"校方资料核对":"历史表资料核对";
+      if(checked.reviewUrl)profile.reviewUrl=checked.reviewUrl;
+    } else profile.reviewBasis="管理员修改";
+  }
   const restrictions = active.map((s) => s.restriction).filter(Boolean);
   const verified = person.verified === true;
   const blocked =

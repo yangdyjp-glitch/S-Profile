@@ -44,7 +44,7 @@ export const labels = {
   intro: "研究内容简介",
   status: "当前状态",
   batch: "暂停批次",
-  until: "复核日期",
+  until: "暂停联系复核日",
   note: "教授备注",
 };
 type Key = keyof typeof labels;
@@ -101,7 +101,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
         <Badge text={current.status} />
       </div>
       <small>
-        {current.manual ? "含学管补录资料" : "来源为申请校信息库"}，共 {current.sourceCount}{" "}
+        {current.manual ? "含学管补录资料" : current.reviewUrl ? "含历史复核资料" : "来源为申请校信息库"}，共 {current.sourceCount}{" "}
         条记录。同一教授的多条记录按更新时间排序，优先显示最近填写的字段。
       </small>
       <div className="pf-grid">
@@ -166,6 +166,10 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
         ))}
       </div>
       <small>
+        资料复核日期 {current.reviewDate || "—"}　{current.reviewUrl ? (
+          <a href={current.reviewUrl} target="_blank" rel="noreferrer">{current.reviewBasis} ↗</a>
+        ) : current.reviewBasis}
+        <br />
         身份核实 {date(current.verifiedAt)}　研究资料核对 {date(current.researchAt)}
         　可联系仅表示尚未发现限制。
       </small>
@@ -208,10 +212,10 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
             </button>
           </div>
           <details>
-            <summary>申请校信息库原始记录（{current.sourceCount}）</summary>
+            <summary>教授资料来源（{current.sourceCount}）</summary>
             {info?.sources?.map((s) => (
               <div className="pf-line" key={s.id}>
-                {s.manual ? <b>学管补录</b> : <a
+                {s.manual ? <b>学管补录</b> : s.file.startsWith("history:") ? <span>{s.sheet} · 第 {s.row} 行</span> : <a
                   href={"https://drive.google.com/open?id=" + encodeURIComponent(s.file)}
                   target="_blank"
                   rel="noreferrer"
@@ -344,7 +348,7 @@ export default function Professors() {
         ) : (
           list && (
             <>
-              <small>资料来自申请校信息库和学管补录。点击教授姓名可查看完整资料和申请条件。</small>
+              <small>资料来自申请校信息库、历史资料和学管补录。点击教授姓名可查看完整资料和申请条件。</small>
               <div className="pf-bar">
                 <label className="pf-search">
                   <Search size={16} />
@@ -471,6 +475,7 @@ export function ProfessorTable({people, openProfile, action}: {people: Professor
                 <ArrowUpRight size={14} />
               </button>
               <small>{p.title}</small>
+              {p.reviewDate && <small>资料复核 {p.reviewDate}</small>}
             </td>
             <td>
               {p.school || "待补充"}

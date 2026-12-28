@@ -40,6 +40,9 @@ export type Professor = {
   replyCount: number | null;
   verifiedAt: number | null;
   researchAt: number | null;
+  reviewDate?: string;
+  reviewBasis?: string;
+  reviewUrl?: string;
   sourceCount: number;
 };
 type Candidate = Professor & { reason: string; prior: boolean };
