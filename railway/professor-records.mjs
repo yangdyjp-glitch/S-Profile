@@ -1,4 +1,5 @@
 import { compact, digest } from "./professor-ai.mjs";
+import { keywordsOf } from "./professor-keywords.mjs";
 import { emailHeaders, openTable } from "./professor-sheet.mjs";
 
 export const states = ["可联系", "待核实", "暂停联系", "停止联系"];
@@ -325,6 +326,7 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
     for (const k of ["major","title","labName","lab","field","keywords","reference","faculty"])
       if (!profile[k] && !Object.hasOwn(edits,k) && review.values[k]) profile[k]=review.values[k];
   }
+  profile.keywords = keywordsOf(profile.keywords);
   const evidence = new Set(),
     replies = new Set(),
     offers = new Set(),

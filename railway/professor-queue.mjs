@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { keywordLimit } from "./professor-keywords.mjs";
 import { compact } from "./professor-ai.mjs";
 import { change, directory, snapshot, requireValue as check } from "./professor-store.mjs";
 import { emailOf, rank, shared, web } from "./professor-records.mjs";
@@ -12,6 +13,8 @@ function publicRecord(row, index) {
   const data = {};
   for (const k of allowedFields) {
     const value = row[k] ?? "";
+    if(k==="keywords"&&typeof value==="string")
+      check(Array.from(value.trim()).length<=keywordLimit,line+"研究方向关键词不能超过100个字符");
     check(typeof value === "string" && value.length <= (k === "intro" ? 1200 : 400) &&
       !/[\u0000-\u0008\u000b-\u001f]/.test(value), line + "字段格式或长度不正确");
     data[k] = value.trim();

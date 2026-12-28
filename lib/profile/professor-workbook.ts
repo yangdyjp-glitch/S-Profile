@@ -17,7 +17,7 @@ export function workbookPrompt(service: string) {
     professorHeaders.join(" | "),
     "从第 2 行起每位教授一行，每行第一列必须原样填写申请服务编号 " + service + " 。不要写入学生姓名或其他学生资料。",
     "只使用大学或研究室公开资料。教授姓名、学校、所属研究科、教授个人邮箱必填。研究室官网和教授介绍链接至少填一项，使用完整的 http 或 https 网址。不得推测邮箱或使用公共邮箱。",
-    "选填信息尽量补齐，未知留空。研究内容简介最多 1200 字，其余单元格最多 400 字。使用纯文本，不用公式、合并单元格、隐藏行列、宏或额外说明行。",
+    "选填信息尽量补齐，未知留空。研究方向关键词用顿号分隔，含标点最多 100 个字符，完整说明放入研究内容简介。研究内容简介最多 1200 字，其余单元格最多 400 字。使用纯文本，不用公式、合并单元格、隐藏行列、宏或额外说明行。",
     "按学校、姓名和邮箱去重。不要收录身份冲突或缺少必填资料的记录，另在回复中说明。交付前回读检查列名、编号和人数。每份最多 300 位，文件不超过 2 MB。"
   ].join("\n");
 }
@@ -60,6 +60,8 @@ export async function parseProfessorWorkbook(file: File, service: string) {
     const line = sheet.getRow(n);
     if (line.hidden) throw Error("第 " + n + " 行已隐藏，请先核对并取消隐藏");
     const values = Object.fromEntries(keys.map((key,i) => [key, text(line.getCell(i+1),key)]));
+    if (Array.from(values.keywords).length > 100)
+      throw Error("第 " + n + " 行研究方向关键词超过 100 个字符，请将长段落移至研究内容简介");
     if (!values.service || values.service !== service)
       throw Error("第 " + n + " 行申请服务编号与当前学生服务不符，请检查文件或重新复制指令");
     if (!values.name || !values.school || !values.faculty || !values.email || !(values.lab || values.reference))

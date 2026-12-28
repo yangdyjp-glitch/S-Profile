@@ -1,4 +1,5 @@
 import { supplement } from "./university-supplement.mjs";
+import { keywordsOf, keywordStats, keywordLimit } from "./professor-keywords.mjs";
 import { wave } from "./university-cohort.mjs";
 import { launchUniversity } from "./university-worker.mjs";
 import { randomUUID } from "node:crypto";
@@ -150,7 +151,11 @@ export function assemble(state, files, rows, bindings) {
       const first = groups.get(k);
       (first.copies ??= []).push([id, s.file, s.sheet, s.row]);
     } else {
-      const first = { ...s, professor, id, ambiguous, historical: true };
+      // Keep the original evidence and its digest for identity, deduplication
+      // and rollback. Apply the same rule to cached, history and new rows.
+      const short = s.keywords?.length>keywordLimit && Array.from(s.keywords).length>keywordLimit
+        ? {originalKeywords:s.keywords,keywords:keywordsOf(s.keywords)} : {};
+      const first = { ...s, ...short, professor, id, ambiguous, historical: true };
       groups.set(k, first);
       next.sources.set(id, first);
     }
@@ -497,6 +502,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         interval: hourly ? 60 : null,
       });
       check(verified, "入库回读异常");
+      info("keyword-audit",keywordStats(saved));
       pulse("success");
       if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {
         try {

@@ -1,4 +1,5 @@
 import { brotliDecompressSync } from "node:zlib";
+import { keywordsOf } from "./professor-keywords.mjs";
 import { randomUUID } from "node:crypto";
 import { compact, digest } from "./professor-ai.mjs";
 import { summarize, web } from "./professor-records.mjs";
@@ -223,7 +224,8 @@ export function prepareReview(state, records, day) {
         stats.conflicts++;
         continue;
       }
-      const v = options[0]?.values[k] || facts[k];
+      const raw = options[0]?.values[k] || facts[k];
+      const v = k==="keywords" ? keywordsOf(raw) : raw;
       if (
         !v ||
         (k === "lab" && (v === p.reference || v === added.reference || !p.email)) ||

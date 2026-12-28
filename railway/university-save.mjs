@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { keywordsOf } from "./professor-keywords.mjs";
 import { summarize } from "./professor-records.mjs";
 import { change } from "./professor-store.mjs";
 import { personKey, webDomain, wave, nkey } from "./university-cohort.mjs";
@@ -25,7 +26,7 @@ export function enrich(person, rows, item, evidence, now=Date.now()) {
     date,checkedAt:evidence.checkedAt,method:evidence.method};
   const fields=[];
   for(const k of allowedFields){
-    const s=evidence.values?.[k],from=evidence.proof?.[k]||evidence.url;
+    const raw=evidence.values?.[k],s=k==="keywords"?keywordsOf(raw):raw,from=evidence.proof?.[k]||evidence.url;
     if(!s || p[k] || Object.hasOwn(person.edits||{},k) || !site(from,item.domain))continue;
     if(typeof s!=="string"||s!==s.trim()||/[@<>\\\u0000-\u001f]|待核实|未確認|^[-+=]|未登録|現在準備中|該当なし|学生募集|在学生|^なし$/.test(s)) continue;
     if(["reference","lab"].includes(k)){

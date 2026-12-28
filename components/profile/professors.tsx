@@ -141,7 +141,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
           .filter((k) => list.manager || keys.indexOf(k) < 9 || current[k])
           .map((k) => {
             const value = edits[k] ?? current[k];
-            const set = (v: string) => edit({ ...edits, [k]: v });
+            const set = (v: string) => edit({ ...edits, [k]: k === "keywords" ? Array.from(v).slice(0,100).join("") : v });
             const link = k === "lab" || k === "reference",
               long = k === "intro" || k === "note";
             const label = labels[k];
@@ -149,6 +149,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
               <div className={long ? "pf-wide" : ""} key={k}>
                 <small>
                   {label}
+                  {k === "keywords" && list.manager && " · " + Array.from(value || "").length + "/100"}
                   {info?.locked?.includes(k) ? " · 人工维护" : ""}
                   {link && current[k] && (
                     <a href={current[k]} target="_blank" rel="noreferrer">
