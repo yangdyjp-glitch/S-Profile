@@ -94,7 +94,7 @@ export function link(v) {
   const url = text(v);
   return web(url) && !/[\s<>]/.test(url) ? url : "";
 }
-export async function parseCatalog(bytes) {
+export async function parseCatalog(bytes, inspect) {
   if (!bytes?.length || bytes.length >= 16777216) throw Error("size");
   const zip = await JSZip.loadAsync(bytes);
   const entries = Object.values(zip.files);
@@ -107,6 +107,7 @@ export async function parseCatalog(bytes) {
   await wb.xlsx.load(bytes, {
     ignoreNodes: ["drawing", "picture", "conditionalFormatting", "dataValidations", "extLst"],
   });
+  if (inspect) inspect(wb);
   const records = [],
     rejected = [],
     issues = {};
@@ -174,4 +175,78 @@ export async function parseCatalog(bytes) {
     });
   }
   return { records, rejected, sheets, bad, issues };
+}
+
+// Read-only migration census. Output only fixed vocabulary, column numbers and aggregate counts.
+export function inventoryFormats(){
+ const old=new Map(), normal=new Map(), forms={}, body={},inc=(o,key)=>o[key]=(o[key]||0)+1;
+ const code=v=>{
+   const h=header(v).toLowerCase();
+   if(!h)return "-";
+   const j=columns.findIndex((s,i)=>[s,...aliases[i]].map(t=>header(t).toLowerCase()).includes(h));
+   if(j>=0)return "ABCDEFGHI"[j];
+   if(h.length>42)return "?";
+   return [
+     [/邮箱|邮件|メ[ー－]ル|mail|电子信|联络|联系|通讯|連絡/,"mail"],
+     [/学校|大学|院校|校名/,"school"],[/研究科|学院|学部/,"fac"],[/専攻|专攻|专业|方向名/,"major"],
+     [/研究室|实验室|lab/i,"lab"],[/职称|职位|役職|職名/,"role"],[/教授.*(介|网|页|鏈|链|网址|url)|履历/,"bio"],
+     [/教授|教员|老师|姓名|导师|氏名/,"who"],[/领域|研究|關鍵|关键词|关键字/,"res"],[/备注|注释|说明/,"note"],
+     [/官网|链接|主页|网址|url/,"web"],[/编号|序号|排序|排名/,"num"]
+   ].find(([re])=>re.test(h))?.[1]||"?";
+ };
+ function shape(raw){
+   const v=raw.normalize("NFKC").trim();
+   if(!v)return "blank";
+   if(emailOf(v))return "ok";
+   if(/^https?:\/\//i.test(v))return "url";
+   if((v.match(/@/g)||[]).length>1)return "multi";
+   if(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(v))return "text";
+   if(emailOf(v.replace(/\s/g,"")))return "spaced";
+   if(/[\[(【]?\s*(at|アット|＠)\s*[\])】]/i.test(v))return "at";
+   if(v.includes("@"))return "partial";
+   if(/无|無し|ない|なし|没有|不明|未|暂|^[-\/—]+$/.test(v))return "none";
+   if(/[\w-]+[☆★*#◎◇〇●◆■△▲▽※％%!][\w.-]+\.[A-Za-z]{2,}/.test(v))return "symbol";
+   if(/\.ac\.jp|\.jp|\.edu/i.test(v))return "domain";
+   return "other";
+ }
+ function inspect(wb,isOld) {
+   for(const sheet of wb.worksheets) {
+     if(sheet.state!=="visible")continue;
+     let head=1,keys=[],best=-1;
+     for(let i=1;i<=Math.min(20,sheet.rowCount);i++){
+       const row=sheet.getRow(i), labels=[];
+       for(let k=1;k<=Math.min(24,row.cellCount);k++)labels.push(code(value(row.getCell(k))));
+       const score=labels.filter(s=>!["-","?"].includes(s)).length;
+       if(score>best){best=score;head=i;keys=labels}
+     }
+     const layout=keys.slice(0,15).join("/").replace(/(\/[-?])+$/,"");
+     const groups=isOld?old:normal;
+     if(!groups.has(layout))groups.set(layout,{s:0,n:0,mail:{},web:{},valid:0,any:0});
+     const group=groups.get(layout);group.s++;
+     sheet.eachRow(row=>{
+       if(row.number<=head)return;
+       let has=false,any=false,valid=false;
+       row.eachCell((c,i)=>{
+         if(i>60)return;
+         const val=value(c,4);if(!val)return;
+         has=true;
+         if(web(value(c,8)))inc(group.web,i);
+         if(!/[@＠]|[（(【\[]at|\.ac\.jp/i.test(val))return;
+         any=true;const kind=shape(val);
+         if(kind==="ok")valid=true;
+         inc(group.mail,i);
+         if(isOld)inc(body,kind);
+       });
+       if(has){group.n++;if(any)group.any++;if(valid)group.valid++;if(!isOld)inc(forms,shape(value(row.getCell(4),4)))}
+     });
+   }
+ }
+ function dump(){
+   for(const [source,g] of [["old",old],["normal",normal]]){
+     const rows=[...g].sort((a,b)=>b[1].s-a[1].s);
+     for(let i=0;i<rows.length;i+=6)console.info("professor-formats",source,i,JSON.stringify(rows.slice(i,i+6)));
+   }
+   console.info("professor-formats","complete",JSON.stringify({forms,body}));
+ }
+ return {inspect,dump};
 }

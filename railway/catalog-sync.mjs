@@ -8,7 +8,7 @@ import {
   readCatalogBook,
   readProgressBook,
 } from "./professor-drive.mjs";
-import { parseCatalog, link } from "./professor-catalog.mjs";
+import { parseCatalog, link, inventoryFormats } from "./professor-catalog.mjs";
 import { emailOf, shared, parseProgressBook } from "./professor-records.mjs";
 import { change, snapshot, requireValue as check } from "./professor-store.mjs";
 
@@ -217,6 +217,19 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
           old.get(s.file).push(s);
         }
       const cache = new Map(previous?.files?.map((f) => [f.id, f]));
+      if (mode==="sync" && !adapters.manual && !adapters.account && !previous?.formatChecked) {
+        const probe=inventoryFormats();
+        const sorted=[...books].sort((a,b)=>Number(!!cache.get(b.id)?.bad)-Number(!!cache.get(a.id)?.bad));
+        let count=0,failures=0;
+        info("examining",{files:books.length});
+        await parallel(sorted,async f=>{
+          if(closed)return;
+          try{await parseCatalog(await readCatalogBook(f,headers),wb=>probe.inspect(wb,!!cache.get(f.id)?.bad))}
+          catch{failures++}
+          if(++count%100===0){pulse("progress");info("examining",{count,failures})}
+        });
+        if(!closed){probe.dump();info("examined",{count,failures});batch.formatChecked=!failures}
+      } else if(previous?.formatChecked)batch.formatChecked=true;
       const rows = [],
         issues = {},
         mismatches = {};
