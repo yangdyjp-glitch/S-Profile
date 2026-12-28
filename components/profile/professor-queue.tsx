@@ -1,30 +1,14 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
-import { ChevronRight, Copy, Plus, Search } from "lucide-react";
-import { useSite, studentPath } from "./ui";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronRight, Copy, FileSpreadsheet, Plus, Search } from "lucide-react";
+import { useSite } from "./ui";
 import { getDirectory, postDirectory, type Professor } from "./professor-recommend";
 import { Profile, ProfessorTable, labels } from "./professors";
-import { profilePath } from "../../lib/profile/portal";
+import { parseProfessorWorkbook, professorFields as fields, workbookPrompt } from "../../lib/profile/professor-workbook";
 
 type Target = { student: string; service: string; name: string };
 type Count = { allowed: boolean; count?: number };
 type Page = { people: Professor[] };
-const fields = ["name","school","faculty","email","major","title","labName","lab","reference","keywords","field","intro"] as const;
-const template = Object.fromEntries(fields.map(k => [k,""]));
-
-function promptFor({name, student, service}: Target) {
-  const link = new URL(profilePath("/") + "#" + studentPath(student,service), location.origin);
-  return [
-    "请将本次查到的教授加入 S-Profile 学生「" + name + "」的待发教授。",
-    "目标页面 " + link.href + " 。核对页面姓名和地址栏中的申请服务编号 " + service + "，不一致就停止。",
-    "只用学校或研究室公开信息，核实教授姓名、学校、研究科、个人邮箱和官网出处，不猜邮箱，不填学生隐私或私人备注。缺少必填信息的单独报告。",
-    "在已授权的浏览器中打开学生邮件 → 待发教授 → 批量导入。将资料按以下 JSON 数组格式填入，每批不超过 50 位。非必填项未知留空。",
-    JSON.stringify([template]),
-    fields.map(k=>k+"="+labels[k]).join("，"),
-    "reference 和 lab 至少填写一项。点击「预览并核对」，无误后点击「确认加入待发」。遇到身份冲突请单列并移出本批，再提交其余条目。刷新待发名单，报告新增、复用、跳过和需核实的教授。不得发送邮件、改动其他服务或修改现有教授档案。没有登录权限时只返回待导入 JSON。"
-  ].join("\n");
-}
-
 export function PendingCount({target, standalone=false}: {target:Target;standalone?:boolean}) {
   const {open} = useSite();
   const {student,service,name} = target;
@@ -69,7 +53,8 @@ function ProfessorQueue({target}:{target:Target}) {
   const [query,search]=useState("");
   const [term,submit]=useState("");
   const [form,fill]=useState<Record<string,string>>({});
-  const [raw,paste]=useState("");
+  const picker=useRef<HTMLInputElement>(null);
+  const [dragging,drag]=useState(false);
   const [preview,review]=useState<Record<string,string>[]>();
   const [busy,setBusy]=useState(false);
   const [error,fail]=useState("");
@@ -97,24 +82,35 @@ function ProfessorQueue({target}:{target:Target}) {
       const r=await postDirectory(remove?"queue-remove":"queue-add",{student,service,...data});
       window.dispatchEvent(new Event("professor-queue-change"));
       reset("待发名单");
-      if(!remove && preview){fill({});paste("");}
+      if(!remove && preview)fill({});
       notify(remove?"已移出待发名单，教授档案已保留。":
         "加入 "+r.added+" 位，其中新建档案 "+r.created+" 位，复用 "+(r.added-r.created)+" 位。重复或已发跳过 "+r.skipped+" 位。");
-    }catch(e){fail((e as Error).message);}
+    }catch(e){
+      const problem = e as Error & {status?:number};
+      if(!batch) fail(problem.message);
+      else if(problem.status && problem.status < 500)
+        fail(problem.message.replace(/^第 (\d+) 条/,(_,n)=>"Excel 第 "+(Number(n)+1)+" 行")+"。整份未导入。");
+      else fail("未收到导入结果，请刷新待发名单后再试。重复的教授会自动跳过。");
+    }
     finally{setBusy(false);}
+  }
+  async function importFile(files: FileList | null) {
+    drag(false);
+    if(busy || !files?.length) return;
+    fail("");notify("");
+    if(files.length!==1){fail("每次只接收一份 .xlsx 工作簿");return;}
+    setBusy(true);
+    try {
+      const payload=await parseProfessorWorkbook(files[0],service);
+      await save(payload);
+    }catch(e){fail((e as Error).message+"。本次未写入。");setBusy(false);}
   }
   function prepare(){
     fail("");
-    try{
-      const rows = batch ? JSON.parse(raw) : [form];
-      if (!Array.isArray(rows) || !rows.length || rows.length>50) throw Error("请填入 1–50 位教授的 JSON 数组");
-      for (const [i,row] of rows.entries()){
-        if(!row || Object.entries(row).some(([k,v])=>!Object.hasOwn(template,k) || typeof v!=="string") ||
-          ![row.name,row.school,row.faculty,row.email,row.reference||row.lab].every(v=>typeof v==="string" && v.trim()))
-          throw Error("第 "+(i+1)+" 条请核对字段、姓名、学校、研究科、邮箱和官网出处");
-      }
-      review(rows);
-    }catch(e){fail(e instanceof SyntaxError?"JSON 格式有误，请只粘贴数组内容":(e as Error).message);}
+    if(![form.name,form.school,form.faculty,form.email,form.reference?.trim()||form.lab].every(v=>v?.trim())){
+      fail("请核对姓名、学校、研究科、邮箱和官网出处");return;
+    }
+    review([form]);
   }
   if(detail) return <><button className="btn" onClick={()=>view(undefined)}>← 返回{tab}</button>
     <Profile p={detail} list={{people,seq:0,manager:false,ai:false}} reload={()=>{}}/></>;
@@ -139,17 +135,32 @@ function ProfessorQueue({target}:{target:Target}) {
           onChange={e=>choose(e.target.checked?[...selection,p.id]:selection.filter(x=>x!==p.id))}/>}/> :
         !busy && !error && <div className="pf-empty">{listing?<><b>暂无待发教授</b>
           <button className="btn" onClick={()=>reset("教授库推荐")}><Plus size={14}/>从教授库选择</button></>:"暂无匹配，请换关键词或新增教授"}</div>}
+    </> : batch ? <>
+      <div className="pf-bar pf-file-tools">
+        <b>导入到{target.name}的待发名单</b>
+        <button className="btn" disabled={busy} onClick={async()=>{
+          try{await navigator.clipboard.writeText(workbookPrompt(service));fail("");notify("已复制，请发给查找教授的 Codex 生成 Excel 文件");}
+          catch{fail("复制失败，请展开下方指令手动复制");}
+        }}><Copy size={15}/>复制 Codex 制表指令</button>
+      </div>
+      <input hidden ref={picker} type="file" accept=".xlsx" aria-label="选择待发教授 Excel 文件"
+        onChange={e=>{void importFile(e.currentTarget.files);e.currentTarget.value="";}}/>
+      <button type="button" className="pf-file-drop" disabled={busy} data-dragging={dragging}
+        onClick={()=>picker.current?.click()} onDragOver={e=>{e.preventDefault();drag(true);}}
+        onDragLeave={()=>drag(false)} onDrop={e=>{e.preventDefault();void importFile(e.dataTransfer.files);}}>
+        <FileSpreadsheet size={30} aria-hidden="true"/>
+        <strong>{busy?"正在核对并导入…":"拖入 Excel 文件，或点击选择"}</strong>
+        <small>仅限 .xlsx · 每份 1–300 位 · 最大 2 MB</small>
+      </button>
+      <p>选择文件后自动加入待发名单。重复或已发的教授会跳过，新教授同步到教授库并标为待核实。服务编号不符或资料冲突时，整份暂停导入。</p>
+      <details><summary>查看本服务的 Codex 制表指令</summary>
+        <textarea aria-label="Codex 制表指令" rows={9} readOnly value={workbookPrompt(service)}/>
+      </details>
     </> : <>
       <p>姓名、学校、研究科、个人邮箱必填。教授介绍和研究室官网至少填一个。仅录入公开资料，新档案标记为待核实。</p>
       {preview ? <div className="pf-scroll"><table><thead><tr><th>教授</th><th>大学 / 研究科</th><th>邮箱</th><th>来源</th></tr></thead>
         <tbody>{preview.map((p,i)=><tr key={i}><td>{p.name}</td><td>{p.school} · {p.faculty}</td><td>{p.email}</td><td>{p.reference||p.lab}</td></tr>)}</tbody></table></div>
-        : batch ? <>
-          <details><summary>获取本服务的 Codex 录入指令</summary>
-            <textarea aria-label="Codex 录入指令" rows={7} readOnly value={promptFor(target)}/>
-            <button className="btn" onClick={async()=>{try{await navigator.clipboard.writeText(promptFor(target));notify("已复制录入指令");}catch{fail("请手动复制上方录入指令");}}}><Copy size={14}/>复制指令</button>
-          </details>
-          <textarea aria-label="教授 JSON 数组" rows={8} placeholder={JSON.stringify([template],null,2)} value={raw} onChange={e=>paste(e.target.value)}/>
-        </> : <div className="pf-grid">{fields.map(k=><label key={k}><small>{labels[k].replace("（选填）","")}{["name","email","school","faculty"].includes(k)?" *":""}</small>
+        : <div className="pf-grid">{fields.map(k=><label key={k}><small>{labels[k].replace("（选填）","")}{["name","email","school","faculty"].includes(k)?" *":""}</small>
           <input type={k==="email"?"email":"text"} value={form[k]||""} onChange={e=>fill({...form,[k]:e.target.value})}/></label>)}</div>}
       <div className="pf-bar">{preview?<><button className="btn" disabled={busy} onClick={()=>{review(undefined);fail("");}}>返回修改</button>
         <button className="btn primary" disabled={busy} onClick={()=>save({rows:preview})}>确认加入待发（{preview.length}）</button></>:

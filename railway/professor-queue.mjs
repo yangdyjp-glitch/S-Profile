@@ -77,8 +77,12 @@ export async function queueRequest({db, store, scan, actorId, input, get, servic
   const bySelection = action === "queue-add" && input.rows === undefined;
   if (bySelection) check(Array.isArray(input.ids) && input.ids.length>0 && input.ids.length<=60 &&
     input.ids.every(id=>typeof id==="string" && id.length<=128), "请勾选教授");
-  if (action === "queue-add" && !bySelection)
-    check(Array.isArray(input.rows) && input.rows.length && input.rows.length<=50, "每批可录入 1–50 位教授");
+  if (action === "queue-add" && !bySelection) {
+    const workbook = input.workbookService !== undefined;
+    if (workbook) check(input.workbookService === service.id, "文件与当前申请服务不符",409);
+    const limit = workbook ? 300 : 50;
+    check(Array.isArray(input.rows) && input.rows.length && input.rows.length<=limit, "每批可录入 1–"+limit+" 位教授");
+  }
   const state = remove || bySelection
     ? (await selected(db, service, remove ? [] : input.ids)).state
     : await snapshot(db);
@@ -104,8 +108,8 @@ export async function queueRequest({db, store, scan, actorId, input, get, servic
     ids.delete(input.id);
   } else {
     const byId = new Map(list.map(({profile:p})=>[p.id,p]));
-    const pick = p => {
-      check(p && !["暂停联系","停止联系"].includes(p.status),"档案不存在或已限制联系",409);
+    const pick = (p, line="") => {
+      check(p && !["暂停联系","停止联系"].includes(p.status),line+"档案不存在或已限制联系",409);
       if (ids.has(p.id) || contacted(p)) { skipped++; return; }
       ids.add(p.id);
       added++;
@@ -123,7 +127,7 @@ export async function queueRequest({db, store, scan, actorId, input, get, servic
         if (byAddress.has(address)) {
           const prior = byAddress.get(address);
           check(prior && key(prior)===key(p),"第 "+(i+1)+" 条邮箱关联不同或多份档案，请核对后从教授库选择",409);
-          pick(prior);
+          pick(prior,"第 "+(i+1)+" 条");
           continue;
         }
         check(!byIdentity.has(key(p)), "第 "+(i+1)+" 条同校同名但邮箱不同，请先核实教授档案",409);

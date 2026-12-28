@@ -9,6 +9,8 @@ import { openStorage } from "../railway/storage.mjs";
 import { digest } from "../railway/professor-ai.mjs";
 import { assemble } from "../railway/catalog-sync.mjs";
 import { snapshot, change } from "../railway/professor-store.mjs";
+import ExcelJS from "exceljs";
+import { professorHeaders, parseProfessorWorkbook, workbookPrompt } from "../lib/profile/professor-workbook.ts";
 
 if (process.env.PROFESSOR_TEST_PG_URL) {
   const url = new URL(process.env.PROFESSOR_TEST_PG_URL);
@@ -95,7 +97,40 @@ try {
   assert.equal((await api(admin,"list")).people.length,52);
   assert.equal((await api(other,"queue-count",{service:"b"})).count,1);
   assert.equal(local.all("SELECT id FROM messages").length,1);
-  console.log("Professor queue passed: 50 new, 50 duplicates skipped, 51 rejected, atomic conflict, scope, sync and sent");
+  // Exercise the actual browser parser, then feed the result to the same endpoint used on drop.
+  await write("INSERT INTO services(id,data,version,updated_at,student_id) VALUES(?,?,1,'',?)","file",
+    JSON.stringify({teacher:"T",serviceType:"application",phase:"progress"}),"S");
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet("待发教授");
+  sheet.addRow(professorHeaders);
+  assert(workbookPrompt("file").includes(professorHeaders.join(" | ")));
+  const excel = async () => new File([await book.xlsx.writeBuffer()], "待发教授.xlsx");
+  for (let i=0; i<300; i++) sheet.addRow(["file", "老师"+i, row.school, row.faculty,
+    "teacher"+i+"@example.org", "工学", "准教授", "研究室", row.lab, "", "环境", "水文学", "简介"]);
+  const file = await excel();
+  const data = await parseProfessorWorkbook(file, "file");
+  assert.equal(data.rows.length,300);
+  assert.equal(data.rows[299].intro,"简介");
+  await assert.rejects(parseProfessorWorkbook(file,"b"),/编号/);
+  await assert.rejects(parseProfessorWorkbook(new File([file],"名单.xls"),"file"),/xlsx/);
+  await assert.rejects(parseProfessorWorkbook(new File(["[]"],"名单.xlsx"),"file"),/读取/);
+  await api(manager,"queue-add",{...data,service:"a"},409);
+  const payload = {service:"file",...data};
+  assert.deepEqual(await api(manager,"queue-add",payload),{added:300,created:300,skipped:0});
+  assert.deepEqual(await api(manager,"queue-add",payload),{added:0,created:0,skipped:300});
+  assert.equal((await api(teacher,"queue-count",{service:"file"})).count,300);
+  assert.equal((await api(admin,"list")).people.length,352);
+  assert.equal(local.all("SELECT id FROM messages").length,1);
+  sheet.getCell("A301").value="other";
+  await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/301 行/);
+  sheet.getCell("A301").value="file";
+  sheet.getCell("B2").value={formula:"1+1",result:2};
+  await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/公式/);
+  sheet.getCell("B1").value="未知";
+  await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/表头/);
+  sheet.addRow(["file"]);
+  await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/300/);
+  console.log("Queue: 300 XLSX entries imported and deduplicated, invalid files, conflicts and service mismatch rejected, no mail sent");
 } finally {
   local.close();
   app.close();
