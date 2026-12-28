@@ -25,7 +25,7 @@ const store = {
 };
 const scope = async () => ({ list: [{ student: "st", id: "sv" }] });
 let reads = 0;
-const adapters = { account: "mock", manual: true, auth: async (_, http, readonly) => {
+const adapters = { scanner, account: "mock", manual: true, auth: async (_, http, readonly) => {
   assert.equal(readonly, true);
   return {};
 }, list: async () => books, read: async (file) => {

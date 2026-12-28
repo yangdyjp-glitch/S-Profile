@@ -1,6 +1,6 @@
 import { compact, model } from "./professor-ai.mjs";
 import { mailCredential } from "./professor-credential.mjs";
-import { scanner } from "./professor-scan.mjs";
+import { catalogScanner } from "./catalog-sync.mjs";
 import {
   change,
   directory,
@@ -67,7 +67,7 @@ export async function extractResearch(text, name, school, key, http = fetch) {
 }
 
 export function createDirectory(db, store, scope, env = process.env, adapters = {}) {
-  const scan = scanner(db, store, env, adapters);
+  const scan = (adapters.scanner || catalogScanner)(db, store, env, adapters);
   const recommend = env.PROFESSOR_RECOMMEND === "1",
     ai = env.PROFESSOR_RESEARCH_AI === "1";
   async function handle(actor, input, get) {
@@ -91,7 +91,7 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
           .all()
       ).results;
       const report = await scan.latest();
-      const approved = scan.hourly ? await scan.baseline() : null;
+      const approved = scan.hourly || scan.catalog ? await scan.baseline() : null;
       return {
         report,
         hourly: scan.hourly && !!approved,
@@ -99,7 +99,8 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
         priorReview: report?.mode === "sync" ? approved?.nameReview : undefined,
         priorStarted: approved?.started,
         running: scan.running,
-        events,
+        catalog: !!scan.catalog,
+        events: scan.catalog ? events.filter(e=>approved && e.seq>approved.cutover) : events,
         configured: scan.configured,
         allowImport: scan.allowImport,
       };
@@ -119,15 +120,26 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
       scan.start(action, actorId, input.batch).catch(() => console.warn("教授库任务未完成"));
       return { started: true };
     }
+    const active = scan.catalog && await scan.baseline();
+    if (scan.catalog && !active) {
+      if(get && action==="list") return {manager, catalog:true, preparing:true, seq:0, people:[]};
+      check(false,"申请校信息库正在核对，暂不可操作",409);
+    }
     const state = await snapshot(db);
+    if (scan.catalog) {
+      check([...state.sources.values()].every(s=>s.catalog && state.files.get(s.file)?.catalog),"资料来源异常，请核对",409);
+      state.sources=new Map([...state.sources].sort(([,a],[,b])=>b.modified.localeCompare(a.modified)||
+        a.file.localeCompare(b.file)||a.sheet.localeCompare(b.sheet)||a.row-b.row));
+    }
     const list = directory(state, store);
     const item = list.find((p) => p.profile.id === input.id);
     if (get && action === "list")
-      return { manager, ai: manager && ai, recommend: manager && recommend, seq: state.seq, people: list.map((p) => p.profile) };
+      return { manager, catalog: !!scan.catalog, ai: manager && ai, recommend: manager && recommend, seq: state.seq, people: list.map((p) => p.profile) };
     if (get && action === "detail") {
       check(item, "档案不存在", 404);
       return {
-        profile: item.profile,
+        profile: scan.catalog ? {...item.profile, extra:(item.sources[0]?.extra||[]).filter(x=>manager ||
+          /^(?:研究室|申请|本科|研究生|修士|出愿|学费|募集|考试|入学|教授及邮箱信息来源|录取|语言|日语|英语)/.test(x.label))} : item.profile,
         seq: state.seq,
         ...(manager && {
           sources: item.sources.map((s) => ({ ...s, issue: state.files.get(s.file)?.issue || "" })),
@@ -175,6 +187,13 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
     }
     check(reason, "请填写核实依据");
     check(!scan.running && state.seq === input.seq, "资料正在更新，请刷新核对", 409);
+    if (scan.catalog) {
+      check(!["bind","promise"].includes(action),"此操作不适用于申请校信息库",403);
+      if (action==="undo") {
+        const event=await db.prepare("SELECT min(seq) AS seq FROM professor_events WHERE batch=?").bind(clean(input.batch)).first();
+        check(event?.seq>active.cutover,"旧资料和来源切换批次不可从页面恢复",409);
+      }
+    }
     if (action === "undo") {
       await rollback(db, state, actorId, clean(input.batch), reason);
       return { ok: true };
@@ -239,7 +258,7 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
       for (const k of ["lab", "reference"])
         if (edits[k]) {
           check(web(edits[k]), "请填写有效的官网链接");
-          edits[k] = web(edits[k]);
+          if (!scan.catalog) edits[k] = web(edits[k]);
         }
       const changedResearch = research.some((k) => Object.hasOwn(input.values || {}, k));
       if (changedResearch) check(edits.reference || updated.lab, "请提供研究资料出处");

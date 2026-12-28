@@ -13,7 +13,7 @@ const names: Record<string, string> = {
   identify: "教授识别",
   drive: "Drive 建档与绑定",
   excel: "Excel 写入",
-  directory: "教授库同步",
+  directory: "工作进程表回读",
   binding: "自动绑定",
   archive: "新生建档",
   backfill: "历史补拉",

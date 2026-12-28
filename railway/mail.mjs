@@ -84,10 +84,11 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     return name ? name + " 进学部工作进程表.xlsx" : null;
   }, matchOptions.env ?? process.env, {
     ...matchOptions.adapters, roster, archiveQuery: query,
-    directoryFiles: async () => (await query("SELECT id,data FROM professor_files")).map(r=>({...unpack(r),id:r.id})),
+    directoryFiles: async () => (await query("SELECT id,data FROM professor_files")).map(r=>({...unpack(r),id:r.id})).filter(f=>!f.catalog),
     directoryFile: async (id) => {
       const [row] = await query("SELECT data FROM professor_files WHERE id=?", id);
-      return row && unpack(row);
+      const file = row && unpack(row);
+      return file?.catalog ? undefined : file;
     },
   });
   const sync = synchronizer(

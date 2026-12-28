@@ -20,7 +20,7 @@ export const descriptions = {
   changed: ["文件版本或回读冲突", "核对原表版本与目标行，避免重复写入"],
   excel: ["未确认写表", "检查写入开关、回读结果及待处理联系人"],
   scope: ["授权目录缺少目标文件", "核对授权目录及目标工作簿归属"],
-  source: ["未确认教授来源", "对照正式扫描版本、教授行与来源关联"],
+  source: ["工作进程表回读未匹配", "核对写入的工作簿版本、行号和邮件信息"],
   baseline: ["缺少有效审批基线", "核对教授库导入审批、范围与撤销记录"],
   stopped: ["定时任务无进展", "检查任务开关、最近调度与执行进度"],
 };
@@ -404,7 +404,7 @@ export function collect({ store, people, approved, hourly, configured, roots, in
       const id = "source:" + c.id;
       if (!configured || !hourly) add("directory", id, refs, "off");
       else if (!approved) add("directory", id, refs, "wait", null, meta);
-      else if (x.matched) add("directory", id, refs, "ok", null, { ...meta, result: "正式版本和教授来源行一致" });
+      else if (x.matched) add("directory", id, refs, "ok", null, { ...meta, result: "工作进程表版本和邮件写入行一致" });
       else if (x.missing) add("directory", id, refs, "review", "scope", meta);
       else if (x.rounds >= 2) add("directory", id, refs, "delay", "source", meta);
       else add("directory", id, refs, "wait", null, meta);

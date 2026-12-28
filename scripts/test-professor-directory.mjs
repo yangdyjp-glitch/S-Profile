@@ -177,7 +177,7 @@ const fixture = new Map([
   [demo[2].id, original],
   [demo[3].id, await book([["", "另一大学", "", "田中 太郎", "", "", "", email]])],
 ]);
-const adapters = {
+const adapters = { scanner,
   manual: true,
   account: "mock",
   auth: async (_a, _http, readonly) => {

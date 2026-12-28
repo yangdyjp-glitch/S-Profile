@@ -11,6 +11,7 @@ export const getDirectory = <T,>(action: string, values: Record<string, string> 
 export const postDirectory = (action: string, data: object = {}) =>
   request(endpoint, "POST", { action, ...data });
 export type Professor = {
+  extra?: {col:string;label:string;value:string}[];
   id: string;
   name: string;
   school: string;
