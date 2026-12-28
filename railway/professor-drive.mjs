@@ -152,9 +152,12 @@ export function listProgressBooks(roots, headers, http = fetch) {
   return listBooks(roots, headers, http, name => /(?:工作[进進][程度]表|[进進][学學]部工作表)/.test(name));
 }
 
-export function listCatalogBooks(roots, headers, http = fetch) {
-  return listBooks(roots, headers, http, name => /申[请請]校信息[库庫]/.test(name) &&
-    !/工作[进進][程度]表|[进進][学學]部工作表|模板|样例|示例/.test(name));
+export const isCatalog = name => /申[请請]校信息[库庫]/.test(name.normalize("NFKC").replace(/\s/g,"")) &&
+  !/工作[进進][程度]表|[进進][学學]部工作表|模板|样例|示例|测试|\bTEST\b|^~\$/i.test(name.replace(/\s/g,""));
+
+export function listCatalogBooks(roots, headers, http = fetch, progressIds = new Set()) {
+  return listBooks(roots, headers, http, (name,id) => isCatalog(name) ||
+    (progressIds.has(id) && /工作[进進][程度]表|[进進][学學]部工作表/.test(name)));
 }
 
 async function listBooks(roots, headers, http, accept) {
@@ -181,7 +184,7 @@ async function listBooks(roots, headers, http, accept) {
         if (f.mimeType === folderType) {
           if (!paths.has(f.id)) paths.set(f.id, [f.name, ...paths.get(id)].slice(0,6));
           queue.push(f.id);
-        } else if (accept(f.name.normalize("NFKC").replace(/\s/g,"")) && !/^~\$/.test(f.name) && !/(?:测试|\bTEST\b)/i.test(f.name))
+        } else if (accept(f.name.normalize("NFKC").replace(/\s/g,""),f.id) && !/^~\$/.test(f.name) && !/(?:测试|\bTEST\b)/i.test(f.name))
           files.set(f.id, {...f, parent:id, path: paths.get(id)});
       }
       if (!page.nextPageToken) break;
