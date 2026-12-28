@@ -1,3 +1,4 @@
+import { inventory as universityInventory, wave } from "./university-cohort.mjs";
 import { randomUUID } from "node:crypto";
 import { compact, digest } from "./professor-ai.mjs";
 import { driveCredential } from "./professor-credential.mjs";
@@ -494,6 +495,14 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       });
       check(verified, "入库回读异常");
       pulse("success");
+      if (!closed && mode === "sync" && saved.people.size >= 25217) {
+        try {
+          if (!await db.prepare("SELECT id FROM professor_runs WHERE id=?").bind(wave).first())
+            await universityInventory(db,saved,info);
+        } catch {
+          info("university-hold",{reason:"scope"});
+        }
+      }
       if (!closed && mode === "sync" && env.PROFESSOR_REVIEW_ONCE) {
         try {
           await runReview(db, saved, env, info);
