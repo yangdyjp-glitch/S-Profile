@@ -173,8 +173,7 @@ assert(!init.archive.active);
 const { scope } = init.archive;
 await call("archive", undefined, "teacher", 403);
 await call("archive", { scope, action: "on", confirm: true }, "teacher", 403);
-await call("archive", { scope, action: "on", confirm: true }, "admin", 422);
-await call("drive", { scope: init.auto.scope, batch: init.auto.batch, action: "write-on", confirm: true });
+await call("drive", {scope:init.auto.scope,action:"write-on",confirm:true},"admin",422);
 await call("archive", { scope, action: "on", confirm: false }, "admin", 422);
 const script = (await call("archive", { scope, action: "script" })).script;
 const triggers = [],
@@ -314,7 +313,7 @@ try {
   assert.equal(nodes.get(first.child).title, "新生样例（2028年4月 2028年10月）");
   assert.equal(nodes.get(first.file).title, "新生样例 进学部工作进程表.xlsx");
   assert.equal(
-    store.one("SELECT file FROM professor_targets WHERE service='a5' AND enabled=1").file,
+    store.one("SELECT file FROM professor_targets WHERE service='a5' AND enabled=0").file,
     first.file,
   );
   assert.equal(store.one("SELECT COUNT(*) n FROM boxes").n, 0);

@@ -133,19 +133,9 @@ async function mockDrive(url, params) {
   }
   return url.includes("alt=media") ? new Response(remote) : Response.json(meta);
 }
-await assert.rejects(
-  writeContact(target, row, {}, async () => false, mockDrive),
-  /已变更/,
-);
-assert.equal(writes, 0);
-await writeContact(target, row, {}, async () => true, mockDrive);
-await writeContact(target, row, {}, async () => true, mockDrive);
-assert.equal(writes, 1);
-meta.title = "更名后的工作簿.xlsx";
-await assert.rejects(writeContact(target, next, {}, async () => true, mockDrive), /身份/);
-const approved = { ...target, confirmed: true };
-await writeContact(approved, next, {}, async () => true, mockDrive);
-assert.equal(writes, 2);
+const approved={...target,confirmed:true};
+for(const t of [target,approved])await assert.rejects(writeContact(t,row,{},async()=>true,mockDrive),/停用/);
+assert.equal(writes,0);
 const inspection = await checkWorkbook(target.file, { role:"metadata" }, async (url, params) => {
   assert(!params.method);
   assert.equal(params.headers.role, url.includes("alt=media") ? "readonly" : "metadata");
@@ -154,16 +144,12 @@ const inspection = await checkWorkbook(target.file, { role:"metadata" }, async (
 assert.equal(inspection.blankTitle, false);
 meta.capabilities = { canEdit: false };
 assert.equal((await checkWorkbook(target.file, {}, mockDrive)).editable, false);
-await assert.rejects(writeContact(approved, row, {}, async () => true, mockDrive), /编辑权限/);
 meta.capabilities.canEdit = true;
 meta.id = "anotherfile000000000000000";
-await assert.rejects(writeContact(approved, row, {}, async () => true, mockDrive), /身份/);
 meta.id = target.file;
 remote = await build((s) => { s.getCell("A1").value = "  "; });
 assert.equal((await checkWorkbook(target.file, {}, mockDrive)).blankTitle, true);
-await assert.rejects(writeContact(approved, row, {}, async () => true, mockDrive), /结构/);
-await writeContact({ ...approved, allowBlankTitle: true }, row, {}, async () => true, mockDrive);
-assert.equal(writes, 3);
+assert.equal(writes, 0);
 remote = await build((s) => { s.getCell("G2").value = "其他"; });
 await assert.rejects(checkWorkbook(target.file, {}, mockDrive), /结构/);
 remote = await build((s) => { s.getCell("A1").value = "其他"; });
@@ -259,31 +245,9 @@ const config = {
 const worker = professorSync(store, async () => target.title, config, adapters);
 await worker.scan();
 await worker.scan();
-assert.deepEqual([calls, exports], [1, 1]);
-assert.equal(worker.settings("s", ["apply"])[0].written, 1);
-assert.equal(worker.settings("other", ["apply"]).length, 0);
-assert.throws(
-  () =>
-    worker.configure(
-      "other",
-      "other",
-      "bind",
-      "https://docs.google.com/spreadsheets/d/" + target.file + "/edit",
-    ),
-  /已绑定/,
-);
-worker.configure("s", "apply", "pause");
-await ingest("in", 3, "第二回\n" + quote);
-await worker.scan();
-assert.equal(calls, 1);
+assert.deepEqual([calls,exports],[0,0]);
+assert.equal(worker.inspect().length,0);
+assert.equal(store.one("SELECT count(*) n FROM professor_targets").n,0);
 worker.close();
-store.run("UPDATE professor_targets SET enabled=1");
-const again = professorSync(store, async () => target.title, config, adapters);
-await again.scan();
-assert.deepEqual([calls, exports], [2, 2]);
-assert.equal(store.one("SELECT COUNT(*) n FROM views").n, 0);
-again.close();
 store.close();
-console.log(
-  "Professor sync OK: evidence, workbook roundtrip, duplicate/conflict handling, conditional writes, binding isolation, pause, replay, unread.",
-);
+console.log("Legacy write guard, credentials, extraction and workbook protection OK");

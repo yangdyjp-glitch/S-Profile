@@ -1,3 +1,4 @@
+import { testSubject } from "./sync-checks.mjs";
 import { randomUUID } from "node:crypto";
 import { keywordLimit } from "./professor-keywords.mjs";
 import { compact } from "./professor-ai.mjs";
@@ -56,10 +57,10 @@ export async function queueRequest({db, store, scan, page, actorId, input, get, 
   const current = reading ? await selected(db,service) : null;
   if (current && !current.ids.length)
     return {allowed:true, count:0, ...(action==="queue" && {people:[]})};
-  const sent = new Set(store.all(`SELECT DISTINCT c.address FROM contacts c
+  const sent = new Set(store.all(`SELECT DISTINCT c.address,m.subject FROM contacts c
     JOIN links l ON l.contact=c.id JOIN messages m ON m.id=l.msg AND m.service=c.service
-    WHERE c.student=? AND c.service=? AND m.kind='sent' AND m.dir='out'`,service.student,service.id)
-    .map(r => compact(r.address)).filter(Boolean));
+    WHERE c.student=? AND c.service=? AND m.kind='sent' AND m.dir='out' AND m.partial=0 AND EXISTS(SELECT 1 FROM json_each(m.recipients) WHERE value=c.address)`,service.student,service.id)
+    .filter(r=>!testSubject.test(r.subject)).map(r => compact(r.address)).filter(Boolean));
   const contacted = p => sent.has(compact(p.email));
   if (reading) {
     const {state,ids} = current;

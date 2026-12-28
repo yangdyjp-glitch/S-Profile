@@ -150,9 +150,11 @@ export function mailStore(path, secret) {
       return finish("review", parent ? "回信地址与原收件人不一致" : "尚未确认来信身份");
     }
     const x = m.identity;
+    if (x.addressed && m.to.some(office)) return finish("review","公共邮箱，请核对实际联系人");
     if ((x.office && !x.addressed) || (m.to.length && m.to.every(office))) return finish("office", "学校事务");
     if (!chosen) return finish("review", "请确认申请服务");
     if (!m.to.length || m.from !== box.address) return finish("review", "请核对发件人及收件人");
+    if(m.to.length>1)return finish("review","请逐一确认教授收件人");
     const candidates = [];
     for (const addr of m.to) {
       if (office(addr)) continue;

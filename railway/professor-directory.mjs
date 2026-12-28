@@ -112,7 +112,7 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
       return {
         report,
         hourly: scan.hourly && !!approved,
-        emailAuto: env.PROFESSOR_EMAIL_AUTO === "1",
+        emailAuto: false, mailDirect: env.MAIL_DIRECT!=="0",
         priorReview: report?.mode === "sync" ? approved?.nameReview : undefined,
         priorStarted: approved?.started,
         running: scan.running,

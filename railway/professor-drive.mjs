@@ -98,6 +98,8 @@ export async function readBoundBook(file, headers, readHeaders, http = fetch) {
 }
 
 export async function writeContact(target, item, headers, active, http = fetch) {
+  if(process.env.MAIL_EXCEL_WRITE!=="1" || !target?.explicitOfflineMigration || process.env.RAILWAY_ENVIRONMENT_ID)
+    throw new Error("邮件写表已停用");
   const { path, meta, read } = workbook(target, headers, http);
   const info = await meta();
   item = { ...item, allowBlankTitle: !!target.confirmed && !!target.allowBlankTitle };

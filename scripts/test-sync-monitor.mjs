@@ -39,7 +39,7 @@ const load = async () => ({
   configured: true,
   roots: [root],
   inspect: () => issues,
-  flags: { ai: true, drive: true, email: true },
+  flags: { ai: true, drive: true, email: false,direct:true },
 });
 const make = () => syncMonitor(path, env, () => now, { info() {} });
 let m = make();
@@ -63,7 +63,8 @@ const tick = async (dt = 1) => {
 const ok = () => {
   run("UPDATE boxes SET last=?,failedAt=NULL,issue=NULL WHERE id=1", now);
   for (const d of ["in", "out"]) m.record(d + ":1", { success: now, end: now, ok: true, remaining: 0 });
-  for (const job of ["mail", "excel", "directory"]) m.pulse(job, "success");
+  m.record("direct:check",{at:now,missing:0});
+  for (const job of ["mail", "extract", "directory"]) m.pulse(job, "success");
 };
 const note = "核对授权";
 const show = (id, code) => {
@@ -135,7 +136,7 @@ try {
   run(
     "INSERT INTO messages(id,box,dir,kind,notice,partial,subject) VALUES (1,1,'in','review',1,1,'private'),(2,1,'out','review',0,0,'[TEST] example'),(3,1,'out','office',0,0,'ordinary')",
   );
-  issues = [base];
+  issues = [{...base,since:now,state:"queued"}];
   await tick();
   now += 16 * minute;
   m.record("in:1", { remaining: 44, uid: 60, progress: now });
@@ -171,49 +172,26 @@ try {
   run("UPDATE professor_targets SET issue=NULL WHERE service='sv'");
   m.record("file:sv", { at: now, book });
   await tick();
-  assert.equal(open("access").length, 1);
+  assert.equal(open("access").length, 0);
   assert.equal(open("shared").length, 0);
   show("M05", "shared");
-  issues = [{ ...base, processed: now, identified: true, exported: true, emailIssue: "教授邮箱 H 列已占用" }];
+  issues = [{...base,state:"write",extracted:now,since:now,issue:"database"}];
   await tick();
-  assert.equal(check("excel:1").code, "column");
-  for (const [s, k] of [
-    ["回信已被修改", "reply"],
-    ["Excel 版本冲突", "changed"],
-  ]) {
-    issues[0].emailIssue = s;
-    await tick();
-    assert.equal(check("excel:1").code, k);
-  }
-  now += minute;
-  issues[0].emailIssue = null;
-  m.record("write:1", { book, at: now, fp: "fp", version: "9", row: 3, email: true, success: now });
   await tick();
-  assert.equal(open("column").length, 0);
-  assert.equal(check("excel:1").state, "ok");
-  show("M06", "column");
-  function scan(mode, version, valid) {
-    const f = { id: file, student: "s1", service: "sv", version, unchanged: true, editable: true };
-    const s = { ...f, file, row: 3, name: "テスト", email: "faculty@example.invalid", professor: "p" };
-    m.formal(
-      { id: "run" + counter++, mode, done: true, started: now, finished: now, files: [f] },
-      { files: new Map([[file, f]]), sources: new Map(valid ? [["s", s]] : []), people: new Map([["p", {}]]) },
-      store,
-    );
-  }
-  scan("preview", "10", true);
+  assert.equal(open("database").length,1);
+  assert.equal(check("direct:1").state,"block");
+  assert(!check("excel:1")&&!check("source:1"));
+  issues[0]={...base,state:"done",extracted:now,done:now+1};
   await tick();
-  assert.equal(check("source:1").rounds, 0);
-  scan("sync", "8", true);
+  assert.equal(open("database").length,0);
+  show("M06","database");
+  m.record("direct:check",{at:now,missing:1});
   await tick();
-  assert.equal(check("source:1").state, "wait");
-  scan("sync", "10", false);
+  assert.equal(check("direct:check").code,"mismatch");
+  m.record("direct:check",{at:now+1,missing:0});
   await tick();
-  assert.equal(check("source:1").code, "source");
-  scan("sync", "11", true);
-  await tick();
-  assert.equal(check("source:1").state, "ok");
-  show("M07", "source");
+  assert.equal(open("mismatch").length,0);
+  show("M07","mismatch");
   now += 131 * minute;
   m.pulse("directory", "start");
   await tick();
@@ -299,6 +277,10 @@ try {
   show("M11");
   // A full continuous window with a fake clock, no sleeps or production calls.
   env.SYNC_MONITOR_NOTIFY = "1";
+  const history=new DatabaseSync(path);
+  history.prepare("INSERT INTO incidents(object,code,level,first,last,detail) VALUES('excel:8','column','review',?,?,'{}')").run(now,now);
+  history.close();
+  m.record("file:sv2",{at:now,book:bookId("drive-002"),code:"scope"});
   assert(!get().notify);
   for (let step = 0; step < 721; step++) {
     now += 4 * minute;
@@ -306,12 +288,15 @@ try {
     await tick();
   }
   assert(get().notify);
+  assert.equal(get().events.find(x=>x.object==="excel:8").proof.method,"规则停用");
+  assert(!get().directNotify);
   const alerts = (kind) => get().notices.filter((n) => n.kind === kind);
   assert.equal(alerts("存量汇总").length, 1);
   await tick();
   assert.equal(alerts("存量汇总").length, 1);
   now += minute;
-  issues = [{ ...base, fp: "new" }];
+  env.MAIL_DIRECT_NOTIFY="1";
+  issues = [{ ...base, state:"queued", since:now }];
   await tick();
   for (let i = 0; i < 12; i++) {
     now += 4 * minute;
@@ -320,7 +305,7 @@ try {
   }
   assert.equal(alerts("首次发现").length, 1);
   assert.equal(alerts("级别升级").length, 1);
-  issues = [{ ...base, fp: "new", processed: now, identified: true }];
+  issues = [{ ...base, state:"done",done:now,extracted:now }];
   await tick();
   await tick();
   assert.equal(alerts("恢复").length, 1);

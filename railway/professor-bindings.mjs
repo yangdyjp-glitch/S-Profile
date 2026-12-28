@@ -158,50 +158,17 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
         latest.mail === row.mail,
       "申请服务已变更，请重新检查",
     );
-    const driveOnly = typeof input.driveOnly === "boolean" ? input.driveOnly : !auto.writeDefault();
+    const driveOnly = true;
     tx(() => {
       requireMatch(
         !one("SELECT 1 FROM professor_targets WHERE service=? OR file=?", row.service, file),
         "Excel 或申请服务已绑定",
       );
-      holdBook(store, actor, row, candidate, info.blankTitle, "manual", !driveOnly, driveOnly && auto.writeDefault());
+      holdBook(store, actor, row, candidate, info.blankTitle, "manual", false, false);
     });
-    if (!driveOnly && latest.mail) void scan();
+
     return { ok: true, driveOnly };
   }
-  review.activate = async ({ student, service, file }, active) => {
-    const hold = one("SELECT * FROM drive_holds WHERE service=?", service);
-    if (!hold) return;
-    requireMatch(hold.student === student && hold.file === file, "Excel 关联信息不一致");
-    const current = (await roster()).find((p) => p.student === student && p.service === service);
-    requireMatch(current?.mail, "Excel 请先授权在办申请的邮箱");
-    const proof = one(
-      "SELECT blank FROM professor_confirmations WHERE student=? AND service=? AND file=?",
-      student,
-      service,
-      hold.file,
-    );
-    const info = await inspect(
-      hold.file,
-      await authorize(account, fetch, false),
-      fetch,
-      await authorize(account, fetch, true),
-    );
-    requireMatch(info.editable === true, "Excel 仅可查看，请先为该表单独授权编辑");
-    if (!active()) return;
-    tx(() => {
-      requireMatch(
-        proof && (!info.blankTitle || proof.blank) &&
-          one("SELECT 1 FROM professor_confirmations WHERE student=? AND service=? AND file=? AND blank=?",
-            student, service, file, proof.blank) &&
-          run("DELETE FROM drive_holds WHERE student=? AND service=? AND file=? AND optout=0",
-            student, service, file).changes === 1,
-        "Excel 关联或表头已变化，请重新核对",
-      );
-      run("INSERT INTO audit(actor,at,action,detail) VALUES('system',?,'professor-activate',?)",
-        Date.now(), JSON.stringify({ service, student, file }));
-    });
-  };
   const board = readiness({ store, roster, account, authorize, adapters });
   review.archive = auto.archive;
   // One Drive per student, independent of the application currently selected.

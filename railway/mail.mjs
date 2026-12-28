@@ -83,7 +83,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     const name = student && unpack(student).name?.trim();
     return name ? name + " 进学部工作进程表.xlsx" : null;
   }, matchOptions.env ?? process.env, {
-    ...matchOptions.adapters, roster, archiveQuery: query,
+    ...matchOptions.adapters, db, directory, roster, archiveQuery: query,
     directoryFiles: async () => (await query("SELECT id,data FROM professor_files")).map(r=>({...unpack(r),id:r.id})).filter(f=>!f.catalog),
     directoryFile: async (id) => {
       const [row] = await query("SELECT data FROM professor_files WHERE id=?", id);
@@ -198,7 +198,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     }
     if(op==="drive"){
       if(actor.role !== "admin")fail();
-      if(!get&&!["preview","confirm","auto-on","auto-off","auto-run","write-on","write-off","release"].includes(input.action))fail("操作无效",422);
+      if(!get&&!["preview","confirm","auto-on","auto-off","auto-run","release"].includes(input.action))fail("操作无效",422);
       try{
         return json(await professors.matches(actor.id,get?{action:input.action==="status"?"status":"list"}:input));
       }catch(e){
@@ -360,25 +360,13 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
         manager,
         bindableIds: await bindingOptions(),
         contacts: contacts.map((c) => ({ ...c, ...professors.details(c) })),
-        targets: actor.role === "admin" ? professors.settings(student, ids).map(target => {
-          const latest = one("SELECT at,report FROM mail_readiness WHERE service=? AND student=? AND file=?",
-            target.service, student, target.file);
-          if (!latest) return target;
-          const info = JSON.parse(latest.report);
-          return { ...target, readonlyAt: info.editable === false ? latest.at : null, testRows: info.tests || 0 };
-        }) : undefined,
+        targets: professors.settings(student,ids),
         rows: rows.map((m) => ({ ...m, links: byMessage.get(m.id) || [] })),
       });
     }
     if (!get && op === "professors") {
-      if (actor.role !== "admin" || !valid(input.service)) fail();
-      try {
-        professors.configure(student, input.service, input.action, String(input.url || "").trim());
-      } catch (e) {
-        fail(/^(Excel|申请服务)/.test(e.message) ? e.message : "请核对申请服务和表格链接", 422);
-      }
-      audit("professor-target", { student, service: input.service, action: input.action });
-      return json({ ok: true });
+      if(actor.role!=="admin"||!valid(input.service))fail();
+      fail("邮件写表已停用",410);
     }
     if (!get && op === "bind") {
       if (!manager && (input.box != null || !(await bindingOptions()).includes(input.preferred)))
@@ -510,7 +498,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
                 service,
               );
               check(
-                c &&
+                c && c.address===p.address &&
                   one(
                     "SELECT 1 FROM links l JOIN messages m ON l.msg=m.id WHERE l.contact=? AND m.kind='sent'",
                     c.id,

@@ -1,13 +1,12 @@
 import { bindingManager } from "./professor-bindings.mjs";
 import { decode } from "./mail-analysis.mjs";
-import { compact, digest, evidence, extractProfessor, model, newText } from "./professor-ai.mjs";
+import { compact, digest, evidence, extractProfessor, model } from "./professor-ai.mjs";
 import { driveCredential, mailCredential } from "./professor-credential.mjs";
-import { driveSession, writeContact } from "./professor-drive.mjs";
+import { eventFor, matcher, publish } from "./direct-store.mjs";
+import { directCheckpoint, sampleNotes } from "./direct-checkpoint.mjs";
+import { snapshot } from "./professor-store.mjs";
 
-import { bookId, testSubject } from "./sync-checks.mjs";
-const check = (test, msg) => {
-  if (!test) throw new Error(msg);
-};
+import { testSubject } from "./sync-checks.mjs";
 const signature = (c, rows) =>
   digest([
     model,
@@ -19,17 +18,10 @@ const signature = (c, rows) =>
     c.lab,
     rows.map((r) => [r.id, r.kind, r.hash]),
   ]);
-const inJapan = (at) => new Date(at + 32400000).toISOString().slice(0, 19).replace("T", " ");
-const safeIssue = (e) =>
-  /^(?:Excel |已有人工|回信已被|Google |OpenAI |AI |教授|测试与|单元格|邮件|申请服务)/.test(e.message) &&
-  e.message.length < 60
-    ? e.message
-    : "处理失败，稍后重试";
-
 export function professorSync(store, validate, env = process.env, adapters = {}) {
   const { all, run, one, tx } = store;
   for (const sql of [
-    "CREATE TABLE IF NOT EXISTS professor_targets (service TEXT PRIMARY KEY,student TEXT NOT NULL,file TEXT UNIQUE NOT NULL, enabled INTEGER DEFAULT 1, test INTEGER DEFAULT 0, issue TEXT, checked INTEGER)",
+    "CREATE TABLE IF NOT EXISTS professor_targets (service TEXT PRIMARY KEY,student TEXT NOT NULL,file TEXT UNIQUE NOT NULL, enabled INTEGER DEFAULT 0, test INTEGER DEFAULT 0, issue TEXT, checked INTEGER)",
     "CREATE TABLE IF NOT EXISTS professor_profiles (contact INTEGER PRIMARY KEY, fingerprint TEXT, fields TEXT, processed INTEGER, exported TEXT, reply_hash TEXT, row_number INTEGER, issue TEXT, retry INTEGER DEFAULT 0)",
     "CREATE TABLE IF NOT EXISTS professor_confirmations (service TEXT PRIMARY KEY,student TEXT NOT NULL,file TEXT UNIQUE NOT NULL,blank INTEGER NOT NULL,approved INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS mail_contact_links ON links(contact,msg)",
@@ -48,443 +40,249 @@ export function professorSync(store, validate, env = process.env, adapters = {})
   } catch {
     console.warn("Mail Drive credential unavailable");
   }
-  const ai = adapters.ai || extractProfessor;
-  const send = adapters.write || writeContact;
-  const auth = adapters.auth || driveSession;
-  const getTarget = (service) => one("SELECT * FROM professor_targets WHERE service=?", service);
-  const profile = (id) => one("SELECT * FROM professor_profiles WHERE contact=?", id);
-  const emailFiles = new Set((env.PROFESSOR_EMAIL_FILES || "").split(",").map(x => x.trim()).filter(Boolean));
-  const autoEmail = env.PROFESSOR_EMAIL_AUTO === "1";
-  // Use the same confirmed, active binding as the mail exporter, including newly matched workbooks.
-  // A filename match or a Drive folder permission never authorizes a write.
-  // The original pilot flag allowed TEST messages on a live application.
-  // Only an independently imported, matching production workbook may also
-  // receive real addresses. A test-only file has no such directory binding.
-  async function liveBinding(t) {
-    const f = await adapters.directoryFile?.(t.file);
-    return !!(f && f.id === t.file && f.student === t.student && f.service === t.service &&
-      !f.historical && !f.issue && f.version && f.title && !/测试|\btest\b/i.test(f.title));
+  const {db,directory}=adapters;
+  const ai=adapters.ai||extractProfessor;
+  const matches=bindingManager(store,drive.account,adapters.roster,adapters,()=>{},env);
+  const flags={ai:!!credential.key,drive:!!drive.account,email:false,direct:env.MAIL_DIRECT!=="0",excel:false};
+  let closed=false,running=false,timer,prepared=false,lastAudit=0;
+  const log=(stage,data)=>console.info("mail-direct",stage,JSON.stringify(data));
+  const nowSql="CAST(unixepoch('subsec')*1000 AS INTEGER)";
+  // Same SQLite transaction as classification, reassignment, removal or contact edits.
+  // No dependency on Drive, background worker health or an AI credential.
+  tx(()=>{
+    run("CREATE TABLE IF NOT EXISTS direct_control(id INTEGER PRIMARY KEY, since INTEGER, last_id INTEGER, ready INTEGER DEFAULT 0, pilot TEXT, expanded INTEGER, stopped TEXT)");
+    run("CREATE TABLE IF NOT EXISTS direct_legacy(msg INTEGER PRIMARY KEY)");
+    run("CREATE TABLE IF NOT EXISTS direct_jobs(contact INTEGER PRIMARY KEY,rev INTEGER,since INTEGER,state TEXT,fp TEXT,fields TEXT,extracted INTEGER,done INTEGER,issue TEXT,retry INTEGER,proof TEXT,professor TEXT)");
+    run("CREATE TABLE IF NOT EXISTS direct_cache(fp TEXT PRIMARY KEY,fields TEXT)");
+    const initial=run("INSERT OR IGNORE INTO direct_control(id,since,last_id) SELECT 1,?,coalesce(max(id),0) FROM messages",Date.now()).changes;
+    const mark=(id)=>"INSERT INTO direct_jobs(contact,rev,since,state) VALUES("+id+",1,"+nowSql+",'queued') ON CONFLICT(contact) DO UPDATE SET rev=rev+1,state='queued',issue=NULL,retry=0,since=CASE WHEN state IN ('queued','ai','write') THEN since ELSE excluded.since END,extracted=NULL,done=NULL";
+    for(const [op,r] of [["INSERT","NEW"],["DELETE","OLD"]])
+      run("CREATE TRIGGER IF NOT EXISTS direct_link_"+op+" AFTER "+op+" ON links WHEN EXISTS(SELECT 1 FROM messages m,direct_control d WHERE m.id="+r+".msg AND ((m.id>d.last_id AND m.at>=d.since) OR m.id IN(SELECT msg FROM direct_legacy))) BEGIN "+mark(r+".contact")+"; END");
+    run("CREATE TRIGGER IF NOT EXISTS direct_edit AFTER UPDATE OF name,school,faculty,lab,manual ON contacts WHEN EXISTS(SELECT 1 FROM direct_jobs WHERE contact=NEW.id) BEGIN "+mark("NEW.id")+"; END");
+    run("CREATE TRIGGER IF NOT EXISTS direct_kind AFTER UPDATE OF kind,service,partial ON messages BEGIN UPDATE direct_jobs SET rev=rev+1,state='queued',retry=0,done=NULL,extracted=NULL,issue=NULL,since="+nowSql+" WHERE contact IN (SELECT contact FROM links WHERE msg=NEW.id); END");
+    if(initial){
+      run("INSERT OR IGNORE INTO direct_legacy SELECT m.id FROM professor_profiles p JOIN links l ON l.contact=p.contact JOIN messages m ON m.id=l.msg WHERE p.fingerprint IS NOT NULL AND (p.exported IS NULL OR p.exported<>p.fingerprint) AND m.kind IN ('sent','reply') AND m.partial=0");
+      run("INSERT OR IGNORE INTO direct_legacy SELECT id FROM messages WHERE kind='pending' AND partial=0");
+      run("INSERT OR IGNORE INTO direct_jobs(contact,rev,since,state) SELECT DISTINCT contact,1,?,'queued' FROM links WHERE msg IN (SELECT msg FROM direct_legacy)",Date.now());
+    }
+  });
+  const control=()=>one("SELECT * FROM direct_control WHERE id=1");
+  const cutoff=control();
+  const job=id=>one("SELECT * FROM direct_jobs WHERE contact=?",id);
+  const contact=id=>one("SELECT * FROM contacts WHERE id=?",id);
+  const rowsFor=(c,history=false)=>all(`SELECT m.id,m.mid,m.hash,m.dir,m.kind,m.at,m.box,m.subject,m.sender,m.recipients,m.manual,b.address,b.enabled FROM messages m
+    JOIN links l ON l.msg=m.id JOIN boxes b ON b.id=m.box
+    WHERE l.contact=? AND m.service=? AND b.student=? AND m.partial=0
+    AND ((m.kind='sent' AND m.dir='out') OR (m.kind IN ('reply','bounce') AND m.dir='in'))
+    AND (? OR (m.id>? AND m.at>=?) OR m.id IN (SELECT msg FROM direct_legacy)) ORDER BY m.at,m.id`,
+    c.id,c.service,c.student,+history,cutoff.last_id,cutoff.since).filter(m=>!testSubject.test(m.subject));
+  function item(c,history=false){
+    const rows=rowsFor(c,history),unique=new Map();
+    const fields={name:c.name,school:c.school,faculty:c.faculty,lab:c.lab};
+    let ambiguous=false;
+    for(const m of rows){
+      if(m.kind==="sent"&&(!JSON.parse(m.recipients).includes(c.address)||m.sender!==m.address))ambiguous=true;
+      if(m.kind==="reply"&&m.sender!==c.address)ambiguous=true;
+      const e=eventFor(c,m);
+      if(!unique.has(e.key))unique.set(e.key,e);
+    }
+    const events=[...unique.values()];
+    const sent=rows.some(m=>m.kind==="sent");
+    const prior=one("SELECT * FROM professor_profiles WHERE contact=?",c.id);
+    const source=rowsFor(c,true).filter(m=>m.kind!=="bounce");
+    const cached=prior?.fields&&prior.fingerprint===signature(c,source);
+    if(cached)Object.assign(fields,JSON.parse(prior.fields));
+    return {...c,fields,rows,events,sent,ambiguous,cached,fp:signature(c,rows)};
   }
-  const automatic = (t) => autoEmail && (!t.test || t.liveBinding) && !!one(
-    "SELECT 1 FROM professor_targets t JOIN professor_confirmations p USING(service,student,file) " +
-    "WHERE t.service=? AND t.student=? AND t.file=? AND t.enabled=1 AND t.test=? " +
-    "AND NOT EXISTS(SELECT 1 FROM drive_holds h WHERE h.service=t.service)",
-    t.service, t.student, t.file, Number(!!t.test));
-  const permitsEmail = (t) => (!t.test && emailFiles.has(t.file)) || automatic(t);
-  const emailStamp = (t,c) => digest(["email-v1",t.file,c.address]);
-  const needsEmail = (t,c) => permitsEmail(t) &&
-    one("SELECT stamp FROM professor_email_exports WHERE contact=?",c.id)?.stamp !== emailStamp(t,c);
-  // A deployment may seed one existing application. Never retarget a saved binding.
-  if (env.MAIL_PROFESSOR_TARGET) {
-    try {
-      const { student, service, file, test } = JSON.parse(env.MAIL_PROFESSOR_TARGET);
-      if (student && service && /^[\w-]{20,120}$/.test(file))
-        run(
-          "INSERT OR IGNORE INTO professor_targets(student,service,file,test) VALUES(?,?,?,?)",
-          student,
-          service,
-          file,
-          +(test === true),
-        );
-    } catch {
-      console.warn("Mail professor target invalid");
+  async function extract(c){
+    if(c.cached||!c.events.length||c.ambiguous||c.rows.every(m=>m.kind==="bounce"))return;
+    const snippets={out:[],signature:[]};
+    for(const row of c.rows.filter(r=>r.kind!=="bounce").slice(-8)){
+      if(row.kind==="sent"&&JSON.parse(row.recipients).length!==1)continue;
+      const m=await decode(store.read("original:"+row.address,one("SELECT raw FROM messages WHERE id=?",row.id).raw));
+      if(m.flags)continue;
+      const part=evidence(m.body,row.dir,c.name);
+      const list=row.dir==="out"?snippets.out:snippets.signature;
+      if(part&&!list.includes(part))list.push(part);
+    }
+    snippets.out=snippets.out.slice(0,2);snippets.signature=snippets.signature.slice(-2);
+    if(!snippets.out.length&&!snippets.signature.length)return;
+    const fp=digest([model,c.student,c.service,c.address,snippets]);
+    const cache=one("SELECT fields FROM direct_cache WHERE fp=?",fp);
+    if(!cache&&!credential.key&&!adapters.ai)throw Error("ai");
+    const v=cache?JSON.parse(cache.fields):await ai(snippets,credential.key);
+    if(!cache)run("INSERT OR IGNORE INTO direct_cache VALUES(?,?)",fp,JSON.stringify(v));
+    for(const k of ["name","school","faculty","major","title","labName","lab"]){
+      if(!v[k])continue;
+      if(["school","name"].includes(k)&&c.fields[k]&&compact(c.fields[k])!==compact(v[k]))c.ambiguous=true;
+      c.fields[k]||=v[k];
     }
   }
-  // A legacy target that has already exported a contact has passed the
-  // previous strict identity check. Preserve that proven association.
-  run(`INSERT OR IGNORE INTO professor_confirmations(service,student,file,blank,approved)
-    SELECT t.service,t.student,t.file,0,? FROM professor_targets t
-    WHERE EXISTS (SELECT 1 FROM professor_profiles p JOIN contacts c ON c.id=p.contact
-      WHERE c.student=t.student AND c.service=t.service AND p.exported IS NOT NULL)`,Date.now());
-  const matches=bindingManager(store,drive.account,adapters.roster,adapters,()=>scan(),env);
-  let closed = false,
-    running = false,
-    timer;
-  const source = (c) =>
-    all(
-      "SELECT m.id,m.hash,m.subject,m.at,m.kind,m.box,b.address,b.enabled,b.last,b.failedAt FROM messages m JOIN links l ON l.msg=m.id JOIN boxes b ON b.id=m.box " +
-        "WHERE l.contact=? AND m.service=? AND b.student=? AND m.partial=0 AND m.kind IN ('sent','reply') ORDER BY m.at,m.id",
-      c.id,
-      c.service,
-      c.student,
-    );
-  const contact = (id) => one("SELECT * FROM contacts WHERE id=?", id);
-  const same = (target, c, fingerprint) => {
-    if (closed) return false;
-    const t = getTarget(target.service);
-    const now = contact(c.id);
-    return !!(
-      t?.enabled &&
-      t.file === target.file &&
-      t.student === target.student &&
-      now &&
-      now.service === target.service &&
-      now.student === target.student &&
-      signature(now, source(now)) === fingerprint &&
-      source(now).every((m) => m.enabled)
-    );
-  };
-  async function collect(c, rows) {
-    const out = [],
-      signed = [],
-      replies = [];
-    for (const row of rows) {
-      if (closed) throw new Error("stopped");
-      const raw = one("SELECT raw FROM messages WHERE id=?", row.id).raw;
-      const m = await decode(store.read("original:" + row.address, raw));
-      if (row.kind === "sent") {
-        if (m.to.length === 1 && m.to[0] === c.address) out.push(evidence(m.body, "out", c.name));
-      } else {
-        check(!m.flags || m.flags === "office", "邮件类型待确认");
-        check(m.body && m.body !== "请下载原信查看 HTML 内容。", "邮件正文需人工核实");
-        if (m.from === c.address) signed.push(evidence(m.body, "in", c.name));
-        const body = newText(m.body);
-        check(body, "邮件正文需人工核实");
-        replies.push({ time: inJapan(row.at) + " #" + row.id, body });
+  async function prepare(){
+    if(prepared)return;
+    if(!control().ready){
+      if(env.RAILWAY_ENVIRONMENT_ID){
+        const copy=await directCheckpoint(directory,db);
+        log("backup",copy);
+        void sampleNotes(store,drive.account).then(x=>log("sample",x)).catch(()=>log("sample",{failed:true}));
       }
+      const state=await snapshot(db),{match,byId}=matcher(state);
+      const people=await adapters.roster?.()||[];
+      const preview={version:env.RAILWAY_GIT_COMMIT_SHA?.slice(0,8),services:people.length,mailboxes:one("SELECT count(*) n FROM boxes WHERE enabled=1").n,
+        oldWrites:one("SELECT count(*) n FROM professor_targets WHERE enabled=1").n,matched:0,create:0,review:0,skip:0,sent:0,reply:0,pending:0,unfinished:inspect().length,cutoff:cutoff.since,lastId:cutoff.last_id};
+      const sent=new Set();
+      for(const c of all("SELECT * FROM contacts")){
+        const i=item(c,true);
+        if(!i.events.length){preview.skip++;continue}
+        const m=match(i);
+        preview[m.issue?"review":m.created?"create":"matched"]++;
+        for(const e of i.events)if(e.kind!=="bounce")preview[e.kind]++;
+        if(i.sent)sent.add(JSON.stringify([i.student,i.service,compact(i.address)]));
+      }
+      for(const [service,row] of state.choices)for(const id of row.ids)
+        if(byId.has(id)&&!sent.has(JSON.stringify([row.student,service,compact(byId.get(id).email)])))preview.pending++;
+      log("preview",preview);
+      const pilot=people.find(x=>x.mail)?.service||people[0]?.service||"";
+      tx(()=>{
+        run("UPDATE professor_targets SET enabled=0 WHERE enabled<>0");
+        run("UPDATE direct_control SET ready=1,pilot=? WHERE id=1",pilot);
+        run("INSERT INTO audit(actor,at,action,detail) VALUES('system',?,'mail-direct-start',?)",Date.now(),JSON.stringify(preview));
+      });
     }
-    return {
-      snippets: {
-        out: [...new Set(out.filter(Boolean))].slice(0, 2),
-        signature: [...new Set(signed.filter(Boolean))].slice(-2),
-      },
-      replies,
-    };
+    prepared=true;
   }
-
-  // Reuse the exporter's own fingerprint and eligibility rules. No raw mail.
   function inspect(){
-    const result=[];
-    for(const c of all(`SELECT c.* FROM contacts c JOIN professor_targets t USING(service,student)
-      WHERE t.enabled=1 AND EXISTS(SELECT 1 FROM links l JOIN messages m ON m.id=l.msg
-        WHERE l.contact=c.id AND m.kind='sent' AND m.service=c.service)`)){
-      const t=getTarget(c.service), rows=source(c);
-      if(!rows.some(r=>r.kind==="sent")||rows.some(r=>testSubject.test(r.subject)))continue;
-      const fp=signature(c,rows), p=profile(c.id);
-      const same=p?.fingerprint===fp;
-      const email=one("SELECT stamp,issue FROM professor_email_exports WHERE contact=?",c.id);
-      if(t.test)t.liveBinding=!!email;
-      result.push({id:c.id,student:c.student,service:c.service,fp,enabled:rows.every(r=>r.enabled),
-        ready:!automatic(t)||rows.every(r=>r.last&&!r.failedAt),
-        identified:same&&!!p.fields,processed:p?.processed,
-        exported:same&&p.exported===fp,issue:same?p.issue:null,retry:p?.retry,
-        emailDue:needsEmail(t,c),emailIssue:email?.stamp===emailStamp(t,c)?email.issue:null});
+    return all("SELECT j.*,c.student,c.service,c.id FROM direct_jobs j JOIN contacts c ON c.id=j.contact");
+  }
+  async function reconcile(){
+    const jobs=inspect(),known=new Set(jobs.map(j=>j.id));
+    const ids=all("SELECT DISTINCT l.contact FROM links l JOIN messages m ON m.id=l.msg WHERE ((m.id>? AND m.at>=?) OR m.id IN (SELECT msg FROM direct_legacy)) AND m.partial=0 AND m.kind IN ('sent','reply','bounce')",cutoff.last_id,cutoff.since);
+    const actual=new Map(),seen=new Set();
+    const persisted=(await db.prepare(`SELECT id,data FROM professor_people WHERE data LIKE '%"mailEvents":%'`).all()).results;
+    for(const row of persisted){
+      const p=JSON.parse(row.data);
+      if(p.merged)continue;
+      for(const e of p.mailEvents||[]){
+        if(seen.has(e.key))throw Error("duplicate");
+        seen.add(e.key);
+        if(!actual.has(e.contact))actual.set(e.contact,[]);
+        actual.get(e.contact).push({...e,professor:p.id});
+      }
     }
-    return result;
-  }
-
-  async function processOne(t, c, rows, getHeaders, retry=false) {
-    let fp = signature(c, rows);
-    let cache = profile(c.id);
-    if (!retry && cache?.exported === fp && cache.fingerprint === fp && !cache.issue && !needsEmail(t,c)) return;
-    if (!retry && cache?.retry > Date.now() && cache.fingerprint === fp) return;
-    const test = rows.some((r) => testSubject.test(r.subject));
-    if (test && !t.test) return;
-    check(!test || rows.every((r) => testSubject.test(r.subject)), "测试与正式邮件混合，请核对");
-    if (!rows.every((m) => m.enabled) || !rows.some((m) => m.kind === "sent")) return;
-    if (cache?.fingerprint === fp && cache.fields && !drive.account) return;
-    const emailOnly = cache?.exported === fp && cache?.fingerprint === fp && !!cache?.fields;
-    const { snippets, replies } = emailOnly ? { replies: [] } : await collect(c, rows);
-    if (!same(t, c, fp)) return;
-    let fields;
-    if (cache?.fingerprint !== fp || !cache.fields) {
-      check(snippets.out.length || snippets.signature.length, "教授信息不足，请核对发件");
-      const p = await ai(snippets, credential.key);
-      if (!same(t, c, fp)) return;
-      check(p.name && compact(p.name) === compact(c.name), "教授姓名待核实");
-      check(!p.school || !c.school || compact(c.school) === compact(p.school), "教授学校待核实");
-      check(!p.faculty || !c.faculty || compact(c.faculty) === compact(p.faculty), "教授所属学院待核实");
-      check(!p.lab || !c.lab || c.lab === p.lab, "教授官网待核实");
-      check(p.school || c.school, "教授学校缺失");
-      fields = { major: p.major || "", title: p.title || "", labName: p.labName || "" };
-      tx(() => {
-        if (!c.manual) store.contact(c.student, c.service, c.address, p);
-        c = contact(c.id);
-        fp = signature(c, rows);
-        run(
-          "INSERT INTO professor_profiles(contact,fingerprint,fields,processed) VALUES(?,?,?,?) " +
-            "ON CONFLICT(contact) DO UPDATE SET fingerprint=excluded.fingerprint,fields=excluded.fields,processed=excluded.processed,issue=NULL,retry=0",
-          c.id,
-          fp,
-          JSON.stringify(fields),
-          Date.now(),
-        );
-        run(
-          "INSERT INTO audit(actor,at,action,detail) VALUES('system',?,'professor-ai',?)",
-          Date.now(),
-          JSON.stringify({ contact: c.id, model }),
-        );
-      });
-    } else fields = JSON.parse(cache.fields);
-    if (!drive.account || !same(t, c, fp)) return;
-    const headers = await getHeaders();
-    const includeEmail = !test && permitsEmail(t);
-    if (emailOnly && !includeEmail) return;
-    const active = async () => (await validate(t)) === t.title &&
-      (!includeEmail || !t.test || await liveBinding(t)) && same(t, c, fp) &&
-      (!includeEmail || (permitsEmail(t) && (!autoEmail || source(c).every(r => r.last != null && !r.failedAt))));
-    if (!(await active())) return;
-    const proof=one("SELECT blank FROM professor_confirmations WHERE service=? AND student=? AND file=?",t.service,t.student,t.file);
-    t.confirmed=!!proof;
-    t.allowBlankTitle=!!proof?.blank;
-    const result = await send(
-      t,
-      {
-        ...fields,
-        school: c.school,
-        faculty: c.faculty,
-        lab: c.lab,
-        name: c.name,
-        email: includeEmail ? c.address : undefined,
-        emailOnly,
-        test,
-        replies,
-        previousReply: cache?.reply_hash,
-        trackVersion:store.monitor?.enabled&&!test,
-      },
-      headers,
-      active,
-    );
-    if (!same(t, c, fp)) return;
-    tx(() => {
-      if (includeEmail)
-        run("INSERT INTO professor_email_exports(contact,stamp,issue) VALUES(?,?,?) ON CONFLICT(contact) DO UPDATE SET stamp=excluded.stamp,issue=excluded.issue",
-          c.id,emailStamp(t,c),result.emailIssue || null);
-      if(!proof)run("INSERT OR IGNORE INTO professor_confirmations(service,student,file,blank,approved) VALUES(?,?,?,0,?)",t.service,t.student,t.file,Date.now());
-      run(
-        "UPDATE professor_profiles SET exported=?,reply_hash=?,row_number=?,issue=NULL,retry=0 WHERE contact=?",
-        fp,
-        emailOnly ? cache.reply_hash : result.hash,
-        result.row,
-        c.id,
-      );
-      run(
-        "INSERT INTO audit(actor,at,action,detail) VALUES('system',?,'professor-excel',?)",
-        Date.now(),
-        JSON.stringify({ contact: c.id, row: result.row, emailIssue: result.emailIssue }),
-      );
-    });
-    if(!test&&store.monitor?.enabled){
-      const at=Date.now();
-      store.monitor.record("write:"+c.id,{at,book:bookId(t.file),fp,row:result.row,version:result.version||null,
-        changed:!!result.changed,email:includeEmail&&!result.emailIssue,
-        reply:rows.some(r=>r.kind==="reply"),success:result.emailIssue?null:at,
-        rounds:0,batch:null,matched:null,missing:false,importedVersion:null});
+    let missing=0;
+    for(const id of new Set([...ids.map(x=>x.contact),...actual.keys()])){
+      if(known.has(id))continue;
+      const c=contact(id);
+      if(!c||(!item(c).events.length&&!actual.has(id)))continue;
+      missing+=run("INSERT OR IGNORE INTO direct_jobs(contact,rev,since,state,issue) VALUES(?,1,?,'queued','missing')",id,Date.now()).changes;
     }
+    for(const j of jobs){
+      if(j.state!=="done")continue;
+      const c=item(contact(j.id)),found=actual.get(j.id)||[];
+      if(found.length!==c.events.length||c.events.some(e=>!found.some(x=>x.key===e.key&&x.kind===e.kind&&x.student===e.student&&x.service===e.service&&x.msg===e.msg))){
+        missing+=run("UPDATE direct_jobs SET state='queued',since=?,rev=rev+1,issue='missing' WHERE contact=? AND rev=?",Date.now(),j.id,j.rev).changes;
+      }else if(found.length&&found.some(x=>x.professor!==j.professor)){
+        const prior=(await db.prepare("SELECT data FROM professor_people WHERE id=?").bind(j.professor).first());
+        if(!prior||found.some(x=>x.professor!==JSON.parse(prior.data).merged))throw Error("misbound");
+        run("UPDATE direct_jobs SET professor=? WHERE contact=? AND rev=?",found[0].professor,j.id,j.rev);
+      }
+    }
+    lastAudit=Date.now();
+    store.monitor?.record("direct:check",{at:lastAudit,missing,events:seen.size});
+    log("reconcile",{missing,events:seen.size,jobs:jobs.length});
+    return missing;
   }
-  let lastSummary;
-  function reportEmail(stats) {
-    if (!autoEmail || adapters.manual) return;
-    const summary = JSON.stringify({
-      automatic: true, drive: !!drive.account, extraction: !!credential.key,
-      ...stats,
-      ...one("SELECT count(*) AS enabled, count(*) FILTER(WHERE test=1) AS allowsTests " +
-        "FROM professor_targets WHERE enabled=1"),
-      ...one("SELECT count(*) AS confirmed, count(*) FILTER(WHERE EXISTS (" +
-        "SELECT 1 FROM boxes b WHERE b.student=t.student AND b.enabled=1 AND b.last IS NOT NULL AND b.failedAt IS NULL" +
-        ")) AS mailboxReady FROM professor_targets t JOIN professor_confirmations p USING(service,student,file) " +
-        "WHERE t.enabled=1"),
-      ...one("SELECT count(*) FILTER(WHERE e.issue IS NULL) AS verified, count(*) FILTER(WHERE e.issue IS NOT NULL) AS conflicts " +
-        "FROM professor_email_exports e JOIN contacts c ON c.id=e.contact JOIN professor_targets t " +
-        "ON t.student=c.student AND t.service=c.service WHERE t.enabled=1"),
-    });
-    if (summary !== lastSummary) console.info("professor-email", summary);
-    lastSummary = summary;
-  }
-  async function scan(only) {
-    if (closed || running || !credential.key) return;
-    running = true;
-    let attempted=false;
-    if(!only)store.monitor?.pulse("excel","start");
-    let headers;
-    const getHeaders = () => (headers ??= auth(drive.account));
-    const stats = { readyInBatch: 0, officialContacts: 0, excludedTests: 0 };
-    try {
-      // A pre-enabled workbook without a mailbox must not consume a worker slot.
-      const eligible = `FROM professor_targets t LEFT JOIN drive_holds h ON h.service=t.service
-        WHERE t.enabled=1 AND EXISTS (SELECT 1 FROM boxes b WHERE b.student=t.student
-          AND b.enabled=1 AND (h.service IS NULL OR (b.last IS NOT NULL AND b.failedAt IS NULL)))`;
-      const queue=only?all("SELECT t.*,h.service AS pending "+eligible+" AND t.service=? AND t.student=? AND h.service IS NULL",only.service,only.student):
-        all("SELECT t.*,h.service AS pending " + eligible + " ORDER BY t.checked,t.service LIMIT 30");
-      for (const t of queue) {
-        if(only&&bookId(t.file)!==only.book)continue;
-        if(!only)store.monitor?.pulse("excel","progress");
-        if (closed) return;
-        let issue = null;
-        try {
-          t.title = await validate(t);
-          check(t.title, "申请服务无效，已停止处理");
-          if (closed) return;
-          if (t.pending) {
-            const active = () => !closed && !!one("SELECT 1 " + eligible +
-              " AND t.service=? AND t.student=? AND t.file=?", t.service, t.student, t.file);
-            if (!active()) continue;
-            await matches.activate(t, active);
-            if (!active() || one("SELECT 1 FROM drive_holds WHERE service=?", t.service)) continue;
-          }
-          if (autoEmail && t.test) t.liveBinding = await liveBinding(t);
-          if (automatic(t)) stats.readyInBatch++;
-          const people = all(
-            "SELECT c.* FROM contacts c WHERE c.student=? AND c.service=? AND EXISTS " +
-              "(SELECT 1 FROM links l JOIN messages m ON m.id=l.msg WHERE l.contact=c.id AND m.kind='sent' AND m.service=c.service)",
-            t.student,
-            t.service,
-          );
-          let count = 0;
-          for (const c of people) {
-            if(only&&c.id!==only.contact)continue;
-            if (closed) return;
-            const rows = source(c);
-            const testing = rows.some(r => testSubject.test(r.subject));
-            if(only&&testing)continue;
-            if (testing) stats.excludedTests++;
-            else if (automatic(t) && rows.some(r => r.kind === "sent")) stats.officialContacts++;
-            const old = profile(c.id);
-            const fp = signature(c, rows);
-            if (
-              !only && old?.fingerprint === fp &&
-              (old.retry > Date.now() || (old.exported === fp && (testing || !needsEmail(t,c))) || (old.fields && !drive.account))
-            )
-              continue;
-            if (!rows.every((m) => m.enabled) || (!t.test && rows.some((r) => testSubject.test(r.subject))))
-              continue;
-            if (++count > 6) break;
-            try {
-              check(
-                !people.some(
-                  (p) =>
-                    p.id !== c.id &&
-                    compact(p.name) === compact(c.name) &&
-                    compact(p.school) === compact(c.school),
-                ),
-                "教授同名，请核实邮箱",
-              );
-              attempted=true;
-              await processOne(t, c, rows, getHeaders,!!only);
-            } catch (e) {
-              if (closed) return;
-              const now = profile(c.id);
-              if (!contact(c.id)) continue;
-              const next = signature(contact(c.id), source(c));
-              if (next !== fp && now?.fingerprint !== next) continue;
-              run(
-                "INSERT INTO professor_profiles(contact,fingerprint,issue,retry) VALUES(?,?,?,?) " +
-                  "ON CONFLICT(contact) DO UPDATE SET fields=CASE WHEN fingerprint=excluded.fingerprint THEN fields END,fingerprint=excluded.fingerprint,issue=excluded.issue,retry=excluded.retry",
-                c.id,
-                next,
-                safeIssue(e),
-                Date.now() + (String(e.message).startsWith("教授") ? 86400000 : 600000),
-              );
-            }
-          }
-        } catch (e) {
-          issue = safeIssue(e);
+  async function scan(only){
+    if(closed||running||!db)return false;
+    running=true;
+    let batch=[];
+    const pulse=(step)=>store.monitor?.pulse("extract",step);
+    pulse("start");
+    try{
+      await prepare();
+      const cfg=control();
+      if(!flags.direct||env.MAIL_DIRECT==="0"||cfg.stopped){pulse("success");return false}
+      if(!lastAudit||Date.now()-lastAudit>=3600000)await reconcile();
+      const pilot=env.RAILWAY_ENVIRONMENT_ID&&!cfg.expanded;
+      const eligible=j=>!pilot||j.service===cfg.pilot;
+      const queue=inspect().filter(j=>eligible(j)&&(only?j.id===only.contact&&j.service===only.service&&j.student===only.student:
+        !["done","review"].includes(j.state)&&!(j.retry>Date.now()))).sort((a,b)=>a.since-b.since);
+      for(const j of queue.slice(0,20)){
+        if(closed)return false;
+        const c=item(contact(j.id));
+        if(!c.events.length&&!j.professor&&!j.proof&&!j.extracted&&!j.fp&&!j.issue){run("DELETE FROM direct_jobs WHERE contact=? AND rev=?",j.id,j.rev);continue;}
+        c.rev=j.rev;
+        if(c.rows.length&&(!await validate(c)||!c.rows.some(r=>r.enabled))){
+          run("UPDATE direct_jobs SET state='review',issue='服务或邮箱已暂停' WHERE contact=? AND rev=?",j.id,j.rev);
+          continue;
         }
-        if (!closed)
-          run("UPDATE professor_targets SET issue=?,checked=? WHERE enabled=1 AND service=? AND student=? AND file=?",
-            issue, Date.now(), t.service, t.student, t.file);
+        pulse("progress");
+        try{
+          await extract(c);
+          if(closed)return false;
+          if(run("UPDATE direct_jobs SET state='write',fp=?,fields=?,extracted=coalesce(extracted,?),issue=NULL,retry=0 WHERE contact=? AND rev=?",c.fp,JSON.stringify(c.fields),Date.now(),j.id,j.rev).changes)batch.push(c);
+        }catch{
+          if(!closed)run("UPDATE direct_jobs SET state='ai',issue='提取延迟',retry=? WHERE contact=? AND rev=?",Date.now()+120000,j.id,j.rev);
+        }
       }
-      if(only)return attempted;
-      reportEmail(stats);
-      store.monitor?.pulse("excel","success");
-    } catch {
-      if(!only)store.monitor?.pulse("excel","failed");
-      if (!closed) console.warn("Professor synchronization unavailable");
-    } finally {
-      running = false;
-    }
-  }
-  function settings(student, ids) {
-    const box = one("SELECT MAX(enabled) AS active, COUNT(*) AS total FROM boxes WHERE student=?", student);
-    return all("SELECT * FROM professor_targets WHERE student=?", student)
-      .filter((t) => ids.includes(t.service))
-      .map((t) => {
-        const totals = one(
-          "SELECT COUNT(p.fields) AS extracted, COUNT(CASE WHEN p.exported=p.fingerprint THEN 1 END) AS written, MAX(coalesce(p.issue,(SELECT e.issue FROM professor_email_exports e WHERE e.contact=c.id))) AS issue " +
-            "FROM professor_profiles p JOIN contacts c ON c.id=p.contact WHERE c.student=? AND c.service=? " +
-            "AND EXISTS (SELECT 1 FROM links l JOIN messages m ON m.id=l.msg WHERE l.contact=c.id AND m.kind='sent')",
-          student,
-          t.service,
-        );
-        const pending = !!one("SELECT 1 FROM drive_holds WHERE service=? AND file=?",t.service,t.file);
-        const driveOnly = pending && !t.enabled;
-        return {
-          service: t.service,
-          enabled: !!t.enabled,
-          file: t.file,
-          checked: t.checked,
-          driveOnly,
-          confirmed: !!one("SELECT 1 FROM professor_confirmations WHERE service=? AND student=? AND file=?",t.service,t.student,t.file),
-          extracted: totals.extracted,
-          written: totals.written,
-          status: !t.enabled
-            ? driveOnly ? "仅绑定工作簿" : "已暂停"
-            : !box.active
-              ? box.total ? "自动写入已开启，邮箱已暂停" : "自动写入已开启，等待绑定邮箱"
-            : !credential.key
-              ? "等待 OpenAI 授权"
-              : t.issue ||
-                totals.issue ||
-                (!drive.account ? "等待 Google Drive 授权" : pending ? "自动写入已开启，等待邮箱同步和原表复核" : !t.checked ? "等待处理" : "已启用"),
+      if(batch.length){
+        const valid=async()=>{
+          if(closed||env.MAIL_DIRECT==="0"||control().stopped)return false;
+          for(const c of batch)if(c.events.length&&!await validate(c))return false;
+          return !closed&&batch.every(c=>job(c.id)?.rev===c.rev&&item(contact(c.id)).fp===c.fp);
         };
-      });
-  }
-  function details(c) {
-    const p = profile(c.id);
-    if (!p || p.fingerprint !== signature(c, source(c))) return {};
-    return {
-      info: p.fields ? JSON.parse(p.fields) : undefined,
-      excelRow: p.exported === p.fingerprint ? p.row_number : null,
-      profileIssue: p.issue || one("SELECT issue FROM professor_email_exports WHERE contact=?",c.id)?.issue,
-    };
-  }
-  function configure(student, service, action, url) {
-    const t = getTarget(service);
-    if (action === "bind") {
-      check(!t, "申请服务已绑定");
-      const id = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]{20,120})\/edit(?:[?#].*)?$/.exec(
-        url,
-      )?.[1];
-      check(id, "Excel 链接无效");
-      check(!one("SELECT 1 FROM professor_targets WHERE file=?", id), "Excel 已绑定其他申请服务");
-      throw new Error("Excel 绑定前请先检查文件并确认归属");
-    } else {
-      check(t?.student === student && ["pause", "resume", "retry"].includes(action), "申请服务绑定无效");
-      if (action === "retry") check(t.enabled, "Excel 写入已暂停，请先恢复");
-      else tx(() => {
-        run("UPDATE drive_holds SET optout=? WHERE service=? AND student=? AND file=?",
-          +(action === "pause"), service, student, t.file);
-        run("UPDATE professor_targets SET enabled=? WHERE service=?", +(action === "resume"), service);
-      });
-      if (action === "retry") {
-        run("DELETE FROM professor_email_exports WHERE issue IS NOT NULL AND contact IN (SELECT id FROM contacts WHERE service=? AND student=?)",service,student);
-        run(
-          "UPDATE professor_profiles SET retry=0 WHERE contact IN (SELECT id FROM contacts WHERE service=? AND student=?)",
-          service,
-          student,
-        );
+        await publish(db,batch,valid,adapters.afterCommit);
+        tx(()=>{
+          for(const c of batch){
+            const r=c.result;
+            run("INSERT INTO audit(actor,at,action,detail) VALUES('system',?,'mail-direct-result',?)",Date.now(),
+              JSON.stringify({contact:c.id,rev:c.rev,professor:r.id,review:r.issue,conflicts:r.conflicts,events:c.events.map(e=>e.msg)}));
+            run("UPDATE direct_jobs SET state=?,done=?,issue=?,professor=?,proof=?,retry=0 WHERE contact=? AND rev=?",
+              r.issue?"review":"done",Date.now(),r.issue||(r.conflicts?.length?"已保留原值，字段待核对":null),r.id||null,
+              digest(c.events),c.id,c.rev);
+          }
+        });
+        log("readback",{jobs:batch.length,review:batch.filter(c=>c.result.issue).length,linked:batch.filter(c=>c.result.id).length});
       }
-    }
-    if (action !== "pause") void scan();
+      if(pilot&&store.directoryVerified>=cutoff.since&&!inspect().some(j=>eligible(j)&&!["done","review"].includes(j.state))){
+        if(!await reconcile()){
+          run("UPDATE direct_control SET expanded=? WHERE id=1",Date.now());
+          log("expanded",{since:cfg.since,directory:store.directoryVerified,at:Date.now(),excel:false,ai:flags.ai,
+            activeWrites:one("SELECT count(*) n FROM professor_targets WHERE enabled=1").n,
+            queued:inspect().filter(j=>!["done","review"].includes(j.state)).length});
+        }
+      }
+      pulse("success");
+      return !!batch.length;
+    }catch(e){
+      if(closed)return false;
+      const reason=["stale","duplicate","misbound","readback","space"].includes(e.message)?e.message:prepared?"database":"preflight";
+      if(reason==="duplicate"||reason==="misbound"){
+        run("UPDATE direct_control SET stopped=? WHERE id=1",reason);
+        store.monitor?.record("direct:check",{at:Date.now(),missing:1,duplicate:true});
+      }
+      if(reason!=="stale")for(const c of batch)run("UPDATE direct_jobs SET state='write',issue=?,retry=? WHERE contact=? AND rev=?",reason,Date.now()+60000,c.id,c.rev);
+      log("deferred",{reason,jobs:batch.length});
+      pulse("failed");
+      return false;
+    }finally{running=false}
   }
-  if (!adapters.manual && credential.key) {
-    timer = setInterval(scan, 120000);
-    timer.unref();
+  const details=c=>{
+    const j=job(c.id),p=one("SELECT fields FROM professor_profiles WHERE contact=?",c.id);
+    return {info:JSON.parse(j?.fields||p?.fields||"null")||undefined,profileIssue:j?.issue,
+      directState:j?.state==="done"?"已入库":j?.state==="review"?"待核对":j?.state==="write"?"待入库":j?"待提取":""};
+  };
+  const settings=(student,ids)=>ids.map(service=>{
+    const list=inspect().filter(j=>j.student===student&&j.service===service);
+    return {service,enabled:flags.direct,extracted:list.filter(j=>j.extracted).length,written:list.filter(j=>j.state==="done"&&j.professor).length,
+      review:list.filter(j=>j.state==="review"||j.state==="done"&&j.issue).length,
+      status:!flags.direct||control().stopped?"已暂停":!prepared?"准备中":!credential.key?"等待 AI 授权":"邮件直连"};
+  });
+  if(!adapters.manual&&db){
+    timer=setInterval(scan,60000);timer.unref();
+    store.onDirectoryVerified=()=>void scan();
     void scan();
   }
-  if (!adapters.manual && !credential.key && autoEmail)
-    console.warn("professor-email", JSON.stringify({ automatic: true, extraction: false }));
-  return {
-    scan, inspect, flags:{ai:!!credential.key,drive:!!drive.account,email:autoEmail},
-    matches,
-    configure,
-    settings,
-    details,
-    publicKey: drive.publicKey || credential.publicKey,
-    close() {
-      closed = true;
-      matches.close();
-      clearInterval(timer);
-    },
-  };
+  return {scan,inspect,flags,matches,settings,details,reconcile,publicKey:drive.publicKey||credential.publicKey,
+    close(){closed=true;matches.close();clearInterval(timer);store.onDirectoryVerified=undefined}};
 }

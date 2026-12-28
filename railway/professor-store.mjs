@@ -137,11 +137,16 @@ export function merge(state, id, from) {
   const p = state.people.get(id),
     other = state.people.get(from);
   requireValue(p && other && id !== from && !p.merged && !other.merged, "请选择两份有效档案");
-  state.people.set(from, { ...other, merged: id });
+  const { mailEvents: transferred, ...archived } = other;
+  state.people.set(from, { ...archived, merged: id });
   const edits = { ...other.edits, ...p.edits };
   const prior = [p.edits?.status, other.edits?.status];
   edits.status = prior.includes("停止联系") ? "停止联系" : "待核实";
-  state.people.set(id, { ...p, ...(!p.manual && other.manual ? {manual:other.manual} : {}), edits, verified: false });
+  state.people.set(id, { ...p,
+    ...(!p.mailIdentity&&other.mailIdentity&&{mailIdentity:other.mailIdentity}),
+    ...(other.mailFields && {mailFields:{...other.mailFields,...p.mailFields}}),
+    ...(transferred && {mailEvents:[...new Map([...(p.mailEvents||[]),...transferred].map(e=>[e.key,e])).values()]}),
+    ...(!p.manual && other.manual ? {manual:other.manual} : {}), edits, verified: false });
   for (const [key, s] of state.sources)
     if (s.professor === from) state.sources.set(key, { ...s, professor: id });
   for (const [key, c] of state.choices)

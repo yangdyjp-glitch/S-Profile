@@ -215,7 +215,7 @@ try {
   assert.equal(checks, 0);
   const live = await api.scan.start("import", "a", preview.id);
   assert(!live.error, live.error);
-  assert.equal(checks, 1);
+  assert.equal(checks, 0, "目录刷新不得读取个人工作簿");
   const now = await snapshot(db);
   assert.equal(now.people.size, 2);
   assert.equal(now.sources.size, 3);

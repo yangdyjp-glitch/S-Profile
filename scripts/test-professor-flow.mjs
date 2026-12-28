@@ -2,176 +2,113 @@ import assert from "node:assert/strict";
 import { mkdtempDisposable } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import ExcelJS from "exceljs";
 import { openStorage } from "../railway/storage.mjs";
 import { mailStore } from "../railway/mail-store.mjs";
-import { holdBook } from "../railway/drive-auto.mjs";
 import { professorSync } from "../railway/professor-sync.mjs";
-import { archiveBook } from "../railway/archive-book.mjs";
-import { writeContact } from "../railway/professor-drive.mjs";
-import { patchBook } from "../railway/professor-sheet.mjs";
-import { parseProgressBook } from "../railway/professor-records.mjs";
 import { syncMonitor } from "../railway/sync-monitor.mjs";
-import { scanner } from "../railway/professor-scan.mjs";
-import { snapshot, directory } from "../railway/professor-store.mjs";
-
-const temp = await mkdtempDisposable(join(tmpdir(), "professor-flow-"));
-const storage = await openStorage(temp.path);
-const db = storage.DB, store = mailStore(":memory:", Buffer.alloc(32));
-const env = { PROFESSOR_DRIVE_ROOTS: "root0000000000000000001", PROFESSOR_IMPORT: "1",
-  PROFESSOR_SYNC: "1", PROFESSOR_EMAIL_AUTO: "1", MAIL_GOOGLE_SERVICE_ACCOUNT: "fake", OPENAI_API_KEY: "fake" };
-const applicant = { student: "s", service: "sv", name: "模拟", mail: true };
-const box = { id: 1, student: "s", address: "student@example.invalid", preferred: "sv", created: 0 };
-const identity = { name: "佐藤 花子", school: "例示大学", faculty: "工学研究科" };
-const email = "faculty@example.invalid";
-let bytes = await archiveBook({name: applicant.name}), puts = 0, reads = 0;
-const file = {id: "file0000000000000000001", name: "模拟 进学部工作进程表.xlsx", version: "1"};
-const drive = async (url, opts) => {
-  if (opts.method === "PUT") {
-    assert.equal(opts.headers["If-Match"], '"' + file.version + '"');
-    puts++;
-    bytes = opts.body;
-    file.version = String(+file.version + 1);
-    return Response.json({id:file.id});
-  }
-  if (url.includes("alt=media")) return new Response(bytes);
-  return Response.json({id:file.id, title:file.name, version:file.version, etag:'"' + file.version + '"',
-    editable:true, fileSize:bytes.length, mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
-};
-const adapters = {manual:true, auth:async()=>({}), roster:async()=>[applicant], inspect:async()=>({editable:true}),
-  ai:async()=>identity, write:(target,item,h,active)=>writeContact(target,item,h,active,drive)};
-const watch=store.monitor=syncMonitor(":memory:",{SYNC_MONITOR_ENABLED:"1"});
-const mail = professorSync(store, async()=>file.name, env, adapters);
-const readOnly = {manual:true, account:"fake", auth:async(_,http,ro)=>{assert(ro);return {};},
-  list:async()=>[{...file}], read:async()=>{reads++;return bytes;}};
-const scan = scanner(db, store, env, readOnly);
-const watchData=async()=>({store,people:[applicant],approved:true,hourly:true,configured:true,roots:[env.PROFESSOR_DRIVE_ROOTS],inspect:mail.inspect,flags:mail.flags});
-await watch.start({load:watchData});
-const evidence=async stage=>{
-  await watch.tick();
-  return watch.report("admin").checks.find(c=>c.stage===stage);
-};
-async function tick(extra={}) {
-  const scheduled = scanner(db, store, {...env,...extra}, {...readOnly, manual:false});
-  await scheduled.ready;
-  assert(scheduled.hourly);
-  scheduled.close();
-  return scheduled.latest();
+import { assemble } from "../railway/catalog-sync.mjs";
+import { snapshot, directory, change, merge } from "../railway/professor-store.mjs";
+import { matcher } from "../railway/direct-store.mjs";
+import { directCheckpoint } from "../railway/direct-checkpoint.mjs";
+const temp=await mkdtempDisposable(join(tmpdir(),"mail-direct-"));
+const storage=await openStorage(temp.path),db=storage.DB;
+const store=mailStore(join(temp.path,"application-mail.sqlite"),Buffer.alloc(32));
+const env={SYNC_MONITOR_ENABLED:"1",MAIL_DIRECT:"1",RAILWAY_ENVIRONMENT_ID:"test"};
+const monitor=store.monitor=syncMonitor(join(temp.path,"sync-monitor.sqlite"),env);
+const boxes=[1,2].map(i=>({student:"s"+i,id:i,preferred:"sv"+i,address:"sample@"+(i===1?"163":"126")+".com",created:0}));
+const identity={name:"佐藤 花子",school:"例示大学",faculty:"工学研究科"};
+const email="faculty@example.org";
+let ai=0,writes=0,crash=false,fail=false;
+const adapters={manual:true,db,directory:temp.path,roster:async()=>boxes.map(b=>({student:b.student,service:b.preferred,mail:true})),
+  ai:async data=>{ai++;if(fail)throw Error();assert(!JSON.stringify(data).includes("private"));return {...identity,title:"教授"}},
+  write:async()=>{writes++},afterCommit(){if(crash)throw Error("interrupted")}};
+for(const b of boxes)store.run("INSERT INTO boxes(id,address,student,preferred,created) VALUES(?,?,?,?,0)",b.id,b.address,b.student,b.preferred);
+const boot=()=>professorSync(store,async c=>c.service==="sv"+c.student.slice(1),env,adapters);
+async function message(i,id,dir="out",title="admission",extra=[],target=email){
+  const b=boxes[i-1],out=dir==="out";
+  const raw=["From: "+(out?b.address:target),"To: "+(out?target:b.address),"Subject: "+title,
+    "Message-ID: <"+id+"@example.org>",...extra,"Content-Type: text/plain; charset=utf-8","",
+    out?"例示大学大学院 工学研究科\n佐藤 花子 教授\n突然のご連絡をお許しください。private":
+    "ご連絡ありがとうございます。private\n佐藤 花子\n例示大学"].join("\r\n");
+  return store.ingest(b,dir,dir,"1",id,Buffer.from(raw),Date.now(),[b.preferred]);
 }
-async function message(out) {
-  const raw = ["From: " + (out ? box.address : email), "To: " + (out ? email : box.address),
-    "Subject: admission", "Message-ID: <" + (out ? 1 : 2) + "@demo.invalid>",
-    ...(!out ? ["In-Reply-To: <1@demo.invalid>"] : []),
-    "Content-Type: text/plain; charset=utf-8", "",
-    out ? "例示大学大学院 工学研究科\n佐藤 花子 教授\n突然のご連絡をお許しください。"
-        : "ご連絡ありがとうございます。\n佐藤 花子\n例示大学"].join("\r\n");
-  const d = out ? "out" : "in";
-  await store.ingest(box,d,d,"1",out?1:2,Buffer.from(raw),Date.now(),["sv"]);
-}
-try {
-  await db.prepare("INSERT INTO students(id,data,version,updated_at,identity) VALUES('s','{}',1,'','s')").run();
-  await db.prepare("INSERT INTO services(id,student_id,data,version,updated_at) VALUES('sv','s','{}',1,'')").run();
-  holdBook(store, "system", applicant, {file:file.id,issues:[]}, false, "auto", true);
-  assert.equal(await tick(), null);
-  const preview = await scan.start("preview","admin");
-  assert.equal((await scan.start("import","admin",preview.id)).totals.imported,1);
-  await mail.scan();
-  assert.equal(puts,0);
-  store.run("INSERT INTO boxes(id,address,student,preferred,created) VALUES(1,?,'s','sv',0)",box.address);
-  await message(true);
-  await mail.scan();
-  assert.equal(puts,0);
-  store.run("UPDATE boxes SET last=1");
-  await mail.scan();
-  assert.equal(puts,1,JSON.stringify(mail.settings("s",["sv"])));
-  assert.equal((await parseProgressBook(bytes)).records[0].email,email);
-  assert.equal(store.one("SELECT count(*) n FROM professor_email_exports WHERE issue IS NULL").n,1);
-  assert.equal((await tick()).totals.imported,1);
-  assert.equal((await evidence("excel")).version,"2");
-  assert.equal((await evidence("directory")).state,"ok");
-  const first = directory(await snapshot(db),store)[0].profile;
-  assert.equal(first.email,email);
-  assert.equal(first.contacts,1);
-  assert.equal(first.replies,0);
-  await mail.scan();
-  assert.equal(puts,1);
-  const before = reads;
-  assert.equal((await tick()).totals.unchanged,1);
-  assert.equal(reads,before);
-  await scan.start("preview","admin");
-  await message(false);
-  await mail.scan();
-  assert.equal(puts,2);
-  assert.equal((await tick()).totals.imported,1);
-  assert.equal((await evidence("excel")).version,"3");
-  assert.equal((await evidence("directory")).importedVersion,"3");
-  assert.equal((await evidence("directory")).state,"ok");
-  const after = directory(await snapshot(db),store);
-  assert.equal(after.length,1);
-  assert.equal(after[0].profile.id,first.id);
-  assert.equal(after[0].profile.replies,1);
-  const lastId = (await scan.latest()).id;
-  const restarted = await tick({PROFESSOR_DRIVE_ROOTS:"unapproved0000000000000"});
-  assert.equal(restarted.id,lastId);
-  const previous = bytes;
-  bytes = await archiveBook({name:applicant.name});
-  file.version = "4";
-  const empty = await tick();
-  assert.equal(empty.totals.imported,0);
-  assert.match(empty.files[0].error,/全部消失/);
-  assert.equal((await snapshot(db)).files.get(file.id).version,"3");
-  bytes = previous;
-  file.version = "5";
-  assert.equal((await tick()).totals.imported,1);
-  assert.equal((await snapshot(db)).files.get(file.id).issue,"");
-  store.run("DELETE FROM professor_email_exports");
-  store.run("UPDATE boxes SET failedAt=2");
-  await mail.scan();
-  assert.equal(store.one("SELECT COUNT(*) AS n FROM professor_email_exports").n,0);
-  store.run("UPDATE boxes SET failedAt=NULL");
-  store.run("UPDATE professor_targets SET test=1");
-  await mail.scan();
-  assert.equal(store.one("SELECT COUNT(*) AS n FROM professor_email_exports").n,0);
-  const live = (await snapshot(db)).files.get(file.id);
-  adapters.directoryFile = async () => ({...live,student:"other"});
-  await mail.scan();
-  assert.equal(store.one("SELECT COUNT(*) AS n FROM professor_email_exports").n,0);
-  adapters.directoryFile = async () => live;
-  await mail.scan();
-  assert.equal(store.one("SELECT COUNT(*) AS n FROM professor_email_exports").n,1);
-  assert.equal(puts,2);
-  store.run("UPDATE messages SET subject='[TEST] check'");
-  store.run("DELETE FROM professor_email_exports");
-  await mail.scan();
-  assert.equal(store.one("SELECT COUNT(*) AS n FROM professor_email_exports").n,0);
-  assert.equal(puts,2);
-  const w = new ExcelJS.Workbook();
-  await w.xlsx.load(bytes);
-  const s = w.getWorksheet("邮件发送情况");
-  s.getCell("C3").value = null;
-  s.getCell("H3").value = null;
-  s.getCell("F3").value = "人工备注";
-  s.getCell("H2").value = "教授邮件地址";
-  const item = {...identity, email, test:false, emailOnly:true, replies:[{body:"不应写入",time:"new"}]};
-  const patch = await patchBook(Buffer.from(await w.xlsx.writeBuffer()),item);
-  const out = new ExcelJS.Workbook();
-  await out.xlsx.load(patch.output);
-  const result = out.getWorksheet("邮件发送情况");
-  assert.equal(result.getCell("H3").text,email);
-  assert.equal(result.getCell("F3").text,"人工备注");
-  assert.equal(result.getCell("C3").text,"");
-  assert.equal((await parseProgressBook(patch.output)).records[0].email,email);
-  s.getCell("H3").value = "manual@example.invalid";
-  const conflict = await patchBook(Buffer.from(await w.xlsx.writeBuffer()),item);
-  assert(conflict.emailIssue && !conflict.output);
-  s.getCell("D3").value = "另一人";
-  await assert.rejects(patchBook(Buffer.from(await w.xlsx.writeBuffer()), item), /原教授行/);
-  console.log("Confirmed workbook → first sent email → Excel → hourly directory → reply and conflict checks OK.");
-} finally {
-  scan.close();
-  watch.close();
-  mail.close();
-  store.close();
-  await storage.close();
-  await temp.remove();
+const profiles=async()=>directory(await snapshot(db),store).map(x=>x.profile);
+const counts=async expected=>{
+  const [p]=await profiles();
+  assert.equal((await profiles()).length,1);
+  const actual=[p.contacts,p.sentCount||0,p.replyCount||0,p.bounceCount];
+  assert.deepEqual(actual,expected);
+  console.log(new Date().toISOString(),store.all("SELECT contact,rev,state FROM direct_jobs"),actual);
+};
+await message(1,10,"out","[TEST] old");
+let worker=boot();
+try{
+  await worker.scan();
+  assert.equal((await directCheckpoint(temp.path,db)).mail,1);
+  const first=await message(1,11);
+  assert.equal(await message(1,11),null);
+  assert.equal(worker.inspect().length,1);
+  fail=true;await worker.scan();
+  assert.equal(worker.inspect()[0].state,"ai");
+  fail=false;
+  const retry=()=>store.run("UPDATE direct_jobs SET retry=0");
+  retry();crash=true;await worker.scan();
+  assert.equal(worker.inspect()[0].state,"write");
+  await counts([1,1,0,0]);
+  crash=false;retry();worker.close();worker=boot();
+  await worker.scan();await counts([1,1,0,0]);
+  assert.equal(ai,2);
+  const p=(await profiles())[0];
+  assert.equal(p.status,"待核实");
+  assert.equal(p.email,email);
+  await message(1,12);
+  await message(2,13);
+  await message(1,14,"in","Re: admission",["In-Reply-To: <11@example.org>"]);
+  await message(1,15,"in","Automatic reply",["In-Reply-To: <11@example.org>"]);
+  await message(1,16,"in","Delivery failed",["In-Reply-To: <11@example.org>"],"postmaster@example.org");
+  await worker.scan();await counts([1,2,1,1]);
+  store.directoryVerified=Date.now();
+  await worker.scan();
+  assert(store.one("SELECT expanded FROM direct_control").expanded);
+  await worker.scan();await counts([2,3,1,1]);
+  assert.equal(worker.inspect().filter(j=>j.state==="done").length,2);
+  const state=await snapshot(db);
+  assert(!JSON.stringify([...state.people.values()]).match(/private|admission|@163.com/));
+  const check=matcher(state).match;
+  for(const address of ["office@example.org","other@example.org"])
+    assert(check({fields:identity,address,sent:true}).issue);
+  assert(check({fields:{...identity,school:"其他大学"},address:email,sent:true}).issue);
+  await change(db,state,{actor:"admin",action:"review",reason:"fixture"},s=>{
+    s.people.set(p.id,{...s.people.get(p.id),edits:{status:"停止联系",title:"准教授"},verified:true});
+    s.choices.set("sv1",{student:"s1",ids:[p.id]});
+  });
+  const row={...identity,email,catalog:true,file:"f",sheet:"sheet",row:3,hash:"h",version:"2"};
+  const next=assemble(state,[{id:"f",version:"2",title:"directory"}],[row]);
+  assert.equal(next.people.size,1);
+  assert.equal([...next.sources.values()][0].professor,p.id);
+  assert.deepEqual(next.choices.get("sv1").ids,[p.id]);
+  assert.equal(directory(next,store)[0].profile.sentCount,3);
+  env.MAIL_DIRECT="0";
+  store.tx(()=>{store.run("DELETE FROM links WHERE msg=?",first);store.run("UPDATE messages SET kind='other' WHERE id=?",first)});
+  await worker.scan();await counts([2,3,1,1]);
+  env.MAIL_DIRECT="1";
+  await worker.scan();await counts([2,2,1,1]);
+  assert.equal((await profiles())[0].title,"准教授");
+  assert.equal((await profiles())[0].status,"停止联系");
+  store.run("DELETE FROM direct_jobs WHERE contact=1");
+  assert.equal(await worker.reconcile(),1);
+  await worker.scan();await counts([2,2,1,1]);
+  assert.equal(await worker.reconcile(),0);
+  const again=await snapshot(db);
+  await change(db,again,{actor:"admin",action:"merge",reason:"fixture"},s=>{
+    s.people.set("to",{id:"to",manual:{...identity,email}});
+    merge(s,"to",p.id);
+  });
+  await counts([2,2,1,1]);
+  assert.equal(await worker.reconcile(),0);
+  assert.equal(writes,0);
+  assert.equal(store.one("SELECT count(*) n FROM professor_targets").n,0);
+  console.log("Mail direct verified: cutover, two students, replay, review, correction, merge, source refresh, no writes");
+}finally{
+  worker.close();monitor.close();store.close();storage.close();await temp.remove();
 }

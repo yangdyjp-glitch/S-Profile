@@ -6,7 +6,7 @@ import { profilePath } from "../../lib/profile/portal";
 import { serviceIdentity, tokyoDay } from "../../lib/profile/model";
 import { request, useSite, studentPath } from "./ui";
 import { AddContactPlan } from "./school-plans";
-import { DriveEntry, DriveMatches } from "./drive-matches";
+import { DriveEntry } from "./drive-matches";
 import { PendingCount, usePendingCount } from "./professor-queue";
 import "./mail.css";
 
@@ -22,7 +22,7 @@ type Person = {
   firstSent: number;
   lastSent: number;
   info?: { major: string; title: string; labName: string };
-  excelRow?: number;
+  directState?: string;
   profileIssue?: string;
   lastReply: number;
   replies: number;
@@ -67,11 +67,7 @@ type Box = {
   sentFolder: string;
 };
 type SyncTarget = {
-  readonlyAt?: number | null;
-  testRows?: number;
-  confirmed?: boolean;
-  driveOnly?: boolean;
-  service: string; file: string; enabled: boolean; checked: number | null;
+  service: string; review: number;
   status: string; extracted: number; written: number;
 };
 type List = { targets?: SyncTarget[]; ids: string[]; bindableIds: string[]; manager: boolean; contacts: Person[]; rows: Letter[]; boxes: Box[] };
@@ -582,36 +578,14 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
               ))}
               {data.targets && box === undefined && (
                 <section className="mail-block">
-                  <b>教授信息提取与 Excel 同步</b>
+                  <b>教授资料提取与入库</b>
                   {data.targets.map((target) => (
                     <div key={target.service} className="mail-block">
                       <span>{label(target.service)}</span>
-                      <strong>{target.status} · 已提取 {target.extracted} 位 · 已写入过 {target.written} 位</strong>
-                      {target.enabled && !!target.readonlyAt && (
-                        <div role="status" className="mail-warning">
-                          Excel 写入受限。{time(target.readonlyAt)}（日本时间）检查时，服务账号只有查看权限。邮箱同步和提醒不受此权限影响，新增记录暂时无法写回原表。
-                        </div>
-                      )}
-                      {!!target.testRows && <small>上次检查发现 {target.testRows} 条测试行。学生邮件保留实际收发记录，邮件准备看板排除测试行。</small>}
-                      <small>{target.checked ? "上次检查 " + time(target.checked) : "尚未检查"} · 邮件发送情况{target.confirmed && " · 按文件 ID 关联"}</small>
-                      {target.driveOnly && <small>仅关联原表。可提前开启写入，邮箱同步成功且原表通过复核后再提取教授信息并写入。</small>}
-                      <div className="mail-tools">
-                        <a className="btn" target="_blank" rel="noreferrer"
-                          href={"https://docs.google.com/spreadsheets/d/" + target.file + "/edit"}>查看工作簿</a>
-                        <button className="btn" disabled={busy} onClick={() => action("professors", {
-                          action: target.enabled ? "pause" : "resume", service: target.service,
-                        })}>{target.enabled ? "暂停提取与写入" : target.driveOnly ? "启用提取与写入" : "恢复提取与写入"}</button>
-                        {target.enabled && data.boxes.some(b => b.enabled) && <button className="btn" disabled={busy}
-                          onClick={() => action("professors", { action: "retry", service: target.service })}>重新检查</button>}
-                      </div>
+                      <strong>{target.status} · 已提取 {target.extracted} 位 · 已入库 {target.written} 位 · 待核对 {target.review} 位</strong>
                     </div>
                   ))}
-                  {data.ids.some((id) => !data.targets?.some((t) => t.service === id)) && (
-                    <button className="btn" onClick={() => open("Drive 匹配",
-                      <DriveMatches student={student} done={() => { void reload(); changed(); }} />, true)}>
-                      匹配申请服务的 Excel
-                    </button>
-                  )}
+
                 </section>
               )}
               {!data.boxes.length && (box === undefined || !canBind) && (
@@ -657,7 +631,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                       max={tokyoDay(new Date())}
                     />
                   </label>
-                  <small>只读同步收件箱和已发送。历史邮件和原邮箱中已读的来信不提醒。在此查看不会改变原邮箱的已读状态。请核对学生和邮箱，授权后即开始同步。若已开启自动写入，OpenAI 将从导入的历史邮件和新邮件中提取教授信息，系统会将教授资料与回信写入对应 Excel。</small>
+                  <small>只读同步收件箱和已发送。历史邮件和原邮箱中已读的来信不提醒。在此查看不会改变原邮箱的已读状态。确认归属后，系统从正式邮件中提取教授资料并更新教授库。个人工作簿保留历史内容。</small>
                   <div className="mail-tools">
                     <button className="btn primary" disabled={busy}>
                       保存并同步
@@ -704,8 +678,8 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                     {c.address} · {label(c.service)}
                   </small>
                   <small>
-                    {c.info && <>AI 提取 · {[c.info.major, c.info.title, c.info.labName].filter(Boolean).join(" · ") || "教授身份已核对"}
-                      {c.excelRow ? " · Excel 第 " + c.excelRow + " 行" : ""}<br /></>}
+                    {c.directState && <>{c.directState} · </>}
+                    {c.info && <>{[c.info.major, c.info.title, c.info.labName].filter(Boolean).join(" · ")}<br /></>}
                     {c.profileIssue && <>{c.profileIssue}<br /></>}
                     首次 {time(c.firstSent)}　最近发件 {time(c.lastSent)}　最近回信 {time(c.lastReply)}
                   </small>
@@ -805,7 +779,6 @@ function Assignment({
           ? [
               {
                 address,
-                alias: Number(f.get("alias" + i)),
                 name: f.get("name" + i),
                 school: f.get("school" + i),
                 faculty: f.get("faculty" + i),
@@ -863,7 +836,6 @@ function Assignment({
         m.to.map((a, i) => {
           const known = people.find((p) => p.address === a),
             info = known || m.identity;
-          const alias = people.find((p) => linked.includes(p.id) && !m.to.includes(p.address));
           return (
             <div key={service + a} className="mail-person">
               <label>
@@ -874,16 +846,6 @@ function Assignment({
                 />{" "}
                 {a}
               </label>
-              <select aria-label="归并教授" name={"alias" + i} defaultValue={alias?.id || ""}>
-                <option value="">按该地址建档或修订</option>
-                {people
-                  .filter((p) => p.address !== a)
-                  .map((p) => (
-                    <option value={p.id} key={p.id}>
-                      归并至 {p.name} {p.address}
-                    </option>
-                  ))}
-              </select>
               <input placeholder="教授姓名" aria-label="教授姓名" name={"name" + i} defaultValue={info.name} />
               <input placeholder="学校" aria-label="学校" name={"school" + i} defaultValue={info.school} />
               <input placeholder="研究科" aria-label="研究科" name={"faculty" + i} defaultValue={info.faculty} />

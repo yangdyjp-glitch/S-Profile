@@ -12,8 +12,8 @@ const names: Record<string, string> = {
   mail: "邮箱收发",
   identify: "教授识别",
   drive: "Drive 建档与绑定",
-  excel: "Excel 写入",
-  directory: "工作进程表回读",
+  extract:"AI 提取", direct:"教授库写入", reconcile:"联系记录核对",
+  directory:"申请校信息库", excel:"旧写表规则",
   binding: "自动绑定",
   archive: "新生建档",
   backfill: "历史补拉",
@@ -27,7 +27,7 @@ const names: Record<string, string> = {
   unknown: "状态未知",
   closed: "已恢复",
 };
-const stages = ["mail", "identify", "drive", "excel", "directory", "task"];
+const stages = ["mail", "identify", "extract", "direct", "reconcile", "drive", "task"];
 const statuses = ["block", "delay", "review", "closed", "wait", "ok", "off", "skip", "unknown"];
 const clock = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Tokyo",
@@ -258,10 +258,10 @@ export default function SyncMonitor() {
       {heading}
       <div className="sm-meta">
         <span>
-          <Activity size={16} /> {data.notify ? "站内通知已开启" : "静默采集"} · 东京时间 {time(at)}
+          <Activity size={16} /> {data.notify ? "站内通知已开启" : "静默采集"} · 直连规则{(data as {directNotify?:boolean}).directNotify?"通知开启":"静默采集"} · 东京时间 {time(at)}
         </span>
         <span>
-          采集自 {time(data.since)} · {b.services} 份在办服务 · {b.mailboxes} 个邮箱 · {b.workbooks} 份启用写入的表
+          采集自 {time(data.since)} · {b.services} 份在办服务 · {b.mailboxes} 个邮箱 · {b.workbooks} 份关联工作簿
           · {b.approvedRoots} 个批准目录
         </span>
       </div>
@@ -313,7 +313,7 @@ export default function SyncMonitor() {
       {tab === "trial" ? (
         <div className="sm-panel">
           <h3>近 48 小时的等待峰值</h3>
-          <p>邮箱无进展 10 / 30 分钟，识别及写表 15 / 45 分钟。建档、绑定和正式入库按各自实际轮次核对。</p>
+          <p>邮箱无进展 10 / 30 分钟，提取及入库 15 / 45 分钟，每小时核对联系记录。建档、绑定和正式入库按各自实际轮次核对。</p>
           {Object.entries(data.peak).map(([k, q]) => (
             <p key={k}>
               {names[k]} · 最多 {q.count} 项 · 最长 {elapsed(q.longest)}
@@ -445,7 +445,7 @@ export default function SyncMonitor() {
                     )}
                     <p>
                       对象 {c.key}　{c.service && "服务 " + c.service}　{c.book && "工作簿 " + c.book}　
-                      {c.row && "第 " + c.row + " 行"}　{c.version && "版本 " + c.version}　
+
                       {c.importedVersion && "入库版本 " + c.importedVersion}　
                       {c.rounds != null && "已检查 " + c.rounds + " 轮"}
                     </p>
@@ -484,7 +484,7 @@ export default function SyncMonitor() {
                         </p>
                         {i.proof ? (
                           <p>
-                            恢复 {time(i.closed)} · {i.proof.method} · {i.proof.result} · 核实{" "}
+                            {i.proof.method==="规则停用"?"停用":"恢复"} {time(i.closed)} · {i.proof.method} · {i.proof.result} · 核实{" "}
                             {i.proof.scope.length} 项
                           </p>
                         ) : (

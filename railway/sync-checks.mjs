@@ -2,6 +2,8 @@ import { mailAuthFailed } from "../lib/profile/mail-provider.mjs";
 import { compact, digest } from "./professor-ai.mjs";
 
 export const descriptions = {
+  database:["教授库写入或回读异常","核对档案、邮件归属与事件数，按原任务重试"],
+  mismatch:["联系记录不一致","核对遗漏、重复与改判记录，等待下轮复核"],
   auth: ["邮箱授权失败", "更新客户端授权后等待收发检查及补拉完成"],
   storage: ["存储保护", "核查持久卷剩余空间"],
   mail: ["邮箱没有进展", "核查网络、启用状态和上次游标"],
@@ -40,73 +42,10 @@ export function reason(input) {
   return null;
 }
 const min = 60000;
-export const testSubject = /(?:【|\[|^|\s)TEST(?:】|\]|$|\s)|测试邮件|测试专用|测试记录/i;
-function versionAtLeast(a, b) {
-  return !!a && !!b && (a === b || (/^\d+$/.test(a) && /^\d+$/.test(b) && BigInt(a) >= BigInt(b)));
-}
-
-// Called after a committed formal scan. Compare the actual file revision and
-// source, including the identity at that row. A preview never advances a round.
+export const testSubject = /(?:^|[^a-z0-9])test(?:$|[^a-z0-9])|测试|測試|テストメール/i;
 export function checkImport(batch, state, store, read, put) {
-  if (!batch.done || batch.error || !["sync", "import"].includes(batch.mode) || !state) return;
-  const at = batch.finished;
-  const files = new Map(batch.files.map((f) => [f.id, f]));
-  const lookup = new Map();
-  for (const s of state.sources.values())
-    if (!s.removed && s.professor && state.people.has(s.professor)) lookup.set(s.file + "#" + s.row, s);
-  const targets = store.all("SELECT file,student,service FROM professor_targets WHERE enabled=1");
-  for (const t of targets) {
-    const f = files.get(t.file);
-    const code = !f
-      ? "scope"
-      : f.error
-        ? reason(f.error) || "template"
-        : f.student !== t.student || f.service !== t.service
-          ? "drive"
-          : f.editable === false
-            ? "access"
-            : null;
-    put("file:" + t.service, { at, book: bookId(t.file), code, version: f?.version });
-  }
-  for (const c of store.all(`SELECT c.id,c.name,c.address,c.school,c.student,c.service,t.file FROM contacts c
-    JOIN professor_targets t USING(student,service) WHERE t.enabled=1`)) {
-    const k = "write:" + c.id,
-      x = read(k);
-    if (!x.at || x.at > batch.started || x.book !== bookId(c.file) || x.batch === batch.id) continue;
-    const f = files.get(c.file),
-      b = state.files.get(c.file);
-    const valid =
-      f &&
-      !f.error &&
-      (f.imported || f.unchanged) &&
-      b &&
-      !b.issue &&
-      b.version === f.version &&
-      b.service === c.service &&
-      b.student === c.student &&
-      versionAtLeast(b.version, x.version);
-    const s = lookup.get(c.file + "#" + x.row);
-    const match = !!(
-      valid &&
-      s &&
-      s.version === b.version &&
-      s.service === c.service &&
-      s.student === c.student &&
-      compact(s.name) === compact(c.name) &&
-      (!c.school || !s.school || compact(s.school) === compact(c.school)) &&
-      (!x.email || compact(s.email) === compact(c.address)) &&
-      (!x.reply || s.replied)
-    );
-    put(k, {
-      ...x,
-      batch: batch.id,
-      rounds: match ? 0 : (x.rounds || 0) + 1,
-      seen: at,
-      missing: !f,
-      matched: match ? at : null,
-      importedVersion: valid ? b.version : null,
-    });
-  }
+  if (!batch.done || batch.error || !["sync","import"].includes(batch.mode)) return;
+  const at=batch.finished,files=new Map(batch.files.map(f=>[f.id,f]));
   put("inventory", {
     at,
     files: files.size,
@@ -206,10 +145,10 @@ export function collect({ store, people, approved, hourly, configured, roots, in
   const archive = one("SELECT active,checked,issue FROM archive_settings WHERE root=?", root);
   const matching = one("SELECT active FROM drive_schedule WHERE root=?", root);
   const inventory = read("inventory");
-  const enabledTargets = [...targetMap.values()].filter((t) => t.enabled && roster.has(t.service));
+  const enabledTargets = [...targetMap.values()].filter((t) => roster.has(t.service));
   for (const [name, enabled, period] of [
     ["mail", true, 10],
-    ["excel", flags.ai || flags.email, 10],
+    ["extract", flags.direct, 10],
     ["archive", archive?.active, 4],
     ["binding", matching?.active, 130],
     ["directory", hourly, 130],
@@ -233,10 +172,11 @@ export function collect({ store, people, approved, hourly, configured, roots, in
     );
     const late = at - since >= period * min;
     const moving = running && at - job.progress < 5 * min;
-    if (late && !moving) add("task", key, refs, "block", "stopped", { since });
+    if (name==="extract" && job.failed> (job.success||0)) add("task",key,refs,"block","database",{since:job.failed});
+    else if (late && !moving) add("task", key, refs, "block", "stopped", { since });
     else if (running || !job.success || job.failed > job.success)
       add("task", key, refs, "wait", null, { since, slow: late });
-    else add("task", key, refs, "ok", null, { result: "任务已完成" });
+    else add("task", key, refs, "ok", null, { success:job.success,result: "任务已完成" });
   }
   const shared = [jobs.directory, jobs.binding, jobs.archive].some((job) =>
     ["shared", "access"].includes(job.error),
@@ -262,7 +202,7 @@ export function collect({ store, people, approved, hourly, configured, roots, in
     const audit = ready.get(p.service);
     const inspected =
       audit && audit.file === t?.file && audit.at > (available.at || 0) ? JSON.parse(audit.report) : null;
-    const paused = p.phase === "paused" || excluded.has(p.service) || t?.optout;
+    const paused = p.phase === "paused" || excluded.has(p.service);
     if (paused) {
       add("drive", key, refs, "off");
       continue;
@@ -300,18 +240,15 @@ export function collect({ store, people, approved, hourly, configured, roots, in
       const code =
         t.student !== p.student
           ? "drive"
-          : reason(t.issue) ||
-            (inspected
-              ? inspected.editable === false
-                ? "access"
-                : inspected.error
+          : (inspected
+              ? inspected.error
                   ? "template"
                   : null
               : available.code);
       const since = clock(key, refs.book + ":" + Boolean(t.kind) + ":" + Boolean(active.has(p.student)));
-      const wait = t.enabled && t.kind && active.has(p.student);
-      const noProof = !t.approved || wait || (!available.at && !inspected) || Boolean(t.issue);
-      const bad = t.enabled && code;
+      const wait = false;
+      const noProof = !t.approved || wait || (!available.at && !inspected);
+      const bad = code;
       const rounds = read("round:" + key);
       const n = rounds.since !== since ? 0 : (rounds.n || 0) + Number(!!t.checked && t.checked > rounds.at);
       put("round:" + key, { since, n, at: t.checked || 0 });
@@ -319,7 +256,7 @@ export function collect({ store, people, approved, hourly, configured, roots, in
         "drive",
         key,
         refs,
-        bad ? "review" : !t.enabled ? "off" : noProof ? (wait && n >= 2 ? "delay" : "wait") : "ok",
+        bad ? "review" : noProof ? (wait && n >= 2 ? "delay" : "wait") : "ok",
         bad ? code : wait && n >= 2 ? "binding" : null,
         {
           since,
@@ -331,7 +268,7 @@ export function collect({ store, people, approved, hourly, configured, roots, in
     }
   }
   for (const m of all(
-    "SELECT m.id,m.service,m.kind,m.subject,m.box FROM messages m JOIN boxes b ON b.id=m.box WHERE b.enabled=1 AND m.dir='out' AND m.partial=0 AND m.kind IN ('pending','review','other','office','sent')",
+    "SELECT m.id,m.service,m.kind,m.subject,m.box FROM messages m JOIN boxes b ON b.id=m.box WHERE b.enabled=1 AND (m.dir='out' OR m.kind='pending') AND m.partial=0 AND m.kind IN ('pending','review','other','office','sent')",
   )) {
     const student = byBox.get(m.box)?.student;
     if (!active.has(student) || (m.service && !roster.has(m.service)) || testSubject.test(m.subject)) continue;
@@ -352,63 +289,23 @@ export function collect({ store, people, approved, hourly, configured, roots, in
     if (m.kind === "review") add("identify", key, refs, "review", "identity", { since: seen.since || at });
     else timed("identify", key, refs, seen.since || at, "recognition", { parent: mailFault.get(student) });
   }
-  for (const c of inspect()) {
-    const t = targetMap.get(c.service),
-      p = roster.get(c.service);
-    if (!p || !active.has(c.student) || !t?.enabled || c.student !== p.student || p.phase === "paused" || c.test)
-      continue;
-    const refs = { student: c.student, service: c.service, contact: c.id, book: bookId(t.file) };
-    const k = "ai:" + c.id,
-      key = "excel:" + c.id,
-      x = read("write:" + c.id),
-      parent = mailFault.get(c.student);
-    const eligible = !t.kind && c.enabled && flags.ai;
-    const since = clock(k, c.fp + eligible);
-    const code = reason(c.issue);
-    const extra = { since, success: c.processed || null, retryAt: c.retry || null, parent, retry: "contact" };
-    if (!eligible) add("identify", k, refs, flags.ai ? "wait" : "off", null, { parent });
-    else if (c.identified) add("identify", k, refs, "ok", null, { success: c.processed, result: "已识别联系人" });
-    else if (code) add("identify", k, refs, "review", code, extra);
-    else timed("identify", k, refs, since, "recognition", extra);
-    const canWrite = eligible && flags.drive && c.identified && c.ready;
-    const start = clock(key, c.fp + refs.book + canWrite + String(c.emailDue));
-    const same = x.fp === c.fp && x.book === refs.book;
-    const more = {
-      since: start,
-      parent,
-      retry: "contact",
-      retryAt: c.retry || null,
-      success: x.success || null,
-      row: x.row,
-      version: x.version,
-      email: x.email,
-      reply: x.reply,
-    };
-    const error = reason(c.emailIssue) || code;
-    if (!canWrite) add("excel", key, refs, flags.drive ? "wait" : "off", null, { parent });
-    else if (error) add("excel", key, refs, "review", error, more);
-    else if (c.exported && !c.emailDue && same && x.success && x.version)
-      add("excel", key, refs, "ok", null, { ...more, result: x.changed ? "写入后回读一致" : "原有内容一致" });
-    else if (c.exported && !c.emailDue && !same)
-      add("excel", key, refs, "unknown", null, { result: "存量记录缺少版本证据" });
-    else timed("excel", key, refs, start, "excel", more);
-    if (same && x.version && x.success) {
-      const meta = {
-        row: x.row,
-        version: x.version,
-        since: x.at,
-        rounds: x.rounds || 0,
-        success: x.matched,
-        importedVersion: x.importedVersion,
-      };
-      const id = "source:" + c.id;
-      if (!configured || !hourly) add("directory", id, refs, "off");
-      else if (!approved) add("directory", id, refs, "wait", null, meta);
-      else if (x.matched) add("directory", id, refs, "ok", null, { ...meta, result: "工作进程表版本和邮件写入行一致" });
-      else if (x.missing) add("directory", id, refs, "review", "scope", meta);
-      else if (x.rounds >= 2) add("directory", id, refs, "delay", "source", meta);
-      else add("directory", id, refs, "wait", null, meta);
-    }
+  for(const j of inspect()){
+    const refs={student:j.student,service:j.service,contact:j.id};
+    const key="ai:"+j.id,write="direct:"+j.id;
+    const more={retry:"contact",retryAt:j.retry||null,parent:mailFault.get(j.student)};
+    if(!flags.direct){add("direct",write,refs,"off");continue;}
+    if(j.extracted)add("extract",key,refs,"ok",null,{success:j.extracted,result:"资料提取完成"});
+    else if(j.state!=="review")timed("extract",key,refs,j.since,"recognition",more);
+    if(j.state==="review"||j.state==="done"&&j.issue)add("direct",write,refs,"review","identity",more);
+    else if(j.state==="done")add("direct",write,refs,"ok",null,{success:j.done,result:"档案与联系事件回读一致"});
+    else if(j.state==="write"&&j.issue)add("direct",write,refs,"block","database",{...more,since:j.extracted});
+    else if(j.extracted)timed("direct",write,refs,j.extracted,"database",more);
+  }
+  const audit=read("direct:check");
+  if(flags.direct){
+    if(audit.missing||audit.duplicate)add("reconcile","direct:check",{},"block","mismatch",{since:audit.at});
+    else if(at-(audit.at||clock("direct:check","active"))>70*min)add("reconcile","direct:check",{},"delay","stopped");
+    else add("reconcile","direct:check",{},audit.at?"ok":"wait",null,{success:audit.at,result:"正式邮件与联系记录一致"});
   }
   const denied = checks.filter((c) => c.code === "access" || c.code === "shared");
   const common =
@@ -440,7 +337,7 @@ export function collect({ store, people, approved, hourly, configured, roots, in
       archive: !!archive?.active,
       binding: !!matching?.active,
       ai: flags.ai,
-      email: flags.email,
+      email: false, direct:flags.direct,
       hourly,
       inventory: inventory.files,
       otherFiles: inventory.errors || [],

@@ -75,7 +75,7 @@ try {
   assert.deepEqual([...match.people.keys()],[p.id]);
   assert.equal(local.all("SELECT id FROM messages").length,0);
   local.run("INSERT INTO contacts(id,student,service,address) VALUES(1,'S','a',?)",row.email);
-  local.run("INSERT INTO messages(id,dir,service,kind) VALUES(1,'out','a','sent')");
+  local.run("INSERT INTO messages(id,dir,service,kind,recipients) VALUES(1,'out','a','sent',?)",JSON.stringify([row.email]));
   local.run("INSERT INTO links VALUES(1,1)");
   assert.equal((await api(manager,"queue-count")).count,1);
   assert.equal((await api(other,"queue-count",{service:"b"})).count,1);

@@ -140,7 +140,6 @@ export function archiveWorker({
       ensure(
         !closed &&
           !enabled() &&
-          writeDefault() &&
           !one("SELECT 1 FROM professor_targets WHERE file=?", ids.file),
         "请刷新建档状态",
       );
@@ -210,7 +209,6 @@ export function archiveWorker({
     const ready = () => {
       ensure(
         live() &&
-          writeDefault() &&
           !target(t.service) &&
           !one("SELECT 1 FROM drive_excluded WHERE service=?", t.service),
         "已暂停、已有关联或已手动撤销",
@@ -480,7 +478,7 @@ export function archiveWorker({
     const on = input.action === "on";
     let max;
     if (on && !settings()) {
-      ensure(!busy && writeDefault(), "请先开启默认自动写入，或等待当前检查完成");
+      ensure(!busy, "请等待当前检查完成");
       busy = true;
       try {
         max = await activationCheck();
@@ -490,8 +488,8 @@ export function archiveWorker({
     }
     const head = on ? (await query("SELECT COALESCE(MAX(seq),0) AS seq FROM revisions"))[0].seq : 0;
     ensure(
-      !closed && enabled() !== on && (!on || (writeDefault() && Number.isSafeInteger(head))),
-      "请确认默认自动写入已打开并刷新状态",
+      !closed && enabled() !== on && (!on || (Number.isSafeInteger(head))),
+      "请刷新建档状态",
     );
     generation++;
     tx(() => {

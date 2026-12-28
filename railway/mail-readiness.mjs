@@ -219,11 +219,7 @@ export function readiness({ store, roster, account, authorize, adapters }) {
     const targets = new Map(
       all(
         `SELECT t.service,t.student,t.file,t.enabled,p.blank,
-          (coalesce(t.issue,'')<>'' OR EXISTS(
-            SELECT 1 FROM contacts c JOIN professor_profiles pr ON pr.contact=c.id
-            LEFT JOIN professor_email_exports e ON e.contact=c.id
-            WHERE c.student=t.student AND c.service=t.service AND coalesce(pr.issue,e.issue,'')<>''
-          )) AS issue
+          0 AS issue
           FROM professor_targets t LEFT JOIN professor_confirmations p
             ON p.service=t.service AND p.student=t.student AND p.file=t.file`,
       ).map((t) => [t.service, t]),
@@ -246,7 +242,8 @@ export function readiness({ store, roster, account, authorize, adapters }) {
         file: target?.file,
         blank: !!target?.blank,
         mail: !box ? "未绑定" : !box.active ? "已暂停" : box.problem ? "异常" : "已启用",
-        enabled: !!target?.enabled,
+        enabled: false,
+        direct:one("SELECT count(*) n, count(CASE WHEN j.state='done' AND j.professor IS NOT NULL THEN 1 END) synced,count(CASE WHEN j.state='review' OR (j.state='done' AND j.issue IS NOT NULL) THEN 1 END) review FROM direct_jobs j JOIN contacts c ON c.id=j.contact WHERE c.student=? AND c.service=?",student,service),
         issue: !!target?.issue,
       };
     });

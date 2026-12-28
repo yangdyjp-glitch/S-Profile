@@ -241,9 +241,10 @@ try {
   assert.equal(scanned.rows.filter((r) => r.report?.contacts === 4).length, 2);
   assert.equal(scanned.rows.filter((r) => r.report?.error).length, 1);
   const view = await api("list?student=s0");
-  assert.equal(view.targets[0].readonlyAt, scanned.rows.find((r) => r.student === "s0").at);
-  assert.equal(view.targets[0].testRows, 1);
-  assert.equal(view.targets[0].enabled, false);
+  assert.equal(view.targets[0].written,0);
+  assert.equal(view.targets[0].review,0);
+  assert(!("readonlyAt" in view.targets[0]));
+  assert.equal(scanned.rows.find(r=>r.student==="s0").report.tests,1);
   assert(!scanned.rows.some((r) => r.enabled || r.mail !== "未绑定"));
   assert.doesNotMatch(JSON.stringify(scanned), /sensitive-message|人工内容|甲教授/);
   assert.equal(writes, 0);

@@ -36,7 +36,7 @@ export type Professor = {
   offers: number | null;
   last: number | null;
   first: number | null;
-  sentCount: number | null;
+  mailSource?:boolean; bounceCount?:number; sentCount: number | null;
   replyCount: number | null;
   verifiedAt: number | null;
   researchAt: number | null;

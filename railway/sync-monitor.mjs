@@ -107,7 +107,10 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
     const index = new Map(checks.map((c) => [c.key, c]));
     const existing = new Map(active.map((i) => [i.object + "|" + i.code, i]));
     const live = env.SYNC_MONITOR_NOTIFY === "1" && at - meta.since >= trial;
-    const deliver = live && meta.notify;
+    meta.directSince ||= at;
+    const directLive=env.MAIL_DIRECT_NOTIFY==="1" && at-meta.directSince>=trial;
+    const direct=c=>["extract","direct","reconcile"].includes(c.stage)||c.job==="extract"||c.key?.startsWith("ai:");
+    const deliver=c=>direct(c)?directLive&&meta.directNotify:live&&meta.notify;
     const open = checks.filter((c) => levels[c.state]);
     const roots = new Set(open.map((c) => c.key));
     // A downstream delay is visible, but its notification belongs to the root.
@@ -133,7 +136,7 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
           detail,
         ).lastInsertRowid;
         log(id, "首次发现");
-        if (deliver && !parent) alert(id, "首次发现", c.code, count);
+        if (deliver(c) && !parent) alert(id, "首次发现", c.code, count);
       } else {
         const up = levels[c.state] > levels[old.level];
         const detached = JSON.parse(old.detail).parent && !parent;
@@ -147,13 +150,19 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
         if (up || detached) {
           const kind = up ? "级别升级" : "独立跟进";
           log(old.id, kind);
-          if (deliver && !parent && (up || !(old.mute > at))) alert(old.id, kind, c.code, count);
+          if (deliver(c) && !parent && (up || !(old.mute > at))) alert(old.id, kind, c.code, count);
         }
       }
     }
     for (const i of active) {
       const ok = index.get(i.object),
         old = JSON.parse(i.detail);
+      if(/^(excel:|source:|job:excel$|directory:)/.test(i.object)||["excel","directory"].includes(old.stage)||
+        ["column","reply","changed","source"].includes(i.code)){
+        run("UPDATE incidents SET closed=?,proof=? WHERE id=?",at,JSON.stringify({at,method:"规则停用",result:"保留历史审计",scope:[i.object]}),i.id);
+        log(i.id,"规则停用");
+        continue;
+      }
       // Never resolve by disappearance, acknowledgement, timeout, a preview or a
       // disabled switch. A successful sample must postdate detection.
       if (ok?.state !== "ok" || !(ok.success >= i.first) || ok.pending || ok.success <= (old.success || 0))
@@ -179,14 +188,19 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
       };
       run("UPDATE incidents SET closed=?,proof=? WHERE id=?", at, JSON.stringify(proof), i.id);
       log(i.id, "恢复");
-      if (deliver && !old.parent) alert(i.id, "恢复", i.code, proof.scope.length);
+      if (deliver(old) && !old.parent) alert(i.id, "恢复", i.code, proof.scope.length);
     }
     if (live && !meta.notify) {
       const n = rows("SELECT detail FROM incidents WHERE closed IS NULL").filter(
-        (i) => !JSON.parse(i.detail).parent,
+        (i) => !JSON.parse(i.detail).parent&&!direct(JSON.parse(i.detail)),
       ).length;
       if (n) alert(null, "存量汇总", null, n);
     }
+    if(directLive&&!meta.directNotify){
+      const n=open.filter(c=>direct(c)&&!c.parent).length;
+      if(n)alert(null,"直连存量汇总",null,n);
+    }
+    meta.directNotify=directLive;
     meta.notify = live;
   }
   function save(checks, baseline = {}) {
@@ -195,6 +209,8 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
       const meta = read("meta");
       // A long collection gap requires a fresh silent observation window.
       if (!meta.since || at - meta.at > 5 * minute) {
+        meta.directSince=at;
+        meta.directNotify=false;
         meta.since = at;
         meta.notify = false;
       }
@@ -226,7 +242,7 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
       const { checks, baseline } = collect({ ...data, read, put, at: now() });
       if (failed) return;
       const meta = save(checks, baseline);
-      if (!lastLog || now() - lastLog >= (now() - meta.since < 4 * minute ? minute : 15 * minute)) {
+      if (!lastLog || now() - lastLog >= (now() - Math.max(meta.since,meta.directSince) < 4 * minute ? minute : 15 * minute)) {
         lastLog = now();
         const tally = {};
         for (const c of checks) {
@@ -237,17 +253,19 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
           "sync-monitor",
           JSON.stringify({
             at: meta.at,
-            since: meta.since,
+            since: meta.since,directSince:meta.directSince,directNotify:meta.directNotify,
             notify: meta.notify,
             baseline: { ...baseline, otherFiles: baseline.otherFiles.length },
             tally,
+            mailIssues:checks.filter(c=>c.stage==="mail"&&c.code).map(c=>c.code),
+            retired: get("SELECT count(*) n FROM journal WHERE action='规则停用'").n,
             waits: meta.waits,
             verified: {
               in: checks.filter((c) => c.incoming?.success >= meta.since).length,
               out: checks.filter((c) => c.outgoing?.success >= meta.since).length,
-              excel: checks.filter((c) => c.stage === "excel" && c.state === "ok" && c.success >= meta.since)
+              direct: checks.filter((c) => c.stage === "direct" && c.state === "ok" && c.success >= meta.since)
                 .length,
-              source: checks.filter((c) => c.stage === "directory" && c.state === "ok" && c.success >= meta.since)
+              reconcile: checks.filter((c) => c.stage === "reconcile" && c.state === "ok" && c.success >= meta.since)
                 .length,
             },
           }),
@@ -272,7 +290,7 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
       safe(() => {
         const meta = read("meta");
         if (failed || !meta.at || now() - meta.at > 3 * minute) return { ...unavailable, at: meta.at || null };
-        const notify = !!meta.notify && env.SYNC_MONITOR_NOTIFY === "1";
+        const notify = (!!meta.notify && env.SYNC_MONITOR_NOTIFY === "1") || (!!meta.directNotify && env.MAIL_DIRECT_NOTIFY==="1");
         const notices = notify
           ? rows(
               "SELECT * FROM alerts WHERE id>coalesce((SELECT seq FROM receipts WHERE actor=?),0) ORDER BY id DESC LIMIT 100",

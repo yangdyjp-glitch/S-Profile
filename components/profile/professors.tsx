@@ -133,8 +133,8 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
         <Badge text={current.status} />
       </div>
       <small>
-        {current.manual ? "含学管补录资料" : current.reviewUrl ? "含历史复核资料" : "来源为申请校信息库"}，共 {current.sourceCount}{" "}
-        条记录。同一教授的多条记录按更新时间排序，优先显示最近填写的字段。
+        {current.mailSource ? "含邮件资料" : current.manual ? "含学管补录资料" : current.reviewUrl ? "含历史复核资料" : "来源为申请校信息库"} · 其他来源 {current.sourceCount} 条
+        <br />联系学生 {current.contacts} 人 · 发件 {current.sentCount||0} 封 · 有效回信 {current.replyCount||0} 封 · 退信 {current.bounceCount||0} 封
       </small>
       <div className="pf-grid">
         {keys
@@ -523,6 +523,7 @@ export function ProfessorTable({people, openProfile, action}: {people: Professor
                 <ArrowUpRight size={14} />
               </button>
               <small>{p.title}</small>
+              {p.mailSource && <small>联系 {p.contacts} 人 · 发 {p.sentCount||0} / 回 {p.replyCount||0}</small>}
               {p.reviewDate && <small>资料复核 {p.reviewDate}</small>}
             </td>
             <td>

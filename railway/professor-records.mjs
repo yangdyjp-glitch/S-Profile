@@ -326,6 +326,8 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
     for (const k of ["major","title","labName","lab","field","keywords","reference","faculty"])
       if (!profile[k] && !Object.hasOwn(edits,k) && review.values[k]) profile[k]=review.values[k];
   }
+  for (const [k,v] of Object.entries({...person.mailIdentity,...person.mailFields}))
+    if(fields.includes(k)&&!profile[k]&&!Object.hasOwn(edits,k))profile[k]=v;
   profile.keywords = keywordsOf(profile.keywords);
   const evidence = new Set(),
     replies = new Set(),
@@ -357,6 +359,12 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
       at(m.at);
     }
   }
+  for(const m of person.mailEvents||[]){
+    messages.set(m.msg,m.kind);
+    if(m.kind!=="bounce")evidence.add(m.student);
+    if(m.kind==="reply")replies.add(m.student);
+    at(m.at);
+  }
   const checks = active.filter(s=>s.reviewDate).sort((a,b)=>b.reviewDate.localeCompare(a.reviewDate));
   const checked=checks[0];
   const reviewDate=[person.reviewDate, checked?.reviewDate,review?.date].filter(Boolean).sort().at(-1);
@@ -373,7 +381,7 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
   const restrictions = active.map((s) => s.restriction).filter(Boolean);
   const verified = person.verified === true;
   const blocked =
-    active.length === 0 || !profile.name || !profile.school || active.every((s) => s.unavailable);
+    !profile.name || !profile.school || (active.length ? active.every((s) => s.unavailable) : !person.mailFields || !verified);
   const auto = restrictions.includes("停止联系")
     ? "停止联系"
     : restrictions.includes("待核实") ||
@@ -386,7 +394,7 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
         : "可联系";
   profile.status = edits.status || auto;
   if (
-    blocked ||
+    (blocked && !["停止联系","暂停联系"].includes(profile.status)) ||
     (profile.status === "暂停联系" && profile.until && profile.until <= today) ||
     (profile.status === "可联系" && !verified && auto !== "可联系")
   )
@@ -402,6 +410,8 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
       offers: reviewed ? offers.size : null,
       last,
       first,
+      mailSource: !!person.mailFields,
+      bounceCount: counts.filter(x=>x==="bounce").length,
       sentCount: counts.filter((x) => x === "sent").length || null,
       replyCount: counts.filter((x) => x === "reply").length || null,
       sourceCount: active.reduce((n,s)=>n+1+(s.copies?.length||0),0),

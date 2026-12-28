@@ -32,7 +32,7 @@ type Entry = {
   terms: string[];
   file?: string;
   mail: string;
-  enabled: boolean;
+  direct?: { synced: number; review: number };
   issue: boolean;
   at?: number;
   report?: Result;
@@ -40,20 +40,19 @@ type Entry = {
 type State = { running: boolean; writeDefault?: boolean; progress?: { done: number; total: number }; error?: string; rows?: Entry[] };
 const phase: Record<string, string> = { applying: "出愿中", progress: "进行中", paused: "暂停中" };
 const valid = (r: Entry) => !!r.report && !r.report.error;
-const blocked = (r: Entry) => r.enabled && r.report?.editable === false;
-const waiting = (r: Entry) => r.enabled && r.mail === "未绑定";
+
 const needs = (r: Entry) =>
-  !valid(r) || !!r.report?.flags?.length || r.issue || r.mail === "异常" || blocked(r);
+  !valid(r) || !!r.report?.flags?.length || r.issue || r.mail === "异常" || !!r.direct?.review;
 const empty = (r: Entry) => valid(r) && !r.report?.entered;
 const rate = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(1) + "%" : "—");
 const filters: Record<string, (r: Entry) => boolean> = {
   全部: () => true,
   待复核: needs,
-  写入受限: blocked,
+
   空表: empty,
   只读: (r) => r.report?.editable === false,
   邮箱未绑定: (r) => r.mail === "未绑定",
-  写入已开启待绑邮箱: waiting,
+  直连待核对: (r) => !!r.direct?.review,
   已有回信: (r) => !!r.report?.replies,
   已去重: (r) => !!r.report?.duplicates,
   含预留行: (r) => !!r.report?.reserved,
@@ -71,18 +70,11 @@ function rowLabel(f: Result["flags"][number]) {
 }
 function ReviewList({ rows }: { rows: Entry[] }) {
   const check = rows.filter((r) => r.file && r.report && needs(r));
-  const holds = rows.filter(blocked);
+
   if (!check.length) return null;
   return (
     <>
-      {!!holds.length && (
-        <div className="mail-warning" role="status">
-          <strong>写入受限 · {holds.map((r) => r.name).join("、")}</strong>
-          <div>
-            检查时，服务账号只能查看这些工作簿。邮箱同步和提醒独立运行，写回 Excel 需要单独的编辑权限。
-          </div>
-        </div>
-      )}
+
       <details className="mr-method mr-list">
         <summary>复核清单 · {check.length} 份 · 展开查看原因和行号</summary>
         {check.map((r) => (
@@ -95,7 +87,7 @@ function ReviewList({ rows }: { rows: Entry[] }) {
               {r.name} ↗
             </a>
             <div>
-              {blocked(r) && <div>写入受限</div>}
+
               {r.issue && <div>同步异常，请核对邮件设置</div>}
               {r.mail === "异常" && <div>邮箱异常</div>}
               {r.report?.error && <div>{r.report.error}</div>}
@@ -142,11 +134,7 @@ function StudentRow({ r, writeDefault }: { r: Entry; writeDefault?: boolean }) {
         </span>
         <span>
           {r.mail}
-          <small className={blocked(r) ? "mr-blocked" : ""}>
-            {!r.file && writeDefault ? "默认开启，待关联" :
-              blocked(r) ? "写入受限" : r.issue ? "同步异常" : waiting(r) ? "已开启，待绑邮箱" :
-              r.enabled ? "开关已开启" : "未启用写入"}
-          </small>
+          <small>入库 {r.direct?.synced||0} · 待核对 {r.direct?.review||0}</small>
         </span>
         <span>{a?.schools ?? "—"}</span>
         <span>{a?.contacts ?? "—"}</span>
@@ -192,7 +180,7 @@ function StudentRow({ r, writeDefault }: { r: Entry; writeDefault?: boolean }) {
             </>
           )}
           {!r.file && <div>请返回匹配列表，确认此申请的工作簿。</div>}
-          {r.report?.editable === false && <div>当前原表只读，自动更新需要单独核实编辑权限。</div>}
+
         </div>
       )}
     </div>
@@ -302,7 +290,7 @@ export function MailReadiness({ back }: { back: () => void }) {
             {time
               ? "检查开始于 " + new Date(time).toLocaleString("zh-CN", { hour12: false })
               : "首次使用请点击只读检查全部原表"}{" "}
-            · 只检查已绑定的在办申请，不启用邮箱或写入。表格和权限有变更后请重新检查。
+            · 原表检查仅限已绑定的在办申请。表格和权限有变更后请重新检查。
           </small>
           <div className="mr-metrics">
             <div>
@@ -325,11 +313,11 @@ export function MailReadiness({ back }: { back: () => void }) {
             <span>已关联 {count((r) => !!r.file)}</span>
             <span>可编辑 {time ? count((r) => r.report?.editable === true) : "待查"}</span>
             <span>已启用邮箱 {count((r) => r.mail === "已启用")}</span>
-            <span>写入开关已开 {count((r) => r.enabled)}</span>
-            <span>其中待绑定邮箱 {count(waiting)}</span>
+            <span>已入库 {rows.reduce((n,r)=>n+(r.direct?.synced||0),0)} 人次</span>
+            <span>待核对 {rows.reduce((n,r)=>n+(r.direct?.review||0),0)} 人次</span>
             <span>检查失败 {count((r) => !!r.report?.error)}</span>
           </div>
-          {state.writeDefault && <small>新申请默认开启自动写入。系统关联原表后计入开关数量，邮箱同步成功并通过原表复核后开始写入。</small>}
+          <small>邮件直连独立于原表。下方学校、教授和回信数仅反映历史工作簿，最新进度请查看学生详情。</small>
           <ReviewList rows={rows} />
           {passed.some((r) => !r.report?.handled) && <small>部分数据按旧规则统计，请重新检查原表。</small>}
           {passed.some((r) => r.report?.handled?.length) && (
@@ -393,7 +381,7 @@ export function MailReadiness({ back }: { back: () => void }) {
           </div>
           <div className="mr-scroll" role="region" aria-label="学生申请准备明细" tabIndex={0}>
             <div className="mr-line mr-label">
-              {["学生 / 申请时间", "原表 / 权限", "邮箱 / 写入", "学校", "教授", "回信", "回复率", ""].map(
+              {["学生 / 申请时间", "原表 / 权限", "邮箱 / 教授库", "学校", "教授", "回信", "回复率", ""].map(
                 (t) => (
                   <span key={t}>{t}</span>
                 ),

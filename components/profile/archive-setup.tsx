@@ -15,7 +15,7 @@ export type ArchiveStatus = {
   recent: { name: string; number: number; parent: string }[];
 };
 
-export function ArchiveSetup({ initial, writeDefault }: { initial: ArchiveStatus; writeDefault: boolean }) {
+export function ArchiveSetup({ initial }: { initial: ArchiveStatus }) {
   const [state, setState] = useState(initial);
   const [working, setWorking] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -68,7 +68,7 @@ export function ArchiveSetup({ initial, writeDefault }: { initial: ArchiveStatus
           type="button"
           className="btn"
           onClick={() => setConfirm(true)}
-          disabled={working || (!state.active && !writeDefault)}
+          disabled={working}
         >
           {state.active ? "暂停新生建档" : "开启新生建档"}
         </button>
@@ -84,7 +84,7 @@ export function ArchiveSetup({ initial, writeDefault }: { initial: ArchiveStatus
             ? "· 上次检查 " + new Date(state.checked).toLocaleString("zh-CN", { hour12: false })
             : ""}
       </small>
-      {!writeDefault && <div className="mail-warning">新生建档需先开启默认自动写入。</div>}
+
       {confirm && (
         <div className="mail-tools">
           <small>

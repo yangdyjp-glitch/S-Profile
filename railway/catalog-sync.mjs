@@ -12,10 +12,9 @@ import {
   validDriveId,
   listCatalogBooks,
   readCatalogBook,
-  readProgressBook,
 } from "./professor-drive.mjs";
 import { parseCatalog, catalogEmail } from "./professor-catalog.mjs";
-import { shared, parseProgressBook } from "./professor-records.mjs";
+import { shared } from "./professor-records.mjs";
 import { change, snapshot, sourceRows, requireValue as check } from "./professor-store.mjs";
 
 import { historyBatches, appendHistory, historyStats } from "./catalog-history.mjs";
@@ -43,59 +42,6 @@ async function parallel(files, fn) {
   await Promise.all(Array.from({ length: 4 }, worker));
 }
 
-// The mail monitor checks only enabled progress workbooks. Its comparison rows
-// are ephemeral. Only binding metadata is kept, never a catalog record.
-async function verifyWrites(files, targets, state, headers, adapters) {
-  const inventory = new Map(files.filter((f) => !isCatalog(f.name)).map((f) => [f.id, f]));
-  const transient = { files: new Map(), people: new Map(), sources: new Map() };
-  const reports = [];
-  for (const old of state.files.values()) {
-    if (old.catalog || !old.student || !old.service) continue;
-    const { id, student, service, title, version, issue } = old;
-    transient.files.set(id, { id, student, service, title, version, issue, mailOnly: true });
-  }
-  await parallel(targets, async (t) => {
-    const id = t.file,
-      f = inventory.get(id),
-      prior = transient.files.get(id);
-    const item = {
-      id,
-      student: t.student,
-      service: t.service,
-      mailOnly: true,
-      title: f?.name || prior?.title || "",
-      version: f?.version || "",
-      editable: !!f?.capabilities?.canEdit,
-    };
-    if (prior && (prior.student !== t.student || prior.service !== t.service)) {
-      reports.push({ id, error: "文件原有归属冲突" });
-      return;
-    }
-    if (!f) item.issue = "授权目录未找到工作进程表";
-    else
-      try {
-        const book = await parseProgressBook(await (adapters.readProgress || readProgressBook)(f, headers));
-        for (const row of book.records) {
-          const key = id + "#" + row.row;
-          transient.people.set(key, true);
-          transient.sources.set(key, {
-            ...row,
-            file: id,
-            professor: key,
-            student: t.student,
-            service: t.service,
-            version: f.version,
-          });
-        }
-      } catch {
-        item.issue = "Excel 读取或模板异常";
-      }
-    transient.files.set(id, item);
-    reports.push({ ...item, error: item.issue, imported: !item.issue });
-  });
-  return { transient, reports };
-}
-
 export function eligible(s) {
   return !!(s.catalog && s.school && s.faculty && s.email && catalogEmail(s.email) === s.email && s.name);
 }
@@ -117,9 +63,9 @@ export function assemble(state, files, rows, bindings) {
   const groups = new Map();
   const next = { files: new Map(bindings), sources: new Map(), people: new Map(), choices: new Map() };
   for (const [id, person] of state.people) {
-    if (person.merged || !person.manual) continue;
+    if (person.merged || (!person.manual && !person.mailFields && !person.mailEvents?.length)) continue;
     next.people.set(id, person);
-    add(ids, identity({...person.manual, ...person.edits}), id);
+    add(ids, identity({...person.mailIdentity,...person.mailFields,...person.manual, ...person.edits}), id);
   }
   for (const f of files)
     if (!f.error)
@@ -274,9 +220,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       const account = adapters.account || driveCredential(store, env).account;
       const auth = () => (adapters.auth || driveSession)(account, fetch, true);
       const headers = await auth();
-      const targets = formal
-        ? store.all("SELECT file,student,service FROM professor_targets WHERE enabled=1")
-        : [];
+      const targets = store.all("SELECT file,student,service FROM professor_targets");
       const progressIds = new Set(targets.map((t) => t.file));
       const inventory = (h) => (adapters.list || listCatalogBooks)(roots, h, fetch, progressIds);
       const all = await inventory(headers);
@@ -422,8 +366,16 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       check(!closed && !transientErrors, "部分文件在读取期间变化或暂时不可访问，保留上次成功版本");
       check(driveRows > 0 || (previous && totals.readable && !totals.failed), "没有可发布的完整记录，保留原版本");
       pulse("progress");
-      const audit = formal ? await verifyWrites(all, targets, state, headers, adapters) : null;
-      const next = assemble(state, batch.files, rows, audit?.transient.files);
+      // Keep Drive binding metadata only. No personal workbook contents are read.
+      const bindings=new Map([...state.files].filter(([,f])=>!f.catalog&&f.student&&f.service));
+      const visible=new Map(all.map(f=>[f.id,f]));
+      for(const t of targets){
+        const f=visible.get(t.file),prior=bindings.get(t.file);
+        if(prior&&(t.student!==prior.student||t.service!==prior.service))continue;
+        bindings.set(t.file,{id:t.file,student:t.student,service:t.service,mailOnly:true,
+          title:f?.name||prior?.title||"",version:f?.version||"",issue:f?"":"授权目录未找到工作进程表"});
+      }
+      const next = assemble(state, batch.files, rows, bindings);
       const perBook = new Map();
       for (const src of sourceRows(next)) add(perBook, src.file, src.professor);
       for (const f of batch.files) f.people = perBook.get(f.id)?.size || 0;
@@ -469,7 +421,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       );
       if (state.seq === revision) await db.batch(extra);
       published = true;
-      store.monitor?.formal({ ...batch, files: audit.reports }, audit.transient, store);
+
       const expected = rows.length;
       rows.length = 0;
       const prevIds = new Set();
@@ -523,13 +475,20 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         invalidSources,
         sameNameAcrossSchools: [...differentSchools.values()].filter((v) => v.size > 1).length,
         withExtras,
-        mailChecks: audit.reports.length,
-        mailIssues: audit.reports.filter((r) => r.error).length,
+        mailChecks: 0,
         interval: hourly ? 60 : null,
       });
       check(verified, "入库回读异常");
       info("keyword-audit",keywordStats(saved));
       pulse("success");
+      store.monitor?.formal(batch,saved,store);
+      for(const t of targets){
+        const f=saved.files.get(t.file);
+        store.monitor?.record("file:"+t.service,{at:Date.now(),book:digest(t.file).slice(0,12),
+          version:f?.version,code:!f||f.issue?"scope":null});
+      }
+      store.directoryVerified=Date.now();
+      store.onDirectoryVerified?.();
       if(mode==="sync"&&!adapters.manual&&env.PROFESSOR_TEN_HOUR_SEEDS)await startWindow(saved);
       if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {
         try {

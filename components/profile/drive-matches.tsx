@@ -67,7 +67,6 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
   const [query, find] = useState("");
   const [error, warn] = useState("");
   const [busy, wait] = useState(false);
-  const [only, keepOnly] = useState(true);
   const [confirmPolicy, setConfirmPolicy] = useState(false);
   const [release, selectRelease] = useState("");
   const [confirmed, agree] = useState(false);
@@ -130,7 +129,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
     try {
       const next = await request<Automatic>("mail/drive", "POST", {
         action,
-        driveOnly: !auto?.writeDefault,
+        driveOnly: true,
         confirm: confirmPolicy,
         batch: auto?.batch,
         scope: auto?.scope,
@@ -163,7 +162,6 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
     warn("");
     wait(true);
     agree(false);
-    keepOnly(!auto?.writeDefault);
     typeName("");
     try {
       show(
@@ -191,7 +189,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
         ticket: p.ticket,
         identity,
         confirm: confirmed,
-        driveOnly: only,
+        driveOnly: true,
       });
       notice("工作簿已按文件 ID 绑定");
       done?.();
@@ -260,12 +258,9 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
             </>
           )}
           <small>
-            按文件 ID 关联，更名或移动后仍指向原表。可在学生邮箱设置中单独暂停或恢复自动写入。
+            按文件 ID 关联，更名或移动后仍指向原表。邮件进度请在学生详情中查看。
           </small>
-          <label className="drive-consent">
-            <input type="checkbox" checked={!only} onChange={(e) => keepOnly(!e.target.checked)} />
-            开启自动写入。邮箱同步成功且原表可编辑后，由 OpenAI 提取教授信息，将教授资料与回信写入此表。
-          </label>
+
           <label className="drive-consent">
             <input type="checkbox" checked={confirmed} onChange={(e) => agree(e.target.checked)} />
             我已核对学生、申请服务及工作簿的归属
@@ -276,7 +271,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
             disabled={busy || !confirmed || (!!preview.issues.length && identity !== preview.name)}
             onClick={() => save(preview)}
           >
-            {busy ? "正在复核…" : only ? "确认仅绑定工作簿" : "确认绑定并启用"}
+            {busy ? "正在复核…" : "确认绑定工作簿"}
           </button>
         </section>
       </div>
@@ -297,7 +292,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
         仅检查进行中、暂停中和出愿中的申请。“未找到”仅代表后台没有可见的匹配文件。检查原表不会写入数据，仅绑定工作簿不会开启邮件同步。
         {data?.email && (
           <>
-            服务账号为 <strong>{data.email}</strong>，查看权限可关联原表，启用写入时才需要编辑权限。
+            服务账号为 <strong>{data.email}</strong>，查看权限即可关联原表。
           </>
         )}
       </small>
@@ -327,30 +322,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
           <small>
             每小时核对全名、两级目录、申请记录和表头。已登记延期且旧批次符合条件的唯一工作簿可关联。多个候选、归属或批次冲突需人工确认。绑定工作簿不会自动授权邮箱。
           </small>
-          <div className="mail-tools">
-            <strong>新绑定的工作簿 · 默认自动写入{auto.writeDefault ? "已开启" : "未开启"}</strong>
-            {!confirmPolicy && (
-              <button className="btn" disabled={busy || auto.running} onClick={() => setConfirmPolicy(true)}>
-                {auto.writeDefault ? "关闭默认写入" : "开启默认写入"}
-              </button>
-            )}
-          </div>
-          <small>
-            未绑定邮箱时只保存开关。邮箱同步成功且原表可编辑后，OpenAI 会从导入的历史邮件和新邮件中提取教授信息，系统将教授资料与回信写入对应 Excel。可在学生邮箱设置中单独暂停。
-          </small>
-          {confirmPolicy && (
-            <div className="mail-tools">
-              <small>
-                {auto.writeDefault ? "仅关闭后续新绑定工作簿的默认写入，已有开关不变。"
-                  : `新绑定的工作簿将默认开启写入，同时开启当前 ${auto.count || 0} 份已关联且未绑定邮箱的在办申请。单独暂停的设置不变。`}
-              </small>
-              <button className="btn primary" disabled={busy || auto.running}
-                onClick={() => control(auto.writeDefault ? "write-off" : "write-on")}>
-                {auto.writeDefault ? "确认关闭默认写入" : "确认开启默认写入"}
-              </button>
-              <button className="btn" disabled={busy} onClick={() => setConfirmPolicy(false)}>取消</button>
-            </div>
-          )}
+
           {auto.running ? (
             <div role="status">
               正在核对工作簿{auto.progress ? " " + auto.progress.done + " / " + auto.progress.total : "…"}
@@ -373,7 +345,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
         </section>
       )}
       {!student && data?.archive?.available && !busy && (
-        <ArchiveSetup initial={data.archive} writeDefault={!!auto?.writeDefault} />
+        <ArchiveSetup initial={data.archive} />
       )}
       {data?.issue && (
         <div role="alert" className="mail-warning">
@@ -421,7 +393,7 @@ export function DriveMatches({ student, done }: { student?: string; done?: () =>
                 <div>
                   {bookLink(r.bound, "查看绑定原表")}　{r.access}
                   {r.link && (r.link === "auto" ? " · 自动绑定" : " · 手工绑定")}
-                  {r.enabled ? (r.mail ? " · 自动写入已开启" : " · 已开启写入，等待邮箱") : " · 写入未启用"}
+                  {" · 仅关联文件"}
                   {!!r.notes?.length && <small>{r.notes.join(" · ")}</small>}
                   {r.link && !r.enabled && (
                     <div className="mail-tools">
