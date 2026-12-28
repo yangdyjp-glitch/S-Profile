@@ -10,7 +10,10 @@ type FileRow = {
   version: string;
   error?: string;
   rows: number;
+  people?: number;
   unchanged?: boolean;
+  legacy?: boolean;
+  layouts?: { sheet: string; cols: string[]; mailMode: string; missing: string }[];
   rejected: [string, number, string, string][];
 };
 type Run = {
@@ -22,6 +25,7 @@ type Run = {
   files: FileRow[];
   totals?: {
     files: number;
+    legacy?: { files: number; contributed: number; rows: number; recognized: number; noUsableMail: number };
     readable: number;
     rows: number;
     people?: number;
@@ -50,7 +54,6 @@ const names = [
   "教授职称",
   "研究方向关键词",
   "教授介绍链接",
-  "研究室官网链接",
 ];
 function Missing({ file, letter }: { file: FileRow; letter: string }) {
   const [limit, more] = useState(30);
@@ -130,6 +133,8 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
       f.title.includes(query.trim()) &&
       (!filter ||
         (filter === "failed" && f.error) ||
+        (filter === "legacy" && f.legacy) ||
+        (filter === "withoutD" && f.layouts?.some((x) => x.missing.includes("D"))) ||
         (filter === "missing" && f.rejected.length) ||
         (filter === "ok" && f.rows)) &&
       (!letter || f.rejected.some((row) => row[2].includes(letter))),
@@ -159,8 +164,7 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
         )}
       </div>
       <p>
-        只读扫描申请校信息库。A–I 列完整且邮箱、链接有效的行可以入库。J
-        列起按原表保留，缺项留空。工作进程表仅用于邮件跟进。
+        仅从申请校信息库读取资料。教授姓名、教授邮箱、大学、所属研究科四项必填，列的位置不限。其他字段选填，缺失时留空。
       </p>
       <small>
         {result?.hourly ? "每小时自动同步" : "等待完成首次导入或启用定时同步"}
@@ -190,10 +194,20 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
               </div>
             ))}
           </div>
-          <small>未入库行仅统计可识别文件。同一行可能有多项问题。点击列名查看对应文件和行号。</small>
+          {!!total.legacy?.files && (
+            <p>
+              旧表复核共 {total.legacy.files} 份，识别出 {total.legacy.recognized} 份。其中{" "}
+              {total.legacy.contributed} 份有合格资料，共 {total.legacy.rows} 行。已识别的文件中有{" "}
+              {total.legacy.noUsableMail} 份没有可用的教授邮箱。
+            </p>
+          )}
+          <small>
+            表内人数按文件分别去重，各表人数不能相加。问题字母为标准字段代码，见「字段对应」。同一行可能有多项问题。点击字段查看文件和行号。
+          </small>
           <div className="pf-bar">
-            {names.map((label, i) => {
-              const col = "ABCDEFGHI"[i],
+            {[4, 3, 0, 1].map((i) => {
+              const label = names[i];
+              const col = "ABCDEFGH"[i],
                 issues = total.issues;
               const n =
                 (issues[col + "Empty"] || 0) + (issues[col + "Placeholder"] || 0) + (issues[col + "Format"] || 0);
@@ -234,6 +248,8 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
               }}
             >
               <option value="">全部文件</option>
+              <option value="legacy">原表头不匹配的文件</option>
+              <option value="withoutD">未找到教授邮箱列</option>
               <option value="failed">文件或表头待核对</option>
               <option value="missing">含未入库行</option>
               <option value="ok">含合格行</option>
@@ -244,7 +260,7 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
             <table>
               <thead>
                 <tr>
-                  {["来源文件", "合格行", "未入库行", "结果", "问题明细"].map((k) => (
+                  {["来源文件", "合格行", "表内去重人数", "未入库行", "结果", "问题明细"].map((k) => (
                     <th key={k}>{k}</th>
                   ))}
                 </tr>
@@ -262,8 +278,37 @@ export function Report({ seq, reload }: { seq: number; reload: () => void }) {
                       </a>
                     </td>
                     <td>{f.error ? "—" : f.rows}</td>
+                    <td>{f.error ? "—" : (f.people ?? "—")}</td>
                     <td>{f.error ? "—" : f.rejected.length}</td>
-                    <td>{f.error || (f.unchanged ? "版本未变" : "已核对")}</td>
+                    <td>
+                      {f.error ||
+                        (f.layouts?.every((x) => x.missing)
+                          ? "必填字段未定位"
+                          : f.unchanged
+                            ? "版本未变"
+                            : "已核对")}
+                      {f.legacy && <small>旧表复核</small>}
+                      {!!f.layouts?.length && (
+                        <details>
+                          <summary>字段对应</summary>
+                          {f.layouts.map(({ sheet, cols, mailMode, missing }) => (
+                            <div key={sheet}>
+                              <b>{sheet}</b>
+                              {missing && <small>缺少或无法确认　{[...missing].join("、")}</small>}
+                              {names.map((name, i) => (
+                                <small key={name}>
+                                  {"ABCDEFGH"[i]} {name}
+                                  {[0, 1, 3, 4].includes(i) ? "" : "（选填）"}　
+                                  {cols[i] ? "原表 " + cols[i] + " 列" : "未定位"}
+                                </small>
+                              ))}
+                              <small>I 研究室官网（选填）　{cols[8] ? "原表 " + cols[8] + " 列" : "未定位"}</small>
+                              {mailMode && <small>{mailMode}</small>}
+                            </div>
+                          ))}
+                        </details>
+                      )}
+                    </td>
                     <td>
                       <Missing file={f} letter={letter} />
                     </td>

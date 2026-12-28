@@ -8,10 +8,11 @@ import {
   readCatalogBook,
   readProgressBook,
 } from "./professor-drive.mjs";
-import { parseCatalog, link, inventoryFormats } from "./professor-catalog.mjs";
-import { emailOf, shared, parseProgressBook } from "./professor-records.mjs";
-import { change, snapshot, requireValue as check } from "./professor-store.mjs";
+import { parseCatalog, catalogEmail } from "./professor-catalog.mjs";
+import { shared, parseProgressBook } from "./professor-records.mjs";
+import { change, snapshot, sourceRows, requireValue as check } from "./professor-store.mjs";
 
+const parserVersion = 2;
 const schema = "application-school-v1";
 const scopeKey = (roots) => digest([schema, ...roots]);
 const identity = (s) => JSON.stringify([compact(s.school), compact(s.name), compact(s.email)]);
@@ -87,18 +88,7 @@ async function verifyWrites(files, targets, state, headers, adapters) {
 }
 
 export function eligible(s) {
-  return !!(
-    s.catalog &&
-    s.school &&
-    s.faculty &&
-    s.major &&
-    emailOf(s.email) &&
-    s.name &&
-    s.title &&
-    s.keywords &&
-    link(s.reference) &&
-    link(s.lab)
-  );
+  return !!(s.catalog && s.school && s.faculty && s.email && catalogEmail(s.email) === s.email && s.name);
 }
 
 // Match complete rows by school, name and email. Preserve administrator edits
@@ -108,16 +98,24 @@ export function assemble(state, files, rows, bindings) {
     ids = new Map(),
     names = new Map(),
     addresses = new Map();
-  for (const s of state.sources.values())
+  for (const s of sourceRows(state))
     if (s.catalog) {
       add(ids, identity(s), s.professor);
       const key = JSON.stringify([s.file, s.sheet, identity(s)]);
       if (!prior.has(key)) prior.set(key, []);
       prior.get(key).push(s);
     }
+  const groups = new Map();
   const next = { files: new Map(bindings), sources: new Map(), people: new Map(), choices: new Map() };
   for (const f of files)
-    if (!f.error) next.files.set(f.id, { id: f.id, title: f.title, catalog: true, version: f.version });
+    if (!f.error)
+      next.files.set(f.id, {
+        id: f.id,
+        title: f.title,
+        catalog: true,
+        version: f.version,
+        modified: f.modified || "",
+      });
   for (const s of rows) {
     check(eligible(s) && next.files.get(s.file)?.catalog, "申请校信息库来源校验失败");
     add(names, compact(s.name), identity(s));
@@ -135,7 +133,15 @@ export function assemble(state, files, rows, bindings) {
       names.get(compact(s.name)).size > 1 || addresses.get(compact(s.email)).size > 1 || shared(s.email);
     const id = prev?.id || randomUUID();
     next.people.set(professor, state.people.get(professor) || { id: professor });
-    next.sources.set(id, { ...s, professor, id, ambiguous, historical: true });
+    const k = professor + "|" + s.hash;
+    if (groups.has(k)) {
+      const first = groups.get(k);
+      (first.copies ??= []).push([id, s.file, s.sheet, s.row]);
+    } else {
+      const first = { ...s, professor, id, ambiguous, historical: true };
+      groups.set(k, first);
+      next.sources.set(id, first);
+    }
   }
   for (const [id, c] of state.choices) {
     const valid = c.ids.filter((k) => next.people.has(k));
@@ -173,6 +179,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
     const formal = mode !== "preview";
     const batch = {
       catalog: true,
+      parserVersion,
       id: randomUUID(),
       mode,
       scope,
@@ -196,19 +203,28 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
           "请重新试扫描",
         );
       // Only compare a selected workbook on migration. Never write IDs or cell contents to logs.
-      const auditKey=env.PROFESSOR_CATALOG_VERIFY;
-      const compare = formal && previous && !previous?.checkedLinks && /^[a-f0-9]{24}$/.test(auditKey||"");
-      const selected=compare && previous.files.find(f=>digest(["review", f.id]).slice(0,24)===auditKey);
-      function stats(file,data) {
-        const src=[...data.sources.values()].filter(s=>s.catalog&&s.file===file.id);
-        const skipped=file.rejected||[];
-        return {readable:!file.error,headerProblem:file.bad||"",sheets:file.sheets||0,
-          scanned:file.rows+skipped.length,accepted:file.rows,stored:src.length,
-          people:new Set(src.map(s=>s.professor)).size,onlyI:skipped.filter(r=>r[2]==="I").length,
-          missingD:skipped.filter(r=>r[2].includes("D")).length,issues:file.issues,
-          blankLab:src.filter(s=>!s.lab).length};
+      const auditKey = env.PROFESSOR_CATALOG_VERIFY;
+      const compare =
+        formal && previous && previous.parserVersion !== parserVersion && /^[a-f0-9]{24}$/.test(auditKey || "");
+      const selected = compare && previous.files.find((f) => digest(["review", f.id]).slice(0, 24) === auditKey);
+      function stats(file, data) {
+        const src = [...sourceRows(data)].filter((s) => s.catalog && s.file === file.id);
+        const skipped = file.rejected || [];
+        return {
+          readable: !file.error,
+          headerProblem: file.bad || "",
+          sheets: file.sheets || 0,
+          scanned: file.rows + skipped.length,
+          accepted: file.rows,
+          stored: src.length,
+          people: new Set(src.map((s) => s.professor)).size,
+          onlyI: skipped.filter((r) => r[2] === "I").length,
+          missingD: skipped.filter((r) => r[2].includes("D")).length,
+          issues: file.issues,
+          blankLab: src.filter((s) => !s.lab).length,
+        };
       }
-      if (compare) info("workbook-before", selected ? stats(selected,await snapshot(db)):{found:false});
+      if (compare) info("workbook-before", selected ? stats(selected, await snapshot(db)) : { found: false });
       const account = adapters.account || driveCredential(store, env).account;
       const auth = () => (adapters.auth || driveSession)(account, fetch, true);
       const headers = await auth();
@@ -221,29 +237,18 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       const books = all.filter((f) => isCatalog(f.name)).sort((a, b) => a.id.localeCompare(b.id));
       check(books.length && new Set(books.map((f) => f.id)).size === books.length, "申请校信息库文件清单异常");
       batch.manifest = manifest(books);
+      if (review) check(review.parserVersion === parserVersion, "字段规则有变，请重新试扫描");
       if (review) check(batch.manifest === review.manifest, "文件版本已变化，请重新试扫描");
       const state = await snapshot(db);
       const old = new Map();
       const oldCount = state.people.size;
-      for (const s of state.sources.values())
+      for (const s of sourceRows(state))
         if (s.catalog) {
           if (!old.has(s.file)) old.set(s.file, []);
           old.get(s.file).push(s);
         }
       const cache = new Map(previous?.files?.map((f) => [f.id, f]));
-      if (mode==="sync" && !adapters.manual && !adapters.account && !previous?.checkedLinks) {
-        const probe=inventoryFormats();
-        const sorted=[...books].sort((a,b)=>Number(!!cache.get(b.id)?.bad)-Number(!!cache.get(a.id)?.bad));
-        let count=0,failures=0;
-        info("examining",{files:books.length});
-        await parallel(sorted,async f=>{
-          if(closed||!cache.get(f.id)?.bad && f.id!==selected?.id)return;
-          try{await parseCatalog(await readCatalogBook(f,headers),wb=>probe.inspect(wb,!!cache.get(f.id)?.bad,f.id===selected?.id))}
-          catch{failures++}
-          if(++count%100===0){pulse("progress");info("examining",{count,failures})}
-        });
-        if(!closed){probe.dump();info("examined",{count,failures});batch.checkedLinks=!failures}
-      } else if(previous?.checkedLinks)batch.checkedLinks=true;
+      const payloads = new Map();
       const rows = [],
         issues = {},
         mismatches = {};
@@ -253,12 +258,16 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       await parallel(books, async (f, i) => {
         check(!closed, "扫描已停止");
         const item = { id: f.id, title: f.name, version: f.version, rows: 0, rejected: [] };
+        item.modified = f.modifiedTime || "";
         const prior = cache.get(f.id);
+        item.legacy = prior?.legacy ?? !!prior?.bad;
         if (
           mode === "sync" &&
+          previous?.parserVersion === parserVersion &&
           prior &&
           prior.version === f.version &&
           prior.title === f.name &&
+          prior.modified === item.modified &&
           ((prior.bad && !state.files.has(f.id)) ||
             (!prior.error &&
               state.files.get(f.id)?.catalog &&
@@ -270,16 +279,31 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         } else
           try {
             const book = await parseCatalog(await (adapters.read || readCatalogBook)(f, headers));
+            item.layouts = book.layouts;
+            item.foundMail = book.foundMail;
+            item.emailFixed = book.emailFixed;
+            item.mapped = book.layouts.some((x) => !x.missing);
             if (!book.sheets) {
-              item.error = "表头不匹配 · " + book.bad;
+              item.error = "未能定位教授资料表头";
               item.bad = book.bad;
             } else {
               item.rows = book.records.length;
               item.rejected = book.rejected;
               item.issues = book.issues;
               item.sheets = book.sheets;
-              for (const s of book.records)
-                rows.push({ ...s, catalog: true, file: f.id, version: f.version, modified: f.modifiedTime || "" });
+              for (const s of book.records) {
+                const previousPayload = payloads.get(s.hash);
+                if (!previousPayload) payloads.set(s.hash, s);
+                rows.push({
+                  ...(previousPayload || s),
+                  sheet: s.sheet,
+                  row: s.row,
+                  catalog: true,
+                  file: f.id,
+                  version: f.version,
+                  modified: f.modifiedTime || "",
+                });
+              }
             }
           } catch (e) {
             item.error = "文件读取失败，请核对格式或访问权限";
@@ -298,6 +322,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
           info("reading", { processed, accepted: rows.length });
         }
       });
+      payloads.clear();
       rows.sort(
         (a, b) =>
           b.modified.localeCompare(a.modified) ||
@@ -319,6 +344,22 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         issues,
         transientErrors,
       });
+      const legacy = batch.files.filter((f) => f.legacy);
+      const splitStats = (set) => ({
+        files: set.length,
+        mapped: set.filter((f) => f.mapped).length,
+        recognized: set.filter((f) => !f.error).length,
+        contributed: set.filter((f) => f.rows > 0).length,
+        rows: set.reduce((n, f) => n + f.rows, 0),
+        noMailField: set.filter((f) => !f.error && !f.layouts?.some((x) => x.cols[3])).length,
+        noUsableMail: set.filter((f) => !f.error && !f.foundMail).length,
+        withUsableMail: set.filter((f) => f.foundMail > 0).length,
+        validEmails: set.reduce((n, f) => n + (f.foundMail || 0), 0),
+        emailFixed: set.reduce((n, f) => n + (f.emailFixed || 0), 0),
+        dOnly: set.reduce((n, f) => n + f.rejected.filter((r) => r[2] === "D").length, 0),
+      });
+      totals.legacy = splitStats(legacy);
+      info("coverage", { old: totals.legacy, all: splitStats(batch.files) });
       info("validated", { ...totals, mismatches, withRows: batch.files.filter((f) => f.rows).length });
       check(!closed && !transientErrors, "部分文件在读取期间变化或暂时不可访问，保留上次成功版本");
       check(
@@ -328,7 +369,15 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       pulse("progress");
       const audit = formal ? await verifyWrites(all, targets, state, headers, adapters) : null;
       const next = assemble(state, batch.files, rows, audit?.transient.files);
+      const perBook = new Map();
+      for (const src of sourceRows(next)) add(perBook, src.file, src.professor);
+      for (const f of batch.files) f.people = perBook.get(f.id)?.size || 0;
       totals.people = next.people.size;
+      info("assembled", { people: totals.people, rows: rows.length, groups: next.sources.size });
+      if (selected) {
+        const src = batch.files.find((f) => f.id === selected.id);
+        if (src) info("workbook-eligible", stats(src, next));
+      }
       totals.duplicates = rows.length - totals.people;
       batch.done = true;
       batch.finished = Date.now();
@@ -364,26 +413,57 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       if (state.seq === revision) await db.batch(extra);
       published = true;
       store.monitor?.formal({ ...batch, files: audit.reports }, audit.transient, store);
+      const expected = rows.length;
+      rows.length = 0;
+      const prevIds = new Set();
+      for (const prior of old.values()) for (const row of prior) prevIds.add(row.professor);
+      old.clear();
+      next.sources.clear();
       const saved = await snapshot(db);
+      let invalidSources = 0,
+        restored = 0,
+        invalidMail = 0,
+        blankLab = 0,
+        withExtras = 0;
+      const oldFiles = new Set(legacy.map((f) => f.id)),
+        oldPeople = new Set(),
+        fileRows = new Map();
+      for (const src of sourceRows(saved)) {
+        restored++;
+        const file = saved.files.get(src.file);
+        if (!eligible(src) || !file?.catalog || file.version !== src.version || !saved.people.has(src.professor))
+          invalidSources++;
+        if (!src.email || !catalogEmail(src.email)) invalidMail++;
+        if (!src.lab) blankLab++;
+        if (src.extra?.some((x) => x.value)) withExtras++;
+        if (oldFiles.has(src.file)) oldPeople.add(src.professor);
+        fileRows.set(src.file, (fileRows.get(src.file) || 0) + 1);
+      }
       const verified =
-        saved.sources.size === rows.length &&
+        restored === expected &&
         saved.people.size === totals.people &&
-        [...saved.sources.values()].every(
-          (s) => eligible(s) && saved.files.get(s.file)?.catalog && saved.people.has(s.professor),
-        );
-      const invalidSources = [...saved.sources.values()].filter(
-        (s) => !eligible(s) || !saved.files.get(s.file)?.catalog,
-      ).length;
+        invalidSources === 0 &&
+        batch.files.every((f) => (fileRows.get(f.id) || 0) === f.rows);
       const differentSchools = new Map();
       for (const s of saved.sources.values()) add(differentSchools, compact(s.name), compact(s.school));
+      const selectedNow = selected && batch.files.find((f) => f.id === selected.id);
+      if (selectedNow)
+        info("workbook-after", {
+          ...stats(selectedNow, saved),
+          sameVersion: selected.version === selectedNow.version,
+        });
       info("readback", {
+        legacyPeople: oldPeople.size,
+        retained: [...saved.people.keys()].filter((id) => prevIds.has(id)).length,
+        blankLab,
+        invalidMail,
         verified,
         people: saved.people.size,
-        rows: saved.sources.size,
+        rows: restored,
         previous: oldCount,
         invalidSources,
         sameNameAcrossSchools: [...differentSchools.values()].filter((v) => v.size > 1).length,
-        withExtras: [...saved.sources.values()].filter((s) => s.extra?.some((x) => x.value)).length,
+        withExtras,
         mailChecks: audit.reports.length,
         mailIssues: audit.reports.filter((r) => r.error).length,
         interval: hourly ? 60 : null,

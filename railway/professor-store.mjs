@@ -1,9 +1,34 @@
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import { compact } from "./professor-ai.mjs";
 import { associate, shared, emailOf, summarize } from "./professor-records.mjs";
 
 const tables = ["people", "files", "sources", "choices"];
 const encode = JSON.stringify;
+// Identical catalog rows share their field values, but keep independent provenance and IDs.
+export function* sourceRows(state, sources=state.sources.values()) {
+  for (const row of sources) {
+    if (!row.copies) { yield row; continue; }
+    const { copies,...base } = row;
+    yield base;
+    for (const [id,file,sheet,n] of copies) {
+      const f = state.files.get(file);
+      yield {...base,id,file,sheet,row:n,version:f?.version,modified:f?.modified||""};
+    }
+  }
+}
+// Keep the atomic journal small enough for a full catalog refresh.
+function journal(changes) {
+  if(changes.length<1500) return encode(changes);
+  const parts=[];
+  for(let i=0;i<changes.length;i+=1000)parts.push(deflateRawSync(encode(changes.slice(i,i+1000)),{level:2}).toString("base64"));
+  return encode({deflate:parts});
+}
+function* readChanges(data) {
+  const value=JSON.parse(data);
+  if(Array.isArray(value))yield* value;
+  else for(const chunk of value.deflate)yield* JSON.parse(inflateRawSync(Buffer.from(chunk,"base64")).toString());
+}
 export function requireValue(ok, message, status = 422) {
   if (!ok) throw Object.assign(new Error(message), { publicStatus: status });
 }
@@ -56,7 +81,7 @@ export async function change(db, state, { actor, action, reason, batch = randomU
   if (!changes.length) return;
   const log = db
     .prepare("INSERT INTO professor_events(seq,batch,actor,at,action,reason,changes) VALUES(?,?,?,?,?,?,?)")
-    .bind(state.seq + 1, batch, actor, Date.now(), action, reason, encode(changes));
+    .bind(state.seq + 1, batch, actor, Date.now(), action, reason, journal(changes));
   try {
     await db.batch([log, ...upserts, ...deletes, ...extra]);
     state.seq++;
@@ -73,7 +98,7 @@ export async function rollback(db, state, actor, batch, reason) {
   requireValue(rows.length, "未找到批次");
   await change(db, state, { actor, action: "撤销批次", reason: batch + " · " + reason }, (s) => {
     for (const event of rows)
-      for (const { k, id, old, row } of JSON.parse(event.changes)) {
+      for (const { k, id, old, row } of readChanges(event.changes)) {
         requireValue(encode(s[k].get(id) || null) === encode(row), "关联已有后续修改，请核对后再操作", 409);
         if (old) s[k].set(id, old);
         else s[k].delete(id);
@@ -102,6 +127,12 @@ export function merge(state, id, from) {
 }
 
 export function split(state, id, source) {
+  for(const s of state.sources.values()) {
+    if(s.professor===id && s.copies && (s.id===source || s.copies.some(c=>c[0]===source))){
+      for(const row of sourceRows(state,[s]))state.sources.set(row.id,row);
+      break;
+    }
+  }
   const src = state.sources.get(source);
   requireValue(
     src?.professor === id &&

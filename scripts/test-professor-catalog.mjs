@@ -9,7 +9,7 @@ import { professorSync } from "../railway/professor-sync.mjs";
 import { archiveBook } from "../railway/archive-book.mjs";
 import { createDirectory } from "../railway/professor-directory.mjs";
 import { change, snapshot } from "../railway/professor-store.mjs";
-import { columns, parseCatalog } from "../railway/professor-catalog.mjs";
+import { columns, parseCatalog, catalogEmail } from "../railway/professor-catalog.mjs";
 import { isCatalog, listCatalogBooks } from "../railway/professor-drive.mjs";
 
 const row = [
@@ -32,7 +32,7 @@ async function xlsx(rows, head = columns) {
   for (const r of rows) tab.addRow(r);
   return wb.xlsx.writeBuffer();
 }
-const bad = columns.map((_, i) => row.with(i, ""));
+const bad = [0, 1, 3, 4].map((i) => row.with(i, ""));
 const parsed = await parseCatalog(
   await xlsx([
     ...bad,
@@ -42,19 +42,108 @@ const parsed = await parseCatalog(
     row.with(8, { formula: 'HYPERLINK("https://example.invalid/lab","实验室")' }),
   ]),
 );
-assert.equal(parsed.records.length, 2);
-assert.equal(parsed.records[0].reference, row[7]);
-assert.equal(parsed.records[0].extra[1].value, "0");
-assert.equal(parsed.records[1].extra[1].value, "");
-assert.equal(parsed.rejected.length, 11);
+assert.equal(parsed.records.length, 3);
+assert.equal(parsed.records[0].lab, "");
+assert.equal(parsed.records[1].reference, row[7]);
+assert.equal(parsed.records[1].extra[1].value, "0");
+assert.equal(parsed.records[2].extra[1].value, "");
+assert.equal(parsed.rejected.length, 5);
 assert.equal(
   parsed.rejected
-    .slice(0, 9)
+    .slice(0, 4)
     .map((r) => r[2])
     .join(""),
-  "ABCDEFGHI",
+  "ABDE",
 );
-assert.equal((await parseCatalog(await xlsx([row], columns.with(3, "教授姓名")))).sheets, 0);
+const four = await parseCatalog(
+  await xlsx([["李明", "理学研究科", row[3], "示例大学"]], ["教授姓名", "所属研究科", "教授邮箱", "大学"]),
+);
+assert.equal(four.records.length, 1);
+assert.equal(
+  four.records[0].major +
+    four.records[0].title +
+    four.records[0].lab +
+    four.records[0].reference +
+    four.records[0].keywords,
+  "",
+);
+const historic = [
+  "大学",
+  "所属学院",
+  "所属专攻",
+  "研究室名",
+  "研究室",
+  "教授姓名",
+  "教授读音",
+  "教授联系邮件",
+  "教授职称",
+  "教授性别",
+  "研究方向1",
+  "研究方向2",
+  "研究方向3",
+  "研究方向4",
+  "研究室官网链接",
+];
+const legacyRow = [
+  "京都大学",
+  "工学研究科",
+  "",
+  "实验室",
+  "",
+  "李 明",
+  "",
+  row[3],
+  "",
+  "",
+  "机器学习",
+  "网络",
+  "",
+  "",
+  row[8],
+];
+const legacy = await parseCatalog(
+  await xlsx(
+    [
+      legacyRow,
+      legacyRow.with(7, { text: "邮件", hyperlink: "mailto:" + row[3] }),
+      legacyRow.with(7, ""),
+      legacyRow.with(7, "https://example.org"),
+      legacyRow.with(7, "lee [at] example [dot] invalid"),
+    ],
+    historic,
+  ),
+);
+assert.equal(legacy.records.length, 3);
+assert.equal(legacy.records[0].email, row[3]);
+assert.equal(legacy.records[0].keywords, "机器学习、网络");
+assert.equal(legacy.records[0].reference, "");
+assert.equal(legacy.layouts[0].cols[3], "H");
+assert.equal(legacy.layouts[0].cols[4], "F");
+const missingEmail = await parseCatalog(
+  await xlsx([[row[0], row[1], row[4], row[3]]], ["学校", "研究科", "教授姓名", "学生邮箱"]),
+);
+assert.equal(missingEmail.records.length, 0);
+assert.equal(missingEmail.rejected[0][2], "D");
+assert.equal(catalogEmail("lee（at）example．invalid"), row[3]);
+assert.equal(catalogEmail("lee★example.invalid"), row[3]);
+assert.equal(catalogEmail("lee★"), "");
+assert.equal(
+  (
+    await parseCatalog(
+      await xlsx(
+        [
+          ["Example University", "Engineering", "Lee", "", "", "aa@example.edu"],
+          ["Example University", "Mathematics", "Wu", "", "", "bb@example.edu"],
+        ],
+        ["大学", "所属学院", "教授姓名", "", "", ""],
+      ),
+    )
+  ).records.length,
+  2,
+);
+assert.equal(catalogEmail("lee@a.edu; test@example.com"), "");
+assert.equal(catalogEmail("学生邮箱 " + row[3]), "");
+assert.equal(catalogEmail("https://example.invalid/hello@x.edu"), "");
 assert(!isCatalog("甲进学部工作进程表.xlsx"));
 assert(!isCatalog("甲进学部工作进程表申请校信息库.xlsx"));
 assert(!isCatalog("~$甲申请校信息库.xlsx"));
@@ -161,8 +250,20 @@ try {
   failed = false;
   assert.equal((await api.scan.start("sync", "system")).totals.people, 3);
   files[0].version = "3";
-  bytes[0] = await xlsx([row.with(8, "")]);
+  bytes[0] = await xlsx([row.with(3, "")]);
   assert.equal((await api.scan.start("sync", "system")).totals.people, 2);
+  files[0].version = "4";
+  bytes[0] = await xlsx([row.with(9, "")]);
+  const duplicated = await api.scan.start("sync", "system");
+  assert.equal(duplicated.totals.rows, 3);
+  assert.equal(duplicated.totals.people, 2);
+  const restored = await api.handle(admin, detail, true);
+  assert.equal(restored.sources.length, 2);
+  assert.equal(restored.profile.sourceCount, 2);
+  const rerun = await api.scan.start("sync", "system");
+  assert.equal(rerun.totals.unchanged, 2);
+  assert.equal(rerun.totals.rows, 3);
+  assert.equal((await api.handle(admin, detail, true)).seq, restored.seq);
   console.log("Catalog tests passed");
 } finally {
   api.close();

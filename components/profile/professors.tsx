@@ -36,8 +36,8 @@ const labels = {
   name: "教授姓名",
   title: "教授职称",
   keywords: "研究方向关键词",
-  reference: "教授介绍链接",
-  lab: "研究室官网链接",
+  reference: "教授介绍链接（选填）",
+  lab: "研究室官网链接（选填）",
   labName: "研究室名称",
   field: "研究领域",
   intro: "研究内容简介",
@@ -100,7 +100,8 @@ function Profile({ p, list, reload }: { p: Professor; list: List; reload: () => 
         <Badge text={current.status} />
       </div>
       <small>
-        来源为申请校信息库，共 {current.sourceCount} 条记录。同一教授有多条记录时优先展示最近更新的完整行。
+        来源为申请校信息库，共 {current.sourceCount}{" "}
+        条记录。同一教授的多条记录按更新时间排序，优先显示最近填写的字段。
       </small>
       <div className="pf-grid">
         {keys
@@ -218,13 +219,17 @@ function Profile({ p, list, reload }: { p: Professor; list: List; reload: () => 
                 </a>
                 <div>{[s.school, s.faculty, s.major, s.email, s.name, s.title, s.keywords].join(" · ")}</div>
                 <div>
-                  <a href={s.reference} target="_blank" rel="noreferrer">
-                    教授介绍 ↗
-                  </a>
+                  {s.reference && (
+                    <a href={s.reference} target="_blank" rel="noreferrer">
+                      教授介绍 ↗
+                    </a>
+                  )}
                   　
-                  <a href={s.lab} target="_blank" rel="noreferrer">
-                    研究室官网 ↗
-                  </a>
+                  {s.lab && (
+                    <a href={s.lab} target="_blank" rel="noreferrer">
+                      研究室官网 ↗
+                    </a>
+                  )}
                 </div>
                 {s.extra?.map((x) => (
                   <small key={x.col}>
@@ -425,13 +430,19 @@ export default function Professors() {
                         <td>{p.keywords}</td>
                         <td>{p.email}</td>
                         <td onClick={(e) => e.stopPropagation()}>
-                          <a target="_blank" rel="noreferrer" href={p.reference}>
-                            教授介绍 ↗
-                          </a>
-                          <br />
-                          <a target="_blank" rel="noreferrer" href={p.lab}>
-                            研究室 ↗
-                          </a>
+                          {p.reference && (
+                            <a target="_blank" rel="noreferrer" href={p.reference}>
+                              教授介绍 ↗
+                            </a>
+                          )}
+                          {p.lab && (
+                            <>
+                              {p.reference && <br />}
+                              <a target="_blank" rel="noreferrer" href={p.lab}>
+                                研究室 ↗
+                              </a>
+                            </>
+                          )}
                         </td>
                         <td>
                           <Badge text={p.status} />

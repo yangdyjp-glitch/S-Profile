@@ -8,6 +8,7 @@ import {
   requireValue as check,
   rollback,
   snapshot,
+  sourceRows,
   split,
 } from "./professor-store.mjs";
 import { emailOf, fields, rank, states, web } from "./professor-records.mjs";
@@ -142,7 +143,7 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
           /^(?:研究室|申请|本科|研究生|修士|出愿|学费|募集|考试|入学|教授及邮箱信息来源|录取|语言|日语|英语)/.test(x.label))} : item.profile,
         seq: state.seq,
         ...(manager && {
-          sources: item.sources.map((s) => ({ ...s, issue: state.files.get(s.file)?.issue || "" })),
+          sources: [...sourceRows(state,item.sources)].map((s) => ({ ...s, issue: state.files.get(s.file)?.issue || "" })),
           locked: Object.keys(state.people.get(input.id).edits || {}),
         }),
       };

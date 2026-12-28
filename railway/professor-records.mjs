@@ -382,7 +382,7 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
       first,
       sentCount: counts.filter((x) => x === "sent").length || null,
       replyCount: counts.filter((x) => x === "reply").length || null,
-      sourceCount: active.length,
+      sourceCount: active.reduce((n,s)=>n+1+(s.copies?.length||0),0),
       verifiedAt: person.verifiedAt || null,
       researchAt: person.researchAt || null,
     },
