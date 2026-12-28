@@ -319,6 +319,12 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
   const profile = { id: person.id };
   for (const k of fields) profile[k] = edits[k] ?? active.find((s) => s[k])?.[k] ?? "";
   if (!profile.school) profile.school = active.find(s => s.schoolAnchor)?.schoolAnchor[2] || "";
+  // Supplemental data never replaces a newer Drive value or an administrator edit.
+  const review = person.academicReview;
+  if (review) {
+    for (const k of ["major","title","labName","lab","field","keywords","reference"])
+      if (!profile[k] && !Object.hasOwn(edits,k) && review.values[k]) profile[k]=review.values[k];
+  }
   const evidence = new Set(),
     replies = new Set(),
     offers = new Set(),
@@ -351,10 +357,13 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
   }
   const checks = active.filter(s=>s.reviewDate).sort((a,b)=>b.reviewDate.localeCompare(a.reviewDate));
   const checked=checks[0];
-  const reviewDate=[person.reviewDate, checked?.reviewDate].filter(Boolean).sort().at(-1);
+  const reviewDate=[person.reviewDate, checked?.reviewDate,review?.date].filter(Boolean).sort().at(-1);
   if(reviewDate){
     profile.reviewDate=reviewDate;
-    if(checked?.reviewDate===reviewDate && (!person.reviewDate||person.reviewDate<reviewDate)) {
+    if(review?.date===reviewDate && (!person.reviewDate || person.reviewDate<reviewDate)) {
+      profile.reviewBasis=review.url ? (Object.keys(review.source).length ? "校方页面及原表核对" : "校方页面核对") : "申请校原表核对";
+      if(review.url)profile.reviewUrl=review.url;
+    } else if(checked?.reviewDate===reviewDate && (!person.reviewDate||person.reviewDate<reviewDate)) {
       profile.reviewBasis=checked.reviewUrl?"校方资料核对":"历史表资料核对";
       if(checked.reviewUrl)profile.reviewUrl=checked.reviewUrl;
     } else profile.reviewBasis="管理员修改";

@@ -14,6 +14,7 @@ import { shared, parseProgressBook } from "./professor-records.mjs";
 import { change, snapshot, sourceRows, requireValue as check } from "./professor-store.mjs";
 
 import { historyBatches, appendHistory, historyStats } from "./catalog-history.mjs";
+import { runReview } from "./professor-review.mjs";
 
 const parserVersion = 2;
 const schema = "application-school-v1";
@@ -493,6 +494,14 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       });
       check(verified, "入库回读异常");
       pulse("success");
+      if (!closed && mode === "sync" && env.PROFESSOR_REVIEW_ONCE) {
+        try {
+          await runReview(db, saved, env, info);
+        } catch (error) {
+          const allowed = ["expired","record","parts","digest","date","guard"];
+          info("review-skipped", { reason: allowed.includes(error.message) ? error.message : "transaction" });
+        }
+      }
     } catch (e) {
       batch.done = true;
       batch.error = e.publicStatus ? e.message : "扫描或提交失败，请核查授权和文件版本";
