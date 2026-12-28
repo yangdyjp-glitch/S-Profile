@@ -213,13 +213,18 @@ dialog .context-note + .school-fields {
   .ty-profile .services-table[data-school-counts] .progress-sort-col { width: 88px; }
 }
 .services-table .school-count-link {
-  justify-content: center;
+  display: block;
+  text-align: center;
+  color: var(--muted);
   width: 100%;
   min-height: 28px;
   font-size: inherit;
   padding: 0;
   line-height: 1.5;
 }
+.school-count-link [aria-hidden] { margin-inline: 0.28em; }
+.school-count-link .school-in-progress { color: #b45309; }
+.school-count-link .school-submitted { color: #167348; }
 .plan-contact > .mail-line {
   flex: 1 1 310px;
   min-width: 0;

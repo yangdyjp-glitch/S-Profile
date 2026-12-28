@@ -440,10 +440,12 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
           <td className="school-count-col">
             {schools ? (
               <button className="link school-count-link" type="button"
-                aria-label={st.name + "的出愿学校，拟出愿 " + schools.planned + "，已出愿 " + schools.submitted}
-                title={"拟出愿 " + schools.planned + "，已出愿 " + schools.submitted + " · 查看学校"}
+                aria-label={st.name + "的出愿学校，出愿中 " + schools.planned + "，已出愿 " + schools.submitted}
+                title={"出愿中 " + schools.planned + " / 已出愿 " + schools.submitted + " · 查看学校"}
                 onClick={() => go(studentPath(st.id, s.id) + "/school/list")}>
-                {schools.planned}/{schools.submitted}
+                <span className={schools.planned ? "school-in-progress" : undefined}>{schools.planned}</span>
+                <span aria-hidden="true">/</span>
+                <span className={schools.submitted ? "school-submitted" : undefined}>{schools.submitted}</span>
               </button>
             ) : <span className="subtle" title="无查看权限">—</span>}
           </td>
@@ -716,7 +718,7 @@ export function Workbench({
                     <th key={key} scope="col" className={"choice-col" + (key === "progress" ? " progress-sort-col" : "")}
                       aria-sort={directionFor(key)}>{columnHeading(key)}</th>
                   ))}
-                  {showSchoolCounts && <th scope="col" className="school-count-col">拟/已出愿</th>}
+                  {showSchoolCounts && <th scope="col" className="school-count-col" title="出愿中 / 已出愿">出愿进度</th>}
                   {resultColumn && <th scope="col" className="closure-col">{resultColumn}</th>}
                   {resultColumn && <th scope="col" className="performance-col">工资计入情况</th>}
                   {resultColumn && <th scope="col" className="tail-col">尾款</th>}
