@@ -201,14 +201,38 @@ assert.equal((await checkCard(other)).boxes.length, 0);
 const firstCard = await checkCard(teacher);
 assert.deepEqual([firstCard.professors, firstCard.repliedProfessors, firstCard.replies], [1, 1, 2]);
 const msg = data.rows.find((m) => m.kind === "reply" && m.unread);
+const supervisor = { id: "lead", name: "教务主管", role: "user", isAcademicSupervisor: true };
+const alerted = async (actor, id) => (await api("summary", actor)).alerts.some(m => m.id === id);
 await api("open", other, "s1", { id: msg.id }, 403);
 await api("file?id=" + msg.id + "&part=0", other, "s1", null, 403);
+await api("file?id=" + msg.id + "&part=0", teacher);
+assert.ok(await alerted(supervisor, msg.id));
 assert.equal((await api("open", teacher, "s1", { id: msg.id })).body.trim(), "Received");
 assert.equal((await api("file?id=" + msg.id + "&part=0", teacher)).trim(), "example");
 assert.equal((await api("summary", teacher)).unread, 4);
-assert.equal((await api("summary")).unread, 5);
 assert.equal((await checkCard(teacher)).unread, 4);
-assert.equal((await checkCard(admin)).unread, 5);
+for (const manager of [admin, supervisor]) {
+  assert.equal((await api("summary", manager)).unread, 4);
+  assert.equal(await alerted(manager, msg.id), false);
+  const card = await checkCard(manager);
+  assert.equal(card.unread, 4);
+  assert.equal(card.messages, firstCard.messages);
+  assert.equal(card.review, firstCard.review);
+  assert.equal(card.replies, firstCard.replies);
+  assert.equal((await api("list", manager)).rows.find(m => m.id === msg.id).unread, 0);
+}
+// Reading as a manager only clears that manager's personal notice.
+const separate = data.rows.find(m => m.unread && m.id !== msg.id);
+await api("open", supervisor, "s1", { id: separate.id });
+assert.equal((await checkCard(supervisor)).unread, 3);
+assert.ok(await alerted(admin, separate.id));
+assert.ok(await alerted(teacher, separate.id));
+await api("open", admin, "s1", { id: separate.id });
+assert.equal((await checkCard(admin)).unread, 3);
+assert.equal((await checkCard(teacher)).unread, 4);
+assert.equal((await api("summary", supervisor)).unread, 3);
+await api("open", teacher, "s1", { id: msg.id });
+assert.equal((await api("summary", admin)).unread, 3);
 const multi = data.rows.find((m) => m.subject === "Application 4");
 await api("assign", admin, "s1", {
   id: multi.id,
@@ -251,11 +275,16 @@ assert.equal(data.rows.filter((m) => m.kind === "reply").length, 6);
 assert.deepEqual(await db.prepare("select * from services order by id").all(), before);
 await write("UPDATE services SET data=? WHERE id='a'", JSON.stringify({ teacher: "O" }));
 await api("open", teacher, "s1", { id: msg.id }, 403);
+assert.ok(await alerted(other, msg.id));
+assert.ok(await alerted(admin, msg.id));
+await api("open", other, "s1", { id: msg.id });
+assert.equal(await alerted(supervisor, msg.id), false);
 assert.equal((await api("list", other)).rows.length, 14);
 assert.deepEqual(await api("card", teacher), { allowed: false });
 assert.equal((await checkCard(other)).professors, 2);
 app.close();
 const store = mailStore(join(dir, "application-mail.sqlite"), secret);
+assert.equal(store.one("SELECT COUNT(*) n FROM views WHERE msg=? AND actor IN ('A','lead')", msg.id).n, 0);
 assert.ok(!Buffer.from(store.one("SELECT token FROM boxes").token).includes("secretTest"));
 assert.ok(!Buffer.from(store.one("SELECT raw FROM messages").raw).includes("Subject:"));
 const add = (student, addr) =>
@@ -270,14 +299,34 @@ for (const [student, addr, ids] of [
 }
 assert.equal(store.one("SELECT count(*) n FROM contacts WHERE student='s2'").n, 1);
 assert.equal(store.one("SELECT kind FROM messages ORDER BY id DESC LIMIT 1").kind, "review");
+// Even a historical view must not suppress an unassigned message.
+const unassigned = store.run(
+  "INSERT INTO messages(box,dir,at,notice,kind) VALUES(?,'in',?,1,'review')", box, Date.now(),
+).lastInsertRowid;
+store.run("INSERT INTO views VALUES(?,?,?)", unassigned, other.id, Date.now());
 store.close();
 app = createMail(dir, secret, db, fake);
 await wait(60);
-assert.equal((await api("list")).rows.length, 15);
+assert.equal(await alerted(admin, msg.id), false);
+assert.equal(await alerted(supervisor, msg.id), false);
+assert.ok(await alerted(admin, unassigned));
+assert.ok(await alerted(supervisor, unassigned));
+assert.equal(await alerted(other, unassigned), false);
+assert.equal((await api("list")).rows.length, 16);
 await checkCard(admin);
 await checkCard(other);
 await checkCard(other, "s2");
+// Fail safe when ownership cannot be resolved. A fixed account link wins
+// even if the display name changes.
+await write('UPDATE "user" SET name=? WHERE id=?', teacher.name, other.id);
+assert.ok(await alerted(supervisor, msg.id));
 app.close();
+await write("UPDATE catalogs SET data=? WHERE id=?", JSON.stringify({name: other.name, active: true}), other.id);
+app = createMail(dir, secret, db, fake, { teacherLinks: new Map([[other.id, other.id]]) });
+assert.equal(await alerted(supervisor, msg.id), false);
+assert.ok(await alerted(admin, unassigned));
+app.close();
+await write('UPDATE "user" SET name=? WHERE id=?', other.name, other.id);
 await testFirstBinding();
 storage.close();
 

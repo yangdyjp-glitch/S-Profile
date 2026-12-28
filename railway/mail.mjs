@@ -110,6 +110,22 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     const activeTeacher = !!id && catalog.some(t => t.id === id && t.active !== false && !t.deleted);
     return { manager, activeTeacher, total: list.length, list: list.filter((s) => id && s.teacher === id) };
   }
+  // Only a service's current teacher can clear its notices for management.
+  // Reuse the access resolver, including fixed account links and ambiguous-name checks.
+  async function serviceReaders(list) {
+    const [members, rows] = await Promise.all([
+      query('SELECT id,name FROM "user" WHERE coalesce(banned,0)=0'),
+      query("SELECT id,data FROM catalogs WHERE kind='teacher'"),
+    ]);
+    const catalog = rows.map(r => ({ ...unpack(r), id: r.id }));
+    const byName = Map.groupBy(members, u => u.name);
+    const readers = new Map();
+    for (const user of members) {
+      const teacher = responsibleTeacher(linksByAccount, user, byName.get(user.name), catalog, true);
+      if (teacher && catalog.some(t => t.id === teacher && t.active !== false)) readers.set(teacher, user.id);
+    }
+    return JSON.stringify(Object.fromEntries(list.map(s => [s.id, readers.get(s.teacher)])));
+  }
   const directoryService=createDirectory(db,store,scope,env);
   const {scan}=directoryService;
   const roots=(env.PROFESSOR_DRIVE_ROOTS||"").split(",").map(s=>s.trim()).filter(Boolean);
@@ -184,18 +200,27 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
         action,
         JSON.stringify(data),
       );
-    const brief = `SELECT m.id,b.student,b.address,m.service,m.dir,m.at,m.subject,m.sender,m.recipients,m.kind,m.reason,m.parent,m.notice,m.partial,
-      (m.notice=1 AND v.msg IS NULL) AS unread FROM messages m JOIN boxes b ON b.id=m.box
-      LEFT JOIN views v ON v.msg=m.id AND v.actor=?`;
+    // Derive management reminders from real per-account views. Do not mark
+    // a manager as having opened a message or mutate the original IMAP flags.
+    const shared = manager && list.length && get && ["summary", "card", "list"].includes(op);
+    const readers = shared ? "WITH owners AS MATERIALIZED (SELECT key AS service, value AS account FROM json_each(?)) " : "";
+    const params = shared ? [await serviceReaders(list), actor.id] : [actor.id];
+    const source = `FROM messages m JOIN boxes b ON b.id=m.box
+      LEFT JOIN views v ON v.msg=m.id AND v.actor=?` + (shared ? `
+      LEFT JOIN owners o ON o.service=m.service
+      LEFT JOIN views teacher_view ON teacher_view.msg=m.id AND teacher_view.actor=o.account` : "");
+    const unread = "m.notice=1 AND v.msg IS NULL" + (shared ? " AND teacher_view.msg IS NULL" : "");
+    const brief = readers + `SELECT m.id,b.student,b.address,m.service,m.dir,m.at,m.subject,m.sender,m.recipients,m.kind,m.reason,m.parent,m.notice,m.partial,
+      (${unread}) AS unread ${source}`;
     if (get && op === "summary") {
       if (!ids.length)
         return json({ allowed: manager && !student, unread: 0, alerts: [], issues: [], problems: 0 });
       const alerts = all(
         brief +
-          " WHERE m.notice=1 AND v.msg IS NULL" +
+          " WHERE " + unread +
           (student ? " AND b.student=?" : "") +
           " ORDER BY m.at DESC",
-        actor.id,
+        ...params,
         ...(student ? [student] : []),
       ).filter(visible);
       const issues = all("SELECT student,preferred FROM boxes WHERE enabled=1 AND issue IS NOT NULL").filter((b) =>
@@ -236,14 +261,13 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       // Count only the records available in the student's mailbox. Do not poll message contents.
       const placeholders = ids.map(() => "?").join(",");
       const counts = one(
-        `SELECT COUNT(*) AS messages,
+        readers + `SELECT COUNT(*) AS messages,
            COUNT(*) FILTER (WHERE m.kind='reply') AS replies,
            COUNT(*) FILTER (WHERE m.kind IN ('pending','review')) AS review,
-           COUNT(*) FILTER (WHERE m.notice=1 AND v.msg IS NULL) AS unread
-         FROM messages m JOIN boxes b ON b.id=m.box
-         LEFT JOIN views v ON v.msg=m.id AND v.actor=?
+           COUNT(*) FILTER (WHERE ${unread}) AS unread
+         ${source}
          WHERE b.student=? AND (m.service IN (${placeholders})${manager ? " OR COALESCE(m.service,'')=''" : ""})`,
-        actor.id, student, ...ids,
+        ...params, student, ...ids,
       );
       const { professors, repliedProfessors } = one(
         `SELECT COUNT(*) AS professors, COUNT(*) FILTER (WHERE replied) AS repliedProfessors
@@ -268,7 +292,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       )
         .filter(visibleBox)
         .map((b) => ({ ...b, busy: sync.busy(b.id) }));
-      const rows = all(brief + " WHERE b.student=? ORDER BY m.at DESC,m.id DESC", actor.id, student).filter(
+      const rows = all(brief + " WHERE b.student=? ORDER BY m.at DESC,m.id DESC", ...params, student).filter(
         visible,
       );
       const contacts = all(
@@ -384,7 +408,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       return json({ ok: true });
     }
     const id = Number(input.id);
-    const m = one(brief + " WHERE m.id=? AND b.student=?", actor.id, id, student);
+    const m = one(brief + " WHERE m.id=? AND b.student=?", ...params, id, student);
     if (!m || !visible(m)) fail();
     if ((get && op === "file") || (!get && op === "open")) {
       const raw = store.read("original:" + m.address, one("SELECT raw FROM messages WHERE id=?", id).raw);
@@ -409,6 +433,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       run("INSERT OR IGNORE INTO views VALUES(?,?,?)", id, actor.id, Date.now());
       return json({
         ...m,
+        unread: 0,
         to: data.to,
         cc: data.cc,
         body: data.body,
