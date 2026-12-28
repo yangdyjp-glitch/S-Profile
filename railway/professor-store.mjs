@@ -5,6 +5,25 @@ import { associate, shared, emailOf, summarize } from "./professor-records.mjs";
 
 const tables = ["people", "files", "sources", "choices"];
 const encode = JSON.stringify;
+// Only keep IDs, never the journal payloads. Other processes can still use the
+// durable journal when they encounter a revision that was not committed here.
+const recent = new WeakMap();
+export function affected(db, seq) {
+  return recent.get(db)?.get(seq);
+}
+export function changedPeople(changes) {
+  const ids = new Set();
+  for (const {k,id,old,row} of changes) {
+    if (k === "choices") continue;
+    if (k === "people") ids.add(id);
+    else if (k === "sources") {
+      if (old) ids.add(old.professor);
+      if (row) ids.add(row.professor);
+    } else return null;
+    if (ids.size > 2048) return null;
+  }
+  return [...ids];
+}
 // Identical catalog rows share their field values, but keep independent provenance and IDs.
 export function* sourceRows(state, sources=state.sources.values()) {
   for (const row of sources) {
@@ -85,6 +104,10 @@ export async function change(db, state, { actor, action, reason, batch = randomU
   try {
     await db.batch([log, ...upserts, ...deletes, ...extra]);
     state.seq++;
+    if (!recent.has(db)) recent.set(db,new Map());
+    const events = recent.get(db);
+    events.set(state.seq,changedPeople(changes));
+    if (events.size > 256) events.delete(events.keys().next().value);
   } catch (e) {
     if (/unique|duplicate/i.test(e.message)) requireValue(false, "资料已变化，请刷新核对", 409);
     throw e;

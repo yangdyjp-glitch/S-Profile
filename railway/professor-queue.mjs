@@ -46,7 +46,7 @@ function sorted(state, store, catalog) {
   return directory(state,store);
 }
 
-export async function queueRequest({db, store, scan, actorId, input, get, service}) {
+export async function queueRequest({db, store, scan, page, actorId, input, get, service}) {
   const {action} = input;
   const reading = action === "queue-count" || action === "queue";
   check(get === (reading || action === "queue-find"), "请求方式无效", 405);
@@ -77,13 +77,14 @@ export async function queueRequest({db, store, scan, actorId, input, get, servic
     const limit = workbook ? 300 : 50;
     check(Array.isArray(input.rows) && input.rows.length && input.rows.length<=limit, "每批可录入 1–"+limit+" 位教授");
   }
-  const state = remove || bySelection
-    ? (await selected(db, service, remove ? [] : input.ids)).state
+  const cached = action==="queue-find" && scan.catalog && await page?.candidates();
+  const state = cached || remove || bySelection
+    ? (await selected(db, service, remove || cached ? [] : input.ids)).state
     : await snapshot(db);
   const saved = state.choices.get(service.id) || {student:service.student, ids:[], words:""};
   check(saved.student === service.student, "学生信息有变，请刷新核对",409);
   const ids = new Set(saved.ids);
-  const list = sorted(state,store,scan.catalog);
+  const list = cached || sorted(state,store,scan.catalog);
   if (action === "queue-find") {
     const q = compact(input.q).slice(0,100);
     const profiles = q ? list.map(x=>x.profile).filter(p =>

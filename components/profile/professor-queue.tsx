@@ -73,14 +73,15 @@ function ProfessorQueue({target}:{target:Target}) {
   useEffect(()=>{
     if (!listing && !finding) return;
     let live=true;
+    const controller = new AbortController();
     const q = finding ? term : "";
     const timer = window.setTimeout(()=>{
       setBusy(true);
-      getDirectory<Page>(finding?"queue-find":"queue",{student,service,q}).then(r=>{
+      getDirectory<Page>(finding?"queue-find":"queue",{student,service,q},controller.signal).then(r=>{
         if(live){setPeople(r.people);fail("");}
       }).catch(e=>{if(live)fail(e.message);}).finally(()=>{if(live)setBusy(false);});
     },0);
-    return ()=>{live=false;window.clearTimeout(timer);};
+    return ()=>{live=false;controller.abort();window.clearTimeout(timer);};
   },[listing,finding,student,service,term,revision]);
   async function save(data:object,remove=false){
     setBusy(true);fail("");notify("");

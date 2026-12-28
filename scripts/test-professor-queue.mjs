@@ -9,6 +9,7 @@ import { openStorage } from "../railway/storage.mjs";
 import { digest } from "../railway/professor-ai.mjs";
 import { assemble } from "../railway/catalog-sync.mjs";
 import { snapshot, change } from "../railway/professor-store.mjs";
+import { catalogPages } from "../railway/professor-pages.mjs";
 import ExcelJS from "exceljs";
 import { professorHeaders, parseProfessorWorkbook, workbookPrompt } from "../lib/profile/professor-workbook.ts";
 
@@ -141,6 +142,26 @@ try {
   const updated = await api(teacher,"list",{page:"0",school:"新大学"});
   assert.deepEqual(updated.people.map(p=>p.id),[id]);
   assert.equal((await api(admin,"list",{page:"0",q:"teacher299",school:row.school})).count,0);
+  const isolated = catalogPages(db,local);
+  const [schools,byName] = await Promise.all([
+    isolated({schools:"1"}),isolated({page:0,q:"teacher299"})
+  ]);
+  assert(schools.schools.includes("新大学"));
+  assert.deepEqual(byName.people,updated.people);
+  const editState = await snapshot(db);
+  for (let n=0; n<40; n++) {
+    await change(db,editState,{actor:"A",action:"edit",reason:"test"},s=>{
+      const person = s.people.get(id);
+      s.people.set(id,{...person,edits:{...person.edits,school:"复核学校"+n}});
+    });
+  }
+  const latest = await isolated({page:0,school:"复核学校39"});
+  assert.deepEqual(latest.people.map(p=>p.id),[id]);
+  assert.equal(latest.seq,editState.seq);
+  assert.equal((await isolated({page:0,school:"新大学"})).count,0);
+  assert(!(await isolated({schools:"1"})).schools.includes("新大学"));
+  assert.deepEqual((await api(admin,"list",{page:"0",q:"复核学校39"})).people,latest.people);
+  isolated.close();
   assert.equal(local.all("SELECT id FROM messages").length,1);
   sheet.getCell("A301").value="other";
   await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/301 行/);

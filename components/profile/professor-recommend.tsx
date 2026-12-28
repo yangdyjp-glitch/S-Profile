@@ -6,8 +6,8 @@ import type { Service } from "../../lib/profile/model";
 import "./professors.css";
 
 export const endpoint = "mail/directory";
-export const getDirectory = <T,>(action: string, values: Record<string, string> = {}) =>
-  request<T>(endpoint + "?" + new URLSearchParams({ action, ...values }));
+export const getDirectory = <T,>(action: string, values: Record<string, string> = {}, signal?:AbortSignal) =>
+  request<T>(endpoint + "?" + new URLSearchParams({ action, ...values }),"GET",undefined,undefined,undefined,signal);
 export const postDirectory = (action: string, data: object = {}) =>
   request(endpoint, "POST", { action, ...data });
 export type Professor = {

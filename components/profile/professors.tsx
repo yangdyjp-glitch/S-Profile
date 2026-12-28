@@ -65,12 +65,13 @@ function MergeSearch({ profile, value, choose }: {profile:Professor; value:strin
   const [problem, fail] = useState("");
   useEffect(()=>{
     let live = true;
+    const controller = new AbortController();
     const timer = setTimeout(()=>{
-      getDirectory<List>("list",{page:String(page),q:term}).then(r=>{
+      getDirectory<List>("list",{page:String(page),q:term},controller.signal).then(r=>{
         if(live){ set(r.people.filter(t=>t.id!==profile.id));count(r.count??0);fail(""); }
       }).catch(e=>{if(live)fail(e.message);});
     },200);
-    return ()=>{live=false;clearTimeout(timer);};
+    return ()=>{live=false;controller.abort();clearTimeout(timer);};
   },[term,page,profile.id]);
   function changePage(next:number){choose("");set([]);turn(next);}
   return <>
@@ -315,13 +316,24 @@ export default function Professors() {
   const [term, search] = useState("");
   const reload = useCallback(()=>bump(n=>n+1),[]);
   useEffect(()=>{
-    const timer = setTimeout(()=>search(query),query ? 220 : 0);
+    const timer = setTimeout(()=>search(query),query ? 150 : 0);
     return ()=>clearTimeout(timer);
   },[query]);
   useEffect(()=>{
     if (term!==query) return;
+    const controller = new AbortController();
     let live=true;
-    getDirectory<List>("list", { page:String(page), q:term, school, status:stage })
+    const read = async () => {
+      const args = {page:String(page), q:term, school, status:stage};
+      try {
+        return await getDirectory<List>("list",args,AbortSignal.any([controller.signal,AbortSignal.timeout(6000)]));
+      } catch (e) {
+        const status = (e as {status?:number}).status;
+        if (!live || (status && ![502,503,504].includes(status))) throw e;
+        return getDirectory<List>("list",args,controller.signal);
+      }
+    };
+    read()
       .then(r=>{
         if(!live)return;
         if (page && !r.people.length) { turn(0);return; }
@@ -329,17 +341,18 @@ export default function Professors() {
       })
       .catch(e=>{if(live)setError(e.message);})
       .finally(()=>{if(live)settle(pageKey);});
-    return ()=>{live=false;};
+    return ()=>{live=false;controller.abort();};
   },[term,query,page,school,stage,pageKey]);
-  const ready = !!list && !list.preparing;
+  const preparing = !!list?.preparing;
   useEffect(()=>{
-    if(!ready) return;
+    if(preparing) return;
     let live=true;
-    getDirectory<{schools:string[]}>("list",{schools:"1"}).then(r=>{
+    const controller = new AbortController();
+    getDirectory<{schools:string[]}>("list",{schools:"1"},controller.signal).then(r=>{
       if(live){setSchools(r.schools || []);setSchoolError(false);}
     }).catch(()=>{if(live)setSchoolError(true);});
-    return ()=>{live=false;};
-  },[ready,revision]);
+    return ()=>{live=false;controller.abort();};
+  },[preparing,revision]);
   useEffect(() => {
     if (!list?.preparing) return;
     const timer = window.setTimeout(reload, 15000);

@@ -1,6 +1,6 @@
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { compact } from "./professor-ai.mjs";
-import { directory, requireValue as check } from "./professor-store.mjs";
+import { affected, changedPeople, directory, requireValue as check } from "./professor-store.mjs";
 
 const pageSize = 40;
 const revision = "SELECT max(seq) AS seq FROM professor_events";
@@ -49,57 +49,82 @@ export function legacyPage(people, input) {
 }
 const today = () => new Date().toISOString().slice(0,10);
 
-// Keep only search keys in memory. Pages and details always read the live records.
-// Replay small edits by ID. A Drive rebuild, a large journal gap or a date rollover
-// invalidates the index (paused profiles can change status at midnight).
+// The catalog has historical and manual sources. Their list summaries are
+// independent of the viewer. Never cache source rows or student mail evidence.
 export function catalogPages(db, store) {
-  let cache, building;
+  let cache, building, closed = false, timer;
   async function changed(seq, end) {
     if (end === seq) return [];
-    if (end < seq || end-seq > 32) return null;
-    const {results} = await db.prepare("SELECT CASE WHEN length(changes)<=262144 THEN changes END AS data FROM professor_events WHERE seq>? AND seq<=?").bind(seq,end).all();
-    if (results.length !== end-seq) return null;
+    if (end < seq || end-seq > 256) return null;
     const ids = new Set();
-    for (const row of results) {
-      const updates = row.data && JSON.parse(row.data);
-      if (!Array.isArray(updates)) return null;
-      for (const item of updates) {
-        if (item.k === "choices") continue;
-        if (item.k !== "people") return null;
-        ids.add(item.id);
+    for (let n=seq+1; n<=end; n++) {
+      const delta = affected(db,n);
+      if (delta === null) return null;
+      if (delta === undefined) {
+        // A different process committed this batch. Read only bounded events.
+        const {results} = await db.prepare("SELECT CASE WHEN length(changes)<=262144 THEN changes END AS data FROM professor_events WHERE seq>? AND seq<=?").bind(n-1,end).all();
+        if (results.length !== end-n+1) return null;
+        for (const row of results) {
+          const updates = row.data && JSON.parse(row.data);
+          const next = Array.isArray(updates) && changedPeople(updates);
+          if (!next) return null;
+          for (const id of next) ids.add(id);
+        }
+        break;
       }
+      for (const id of delta) ids.add(id);
     }
     return [...ids];
   }
-  async function build() {
-    const seq = (await db.prepare(revision).first()).seq || 0;
-    const day = today();
-    const updates = cache?.day === day ? await changed(cache.seq,seq) : null;
-    if (updates && !updates.length) return cache = {...cache,seq};
+  async function build(seq, day) {
+    const started = Date.now();
+    const updates = cache ? await changed(cache.seq,seq) : null;
+    if (updates && cache.day !== day) {
+      // Re-evaluate expiring pauses without invalidating unrelated professors.
+      for (const [id,p] of cache.keys) if (p.status==="暂停联系") updates.push(id);
+    }
+    if (updates && !updates.length) return cache = {...cache,seq,day};
     const keys = updates ? new Map(cache.keys) : new Map();
     const ids = updates ?? (await db.prepare("SELECT id FROM professor_people ORDER BY id").all()).results.map(r=>r.id);
-    for (let i=0; i<ids.length; i+=480) {
-      const chunk = ids.slice(i,i+480);
+    for (let i=0; i<ids.length; i+=900) {
+      if (closed) throw Error("Directory closed");
+      const chunk = ids.slice(i,i+900);
       const state = sortCatalog(await readProfiles(db,chunk));
+      const live = new Set();
+      for (const s of state.sources.values()) if (!s.historical) live.add(s.professor);
       for (const id of chunk) keys.delete(id);
-      for (const {profile:p} of directory(state,store))
-        keys.set(p.id,{school:p.school,status:p.status,text:searchable(p)});
+      for (const {profile:p} of directory(state,store)) {
+        keys.set(p.id,{school:p.school,status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
+      }
       await yieldTurn();
     }
     const ordered = [...keys.keys()].sort();
     const schools = [...new Set([...keys.values()].map(p=>p.school).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh"));
+    const ms = Date.now()-started;
+    if (!updates || ms>=500) console.info("professor-catalog search-index",JSON.stringify({
+      profiles:keys.size, refreshed:ids.length, full:!updates, ms
+    }));
     return cache = {keys, ordered, schools, seq, day};
   }
-  function index() {
-    return building ??= build().finally(()=>{building=undefined;});
+  async function index() {
+    const seq = (await db.prepare(revision).first()).seq || 0;
+    // A change made while an earlier build is running must be replayed too.
+    while (!closed) {
+      const day = today();
+      if (cache && cache.seq>=seq && cache.day===day) return cache;
+      if (building) { await building; continue; }
+      building = build(Math.max(seq,cache?.seq ?? 0),day).finally(()=>{building=undefined;});
+      return building;
+    }
+    throw Error("Directory closed");
   }
-  return async function page(input) {
+  async function page(input) {
     if (input.schools === "1") return { schools:(await index()).schools };
     const q = compact(input.q), school = input.school || "", status = input.status || "";
     const start = pageStart(input);
     let ids, total, count;
     if (!q && !school && !status) {
-      // People are JSON.stringify records; merged tombstones have a top-level merged ID.
+      // The first page must be available even before the index is warm.
       const active = ` FROM professor_people WHERE data NOT LIKE '%"merged":%'`;
       const [size, rows] = await db.batch([
         db.prepare("SELECT count(*) AS n"+active),
@@ -108,18 +133,46 @@ export function catalogPages(db, store) {
       total = count = Number(size.results[0].n);
       ids = rows.results.map(r=>r.id);
     } else {
-      const {keys,ordered} = await index();
+      const {keys,ordered,seq} = await index();
       total = keys.size;
-      const matches = ordered.filter(id=>{
+      ids = [];
+      count = 0;
+      for (const id of ordered) {
         const p = keys.get(id);
-        return (!school || school===p.school) && (!status || status===p.status) && (!q || p.text.includes(q));
-      });
-      count = matches.length;
-      ids = matches.slice(start,start+pageSize);
+        if ((school && school!==p.school) || (status && status!==p.status) || (q && !p.text.includes(q))) continue;
+        if (count>=start && ids.length<pageSize) ids.push(id);
+        count++;
+      }
+      const people = ids.map(id=>keys.get(id).profile);
+      if (people.every(Boolean)) return {people,total,count,seq};
     }
     const state = sortCatalog(await readProfiles(db,ids));
     const profiles = new Map(directory(state,store).map(({profile:p})=>[p.id,p]));
     const people = ids.map(id=>profiles.get(id)).filter(Boolean);
     return {people, total, count, seq:state.seq ?? ((await db.prepare(revision).first()).seq || 0)};
+  }
+  page.candidates = async () => {
+    const {keys,ordered} = await index();
+    const contacted = new Set(), list = [];
+    for (const id of ordered) {
+      const profile = keys.get(id).profile;
+      if (!profile) return null;
+      list.push({profile,contacted});
+    }
+    return list;
   };
+  page.start = (baseline) => {
+    const warm = async () => {
+      try {
+        if (!closed && (cache || await baseline())) await index();
+      } catch {
+        if (!closed) console.warn("professor-catalog index refresh deferred");
+      } finally {
+        if (!closed) timer = setTimeout(warm,15000).unref();
+      }
+    };
+    void warm();
+  };
+  page.close = () => { closed=true; clearTimeout(timer); };
+  return page;
 }
