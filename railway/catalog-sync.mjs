@@ -1,3 +1,4 @@
+import { supplement } from "./university-supplement.mjs";
 import { wave } from "./university-cohort.mjs";
 import { launchUniversity } from "./university-worker.mjs";
 import { randomUUID } from "node:crypto";
@@ -497,6 +498,13 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       });
       check(verified, "入库回读异常");
       pulse("success");
+      if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {
+        try {
+          await supplement(db,saved,env,info);
+        } catch(e) {
+          info("supplement-hold",{reason:["size","digest","scope","row","readback","guard"].includes(e.message)?e.message:"batch"});
+        }
+      }
       if (!closed && !universityTask && mode === "sync" && env.PROFESSOR_UNIVERSITY_WAVE === "20261228-22629") {
         try {
           if (await db.prepare("SELECT id FROM professor_runs WHERE id=?").bind(wave).first()) {

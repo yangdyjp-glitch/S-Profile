@@ -11,7 +11,7 @@ const site=(u,domain)=>{
   }catch{return false}
 };
 export function enrich(person, rows, item, evidence, now=Date.now()) {
-  if(!rows.length || (!item.unique&&!evidence.exactMail) || person.manual || person.merged || person.academicReview?.url ||
+  if(!rows.length || (!item.unique&&!evidence.exactMail&&!(evidence.values?.reference&&item.urls.includes(evidence.values.reference))) || person.manual || person.merged || person.academicReview?.url ||
       rows.some(s=>s.unavailable||s.removed||!s.catalog||personKey(s)!==item.identity)||
       ["email","school","name"].some(k=>Object.hasOwn(person.edits||{},k)))return;
   const p=summarize(person,rows,new Map(),localDay(now)).profile;

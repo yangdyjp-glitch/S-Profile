@@ -17,7 +17,7 @@ export function publicURL(raw,domain,base){
     const path=decodeURIComponent(u.pathname);
     if(/[@\\\x00-\x1f%]|(?:admin|login|logout|private|settings|callback|account|reset|unsubscribe|delete|update|wp-json|calendar|edit\.|mailform|shibboleth|contact-form|signin|signout|download|api\/|\/auth\/|\/cgi-bin\/.*mail)|\.(?:zip|png|ico|jpg|webp|pdf|docx?|pptx?|xlsx?|js|css|exe|csv|mp4|svg)$/i.test(path))return "";
     for(const [k,v]of u.searchParams){
-      if(!/^(?:lang|l|id|uid|rid|person_id|researcher_id|page|p|pageid|per|pp|submit|m|s|a[1-4]|o|org[1-3]_cd|systemid|code|no|pid|teacher|uid|view|post_type|page_id|cid|mode|cat|keyid)$/i.test(k)||
+      if(!/^(?:lang|l|id|uid|rid|person_id|researcher_id|page|p|pageid|per|pp|scrolltop|submit|m|s|a[1-4]|o|org[1-3]_cd|systemid|code|no|pid|teacher|uid|view|post_type|page_id|cid|mode|cat|keyid)$/i.test(k)||
         !/^[a-zA-Z0-9._-]{0,48}$/.test(v)||/delete|logout|reset|edit|login|admin/i.test(v))return "";
     }
     return u.href.length<=500?u.href:"";

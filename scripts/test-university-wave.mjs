@@ -24,6 +24,14 @@ const names=new Map([["見本太郎",[{id:"a",unique:true}]],["別人一郎",[{i
 assert.equal(parseUniversity(page,domain,names).evidence[0][1].values.major,"教育学専攻");
 assert.equal(parseUniversity({...page,html:"<title>受賞</title><h1>見本太郎</h1>"},domain,names).evidence.length,0);
 assert.equal(parseUniversity({...page,html:"<title>大学</title><article>見本太郎氏の講演</article>"},domain,names).evidence.length,0);
+const {lookup}=await import("../railway/university-supplement.mjs");
+const listing={name:"見本太郎",domain,url,values:{reference:url},method:"directory",checkedAt:Date.now()};
+const profile={key:"school|見本太郎",name:"見本太郎",urls:[],unique:true,domain};
+const pairs=new Map([[profile.key,[listing]]]);
+assert(lookup(profile,pairs)?.evidence.url===url);
+assert(!lookup({...profile,unique:false},pairs));
+assert(!lookup({...profile,domain:"other.ac.jp"},pairs));
+assert(!lookup(profile,new Map([[profile.key,[listing,{...listing,values:{reference:url+"2"}}]]])));
 const dir=await mkdtemp(join(tmpdir(),"uni-audit-"));
 const storage=await openStorage(dir),db=storage.DB;
 try{
