@@ -107,6 +107,11 @@ export function assemble(state, files, rows, bindings) {
     }
   const groups = new Map();
   const next = { files: new Map(bindings), sources: new Map(), people: new Map(), choices: new Map() };
+  for (const [id, person] of state.people) {
+    if (person.merged || !person.manual) continue;
+    next.people.set(id, person);
+    add(ids, identity({...person.manual, ...person.edits}), id);
+  }
   for (const f of files)
     if (!f.error)
       next.files.set(f.id, {
@@ -378,7 +383,8 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         const src = batch.files.find((f) => f.id === selected.id);
         if (src) info("workbook-eligible", stats(src, next));
       }
-      totals.duplicates = rows.length - totals.people;
+      // Standalone manual profiles have no workbook row to count against.
+      totals.duplicates = rows.length - new Set(Array.from(next.sources.values(), s => s.professor)).size;
       batch.done = true;
       batch.finished = Date.now();
       if (!formal) {

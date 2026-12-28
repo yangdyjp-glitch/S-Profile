@@ -11,6 +11,7 @@ export const getDirectory = <T,>(action: string, values: Record<string, string> 
 export const postDirectory = (action: string, data: object = {}) =>
   request(endpoint, "POST", { action, ...data });
 export type Professor = {
+  manual?: boolean;
   extra?: {col:string;label:string;value:string}[];
   id: string;
   name: string;
@@ -83,7 +84,8 @@ function Recommend({ s }: { s: Service }) {
     try {
       if (save) {
         await postDirectory("save", { service, student, words, ids: selected, seq: data?.seq });
-        notice("已保存 " + selected.length + " 位候选教授");
+        window.dispatchEvent(new Event("professor-queue-change"));
+        notice("已更新待发教授，已发记录会自动排除");
         close();
       } else {
         const result = await getDirectory<Candidates>("recommend", { student, service, words });
@@ -169,7 +171,7 @@ function Recommend({ s }: { s: Service }) {
           disabled={busy || !data || words !== data.words}
           onClick={() => update(true)}
         >
-          保存候选（{selected.length}）
+          更新待发教授（{selected.length}）
         </button>
       </div>
     </div>

@@ -7,6 +7,7 @@ import { serviceIdentity, tokyoDay } from "../../lib/profile/model";
 import { request, useSite, studentPath } from "./ui";
 import { AddContactPlan } from "./school-plans";
 import { DriveEntry, DriveMatches } from "./drive-matches";
+import { PendingCount } from "./professor-queue";
 import "./mail.css";
 
 type Person = {
@@ -152,10 +153,11 @@ export function useStudentMail(student?: string) {
   );
 }
 
-export function StudentMailCard({ student, name, mail }: { student: string; name: string; mail: ReturnType<typeof useStudentMail> }) {
+export function StudentMailCard({ student, name, service, mail }: { student: string; name: string; service: string; mail: ReturnType<typeof useStudentMail> }) {
   const { open } = useSite();
   const { summary: data, error, retry } = mail;
-  if (data && !data.allowed) return null;
+  const target = {student,service,name};
+  if (data && !data.allowed) return <PendingCount target={target} standalone/>;
   const show = (tab: MailTab) =>
     open(name + " · 学生邮件", <Mailbox student={student} initialTab={tab} />, true);
   const boxes = data?.boxes ?? [];
@@ -184,6 +186,7 @@ export function StudentMailCard({ student, name, mail }: { student: string; name
             <small className={issue ? "has-issue" : ""}>{status}</small>
           </div>
           <div className="student-mail-counts">
+              <PendingCount target={target}/>
             {([
               ["已发教授", data.professors, "位"],
               ["回复教授", data.repliedProfessors, "位"],

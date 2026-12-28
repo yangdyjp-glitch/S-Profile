@@ -286,3 +286,10 @@
     padding: 6px;
   }
 }
+.pf-queue details { margin-block: 12px; }
+.pf-queue summary { cursor: pointer; color: var(--primary); font-weight: 600; }
+.pf-queue details textarea { margin-block: 10px; }
+.pf-queue .pf-scroll table { min-width: 880px; }
+.pf-queue .pf-scroll td:first-child { white-space: nowrap; }
+.pf-queue input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--primary); }
+.pf-queue [role="status"] { color: var(--primary); }

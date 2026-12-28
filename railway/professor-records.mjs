@@ -374,6 +374,7 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
   return {
     profile: {
       ...profile,
+      ...(person.manual && { manual: true }),
       contacts: evidence.size,
       replies: replies.size,
       rate: evidence.size ? replies.size / evidence.size : null,

@@ -128,7 +128,22 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     }
     return JSON.stringify(Object.fromEntries(list.map(s => [s.id, readers.get(s.teacher)])));
   }
-  const directoryService=createDirectory(db,store,scope,env);
+  // A student's 学管 can prepare contacts without gaining access to their mailbox.
+  async function queueScope(actor, student, service) {
+    const access = await scope(actor, student);
+    const assigned = access.list.find(s => s.id === service);
+    if (assigned && (access.manager || access.activeTeacher)) return assigned;
+    if (actor.role !== "user" || !actor.name?.trim()) return;
+    const [users, managers, [row]] = await Promise.all([
+      query('SELECT id FROM "user" WHERE coalesce(banned,0)=0 AND name=?', actor.name),
+      query("SELECT id,data FROM catalogs WHERE kind='manager'"),
+      query("SELECT data FROM students WHERE id=?", student),
+    ]);
+    const id = responsibleTeacher(new Map(), actor, users, managers.map(m => ({...unpack(m), id:m.id})));
+    if (row && id && unpack(row).manager === id)
+      return (await services([student])).find(s => s.id === service);
+  }
+  const directoryService=createDirectory(db,store,scope,env,{queueScope});
   const {scan}=directoryService;
   const roots=(env.PROFESSOR_DRIVE_ROOTS||"").split(",").map(s=>s.trim()).filter(Boolean);
   async function load(){

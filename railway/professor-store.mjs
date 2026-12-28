@@ -118,7 +118,7 @@ export function merge(state, id, from) {
   const edits = { ...other.edits, ...p.edits };
   const prior = [p.edits?.status, other.edits?.status];
   edits.status = prior.includes("停止联系") ? "停止联系" : "待核实";
-  state.people.set(id, { ...p, edits, verified: false });
+  state.people.set(id, { ...p, ...(!p.manual && other.manual ? {manual:other.manual} : {}), edits, verified: false });
   for (const [key, s] of state.sources)
     if (s.professor === from) state.sources.set(key, { ...s, professor: id });
   for (const [key, c] of state.choices)
@@ -230,6 +230,9 @@ export function directory(state, store) {
   for (const p of state.people.values())
     if (!p.merged) {
       const sources = byPerson.get(p.id) || [];
+      // Manual records live with the person, not in the Drive file inventory.
+      if (p.manual) sources.push({ ...p.manual, id:"manual:" + p.id, file:"", sheet:"学管补录", row:1,
+        professor:p.id, historical:true, ambiguous:true, manual:true });
       list.push({
         ...summarize(p, sources, mail),
         sources: sources.map((s) => ({ ...s, mail: mail.get(s.id) || [] })),

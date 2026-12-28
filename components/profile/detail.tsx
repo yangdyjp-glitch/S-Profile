@@ -656,7 +656,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
             ]} />
           </section>
         )}
-        {s && <StudentMailCard key={st.id} student={st.id} name={st.name} mail={mail} />}
+        {s && <StudentMailCard key={s.id} student={st.id} name={st.name} service={s.id} mail={mail} />}
       </div>
       <div className="overview-records stack">
         {s && <ServiceHistoryPanels s={s} />}

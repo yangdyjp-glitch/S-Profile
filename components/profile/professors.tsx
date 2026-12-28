@@ -8,6 +8,7 @@ import { Report } from "./professor-report";
 
 type List = { preparing?: boolean; people: Professor[]; seq: number; manager: boolean; ai: boolean };
 type Source = {
+  manual?: boolean;
   id: string;
   file: string;
   sheet: string;
@@ -28,7 +29,7 @@ type Source = {
 type Detail = { profile: Professor; sources?: Source[]; locked?: string[]; seq: number };
 const status = ["可联系", "待核实", "暂停联系", "停止联系"];
 const date = (n: number | null) => (n ? new Date(n).toLocaleDateString("zh-CN", { timeZone: "Asia/Tokyo" }) : "—");
-const labels = {
+export const labels = {
   school: "学校",
   faculty: "所属研究科",
   major: "所属专攻",
@@ -57,7 +58,7 @@ function Badge({ text }: { text: string }) {
   );
 }
 
-function Profile({ p, list, reload }: { p: Professor; list: List; reload: () => void }) {
+export function Profile({ p, list, reload }: { p: Professor; list: List; reload: () => void }) {
   const { notice, close } = useSite();
   const [info, setInfo] = useState<Detail>(),
     [error, setError] = useState(""),
@@ -100,7 +101,7 @@ function Profile({ p, list, reload }: { p: Professor; list: List; reload: () => 
         <Badge text={current.status} />
       </div>
       <small>
-        来源为申请校信息库，共 {current.sourceCount}{" "}
+        {current.manual ? "含学管补录资料" : "来源为申请校信息库"}，共 {current.sourceCount}{" "}
         条记录。同一教授的多条记录按更新时间排序，优先显示最近填写的字段。
       </small>
       <div className="pf-grid">
@@ -210,13 +211,13 @@ function Profile({ p, list, reload }: { p: Professor; list: List; reload: () => 
             <summary>申请校信息库原始记录（{current.sourceCount}）</summary>
             {info?.sources?.map((s) => (
               <div className="pf-line" key={s.id}>
-                <a
+                {s.manual ? <b>学管补录</b> : <a
                   href={"https://drive.google.com/open?id=" + encodeURIComponent(s.file)}
                   target="_blank"
                   rel="noreferrer"
                 >
                   {s.sheet} · 第 {s.row} 行 · v{s.version}
-                </a>
+                </a>}
                 <div>{[s.school, s.faculty, s.major, s.email, s.name, s.title, s.keywords].join(" · ")}</div>
                 <div>
                   {s.reference && (
@@ -236,7 +237,7 @@ function Profile({ p, list, reload }: { p: Professor; list: List; reload: () => 
                     {x.label}　{x.value}
                   </small>
                 ))}
-                {current.sourceCount > 1 && (
+                {!s.manual && current.sourceCount > 1 && (
                   <div className="pf-bar">
                     <button className="btn" disabled={!canSave} onClick={() => run("split", { source: s.id })}>
                       拆为新档案
@@ -343,7 +344,7 @@ export default function Professors() {
         ) : (
           list && (
             <>
-              <small>资料来自申请校信息库。点击教授姓名可查看完整资料和申请条件。</small>
+              <small>资料来自申请校信息库和学管补录。点击教授姓名可查看完整资料和申请条件。</small>
               <div className="pf-bar">
                 <label className="pf-search">
                   <Search size={16} />
@@ -395,63 +396,7 @@ export default function Professors() {
                   重置
                 </button>
               </div>
-              <div className="pf-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      {[
-                        "教授 / 职称",
-                        "学校 / 研究科",
-                        "所属专攻",
-                        "研究方向关键词",
-                        "教授联系邮件",
-                        "官网",
-                        "状态",
-                      ].map((k) => (
-                        <th key={k}>{k}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {results.slice(page * 40, page * 40 + 40).map((p) => (
-                      <tr key={p.id} onClick={() => openProfile(p)}>
-                        <td>
-                          <button className="pf-link">
-                            {p.name}
-                            <ArrowUpRight size={14} />
-                          </button>
-                          <small>{p.title}</small>
-                        </td>
-                        <td>
-                          {p.school || "待补充"}
-                          <small>{p.faculty}</small>
-                        </td>
-                        <td>{p.major}</td>
-                        <td>{p.keywords}</td>
-                        <td>{p.email}</td>
-                        <td onClick={(e) => e.stopPropagation()}>
-                          {p.reference && (
-                            <a target="_blank" rel="noreferrer" href={p.reference}>
-                              教授介绍 ↗
-                            </a>
-                          )}
-                          {p.lab && (
-                            <>
-                              {p.reference && <br />}
-                              <a target="_blank" rel="noreferrer" href={p.lab}>
-                                研究室 ↗
-                              </a>
-                            </>
-                          )}
-                        </td>
-                        <td>
-                          <Badge text={p.status} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ProfessorTable people={results.slice(page * 40, page * 40 + 40)} openProfile={openProfile} />
               {!results.length && (
                 <div className="pf-empty">
                   <BookOpenCheck size={32} />
@@ -493,5 +438,69 @@ export default function Professors() {
         )}
       </div>
     </>
+  );
+}
+
+export function ProfessorTable({people, openProfile, action}: {people: Professor[]; openProfile: (p:Professor)=>void; action?: (p:Professor)=>React.ReactNode}) {
+  return (
+    <div className="pf-scroll">
+    <table>
+      <thead>
+        <tr>
+          {action && <th>操作</th>}
+          {[
+            "教授 / 职称",
+            "学校 / 研究科",
+            "所属专攻",
+            "研究方向关键词",
+            "教授联系邮件",
+            "官网",
+            "状态",
+          ].map((k) => (
+            <th key={k}>{k}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {people.map((p) => (
+          <tr key={p.id} onClick={() => openProfile(p)}>
+            {action && <td onClick={e=>e.stopPropagation()}>{action(p)}</td>}
+            <td>
+              <button className="pf-link">
+                {p.name}
+                <ArrowUpRight size={14} />
+              </button>
+              <small>{p.title}</small>
+            </td>
+            <td>
+              {p.school || "待补充"}
+              <small>{p.faculty}</small>
+            </td>
+            <td>{p.major}</td>
+            <td>{p.keywords}</td>
+            <td>{p.email}</td>
+            <td onClick={(e) => e.stopPropagation()}>
+              {p.reference && (
+                <a target="_blank" rel="noreferrer" href={p.reference}>
+                  教授介绍 ↗
+                </a>
+              )}
+              {p.lab && (
+                <>
+                  {p.reference && <br />}
+                  <a target="_blank" rel="noreferrer" href={p.lab}>
+                    研究室 ↗
+                  </a>
+                </>
+              )}
+            </td>
+            <td>
+              <Badge text={p.status} />
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
   );
 }

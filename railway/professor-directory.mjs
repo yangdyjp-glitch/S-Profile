@@ -1,6 +1,7 @@
 import { compact, model } from "./professor-ai.mjs";
 import { mailCredential } from "./professor-credential.mjs";
 import { catalogScanner } from "./catalog-sync.mjs";
+import { queueRequest } from "./professor-queue.mjs";
 import {
   change,
   directory,
@@ -76,6 +77,15 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
     const action = input.action || "list",
       actorId = actor.id;
     const admin = () => check(manager, "需要系统管理员权限", 403);
+    if (["queue-count","queue","queue-find","queue-add","queue-remove"].includes(action)) {
+      const student = input.student, id = input.service;
+      check(typeof student === "string" && student && typeof id === "string" && id, "请选择申请服务");
+      const service = adapters.queueScope ? await adapters.queueScope(actor, student, id)
+        : (await scope(actor,student)).list.find(s => s.id === id);
+      if (get && action === "queue-count" && !service) return {allowed:false};
+      check(service?.student === student && service.id === id && service.serviceType !== "teaching", "无权操作这份申请服务", 403);
+      return queueRequest({db, store, scan, actorId, input, get, service});
+    }
     if (!get || !["list", "detail", "capabilities"].includes(action)) admin();
     if (get && action === "capabilities") {
       if (!manager || !recommend || !input.student) return { recommend: false };
