@@ -148,7 +148,16 @@ async function readOnly(http,url,headers) {
   }
 }
 
-export async function listProgressBooks(roots, headers, http = fetch) {
+export function listProgressBooks(roots, headers, http = fetch) {
+  return listBooks(roots, headers, http, name => /(?:工作[进進][程度]表|[进進][学學]部工作表)/.test(name));
+}
+
+export function listCatalogBooks(roots, headers, http = fetch) {
+  return listBooks(roots, headers, http, name => /申[请請]校信息[库庫]/.test(name) &&
+    !/工作[进進][程度]表|[进進][学學]部工作表|模板|样例|示例/.test(name));
+}
+
+async function listBooks(roots, headers, http, accept) {
   const files = new Map(), seen = new Set(), queue = [...roots];
   const paths = new Map(roots.map(id => [id, []]));
   if (!queue.length || !queue.every(validDriveId)) throw new Error("Google Drive 根目录无效");
@@ -172,7 +181,7 @@ export async function listProgressBooks(roots, headers, http = fetch) {
         if (f.mimeType === folderType) {
           if (!paths.has(f.id)) paths.set(f.id, [f.name, ...paths.get(id)].slice(0,6));
           queue.push(f.id);
-        } else if (/(?:工作[进進][程度]表|[进進][学學]部工作表)/.test(f.name.replace(/\s/g,"")) && !/^~\$/.test(f.name) && !/(?:测试|\bTEST\b)/i.test(f.name))
+        } else if (accept(f.name.normalize("NFKC").replace(/\s/g,"")) && !/^~\$/.test(f.name) && !/(?:测试|\bTEST\b)/i.test(f.name))
           files.set(f.id, {...f, parent:id, path: paths.get(id)});
       }
       if (!page.nextPageToken) break;
@@ -203,6 +212,19 @@ export async function readProgressBook(file, headers, http = fetch) {
   if (after.version !== file.version || after.trashed || after.id !== file.id || !after.parents?.includes(file.parent) ||
       after.name !== file.name || buffer.length !== +file.size) throw new Error("Excel 位置或版本已变化，请重试");
   return buffer;
+}
+
+export async function readCatalogBook(file, headers, http = fetch) {
+  if (file.mimeType !== "application/vnd.google-apps.spreadsheet") return readProgressBook(file, headers, http);
+  if (!validDriveId(file.id) || !file.version || file.capabilities?.canDownload === false)
+    throw new Error("Excel 文件不可读取");
+  const url = filesUrl + "/" + file.id;
+  const res = await readOnly(http, url + "/export?mimeType=" + encodeURIComponent(mime), headers);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  const after = await (await readOnly(http,url + "?supportsAllDrives=true&fields=" + fileFields,headers)).json();
+  if (after.version !== file.version || after.trashed || after.id !== file.id || !after.parents?.includes(file.parent) ||
+      after.name !== file.name || !bytes.length || bytes.length >= 16777216) throw new Error("Excel 位置或版本已变化，请重试");
+  return bytes;
 }
 
 // Only list metadata already visible to the dedicated service account.

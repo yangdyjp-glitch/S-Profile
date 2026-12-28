@@ -1,3 +1,4 @@
+import { auditCatalog } from "./professor-catalog.mjs";
 import { randomUUID } from "node:crypto";
 import { compact, digest } from "./professor-ai.mjs";
 import { driveCredential } from "./professor-credential.mjs";
@@ -458,6 +459,8 @@ export function scanner(db, store, env = process.env, adapters = {}) {
     }
   }
   const tick = () => background().catch(() => log("error", { error: "扫描任务未完成" }));
+  if (!adapters.manual && hourly && !adapters.account)
+    auditCatalog(store,env,roots).catch(()=>console.warn("professor-catalog audit unavailable"));
   const ready = !adapters.manual && roots.length ? tick() : Promise.resolve();
   if (!adapters.manual && roots.length) {
     if (hourly) {
