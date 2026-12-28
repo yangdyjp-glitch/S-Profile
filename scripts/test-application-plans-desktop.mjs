@@ -62,7 +62,7 @@ try {
       teacher: teacherId,
       channel: cat("channel"),
       projects: [cat("project")],
-      major: "法学",
+      major: "计算机科学与技术及人工智能",
       original: ["2027-04"],
       status: "当期申请",
       collection: "收集中",
@@ -113,6 +113,25 @@ try {
     assert.equal(await page.locator('select[name="teacher"], select[name="manager"]').count(), 0);
     assert.equal(await button(page, "同步监控").count(), 0);
     assert.equal(await link.innerText(), planned + "/" + submitted);
+    assert.equal(await link.getAttribute("title"), "出愿中 " + planned + " / 已出愿 " + submitted + " · 查看学校");
+    const colors = await link.locator("span").evaluateAll(nodes => nodes.map(n => getComputedStyle(n).color));
+    assert.equal(colors[0], planned ? "rgb(180, 83, 9)" : colors[1]);
+    assert.equal(colors[2], submitted ? "rgb(22, 115, 72)" : colors[1]);
+    const major = page.locator(".services-table .major-text");
+    assert.equal(await major.locator("..").getAttribute("title"), "计算机科学与技术及人工智能");
+    assert.ok(await major.evaluate(n => n.scrollWidth > n.clientWidth && getComputedStyle(n).textOverflow === "ellipsis"));
+    if (phase === "progress" && !planned && !submitted) {
+      const original = page.viewportSize();
+      await page.setViewportSize({ width: 1920, height: original.height });
+      const difference = await major.evaluate(n => {
+        const nine = document.createRange();
+        nine.setStart(n.firstChild, 0);
+        nine.setEnd(n.firstChild, 9);
+        return n.getBoundingClientRect().width - nine.getBoundingClientRect().width;
+      });
+      assert.ok(Math.abs(difference) < 1, "The wide layout reserves nine Chinese characters for the major");
+      await page.setViewportSize(original);
+    }
     const column = await link.evaluate((button) => {
       const cell = button.closest("td");
       const headers = cell.closest("table").tHead.rows[0].cells;
@@ -124,7 +143,8 @@ try {
         aligned: cell.parentElement.cells.length === headers.length,
       };
     });
-    assert.equal(column.heading, "拟/已出愿");
+    assert.equal(column.heading, "出愿进度");
+    assert.equal(await page.locator("th.school-count-col").getAttribute("title"), "出愿中 / 已出愿");
     if (phase === "progress") assert.equal(column.before, "潜在风险");
     assert.equal(column.after, "最新跟进");
     assert.ok(column.followUpWidth >= 100, "Keep the follow-up column readable");

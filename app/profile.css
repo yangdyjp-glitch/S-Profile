@@ -1029,6 +1029,7 @@ summary:hover {
 .services-table {
   --cell-inset: 7px;
   --table-cell-padding: 6px var(--cell-inset);
+  --major-column-width: calc(9ic + 2 * var(--cell-inset));
   --name-edit-width: 22px;
   --name-edit-gap: 2px;
   --name-column-width: calc(var(--student-name-width) + var(--name-edit-width) + var(--name-edit-gap) + 2 * var(--cell-inset));
@@ -1070,9 +1071,16 @@ summary:hover {
   width: auto;
 }
 .services-table .major-col {
-  width: 11%;
+  width: var(--major-column-width);
 }
-.services-table.with-closures :is(.major-col, .closure-col) {
+.services-table .major-text {
+  display: block;
+  max-width: 9ic;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.services-table.with-closures .closure-col {
   width: 9.5%;
 }
 .services-table :is(.contract-col, .choice-col) {
