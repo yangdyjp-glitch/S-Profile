@@ -2,6 +2,7 @@ import { ImapFlow } from "imapflow";
 import { statfsSync } from "node:fs";
 
 const maxSize = 24 * 1024 * 1024;
+const seen = (item) => item?.flags instanceof Set && [...item.flags].some(flag => flag.toLowerCase() === "\\seen");
 const gap = (message) => Object.assign(new Error("mail gap"), { gap: message });
 export function client163(address, pass) {
   const imap = new ImapFlow({
@@ -28,6 +29,43 @@ export function synchronizer(store, directory, services, client = client163, mon
   const current = new Map();
   let stopped = false,
     scanning = false;
+  // At most two health signals per worker lifetime. No account, UID or message data.
+  let flagsReported = false, seenReported = false;
+  function reportFlags(available, applied) {
+    if (available && !flagsReported) {
+      flagsReported = true;
+      console.info("imap-seen: read-only flags received");
+    }
+    if (applied && !seenReported) {
+      seenReported = true;
+      console.info("imap-seen: remote read recorded");
+    }
+  }
+  // Fetch only flags for existing notices, in this mailbox's current UIDVALIDITY.
+  // A missing UID, an expunge or an empty response never proves a read.
+  async function refreshSeen(imap, box, folder, epoch, through, active) {
+    let after = 0;
+    while (after < through && active()) {
+      const pending = all(
+        `SELECT s.uid,s.msg FROM sources s JOIN messages m ON m.id=s.msg AND m.box=s.box
+         WHERE s.box=? AND s.folder=? AND s.epoch=? AND s.uid>? AND s.uid<=?
+           AND m.dir='in' AND m.notice=1 AND NOT EXISTS (SELECT 1 FROM imap_seen WHERE msg=m.id)
+         ORDER BY s.uid LIMIT 200`,
+        box.id, folder, epoch, after, through,
+      );
+      if (!pending.length) return;
+      const byUid = new Map(pending.map(row => [row.uid, row.msg]));
+      const flags = await imap.fetchAll([...byUid.keys()].join(","), { uid: true, flags: true }, { uid: true });
+      if (!active()) return;
+      const matched = flags.filter(item => byUid.has(item.uid) && item.flags instanceof Set);
+      const reads = matched.filter(seen);
+      if (reads.length) store.tx(() => {
+        for (const item of reads) store.markSeen(byUid.get(item.uid));
+      });
+      reportFlags(matched.length > 0, reads.length > 0);
+      after = pending.at(-1).uid;
+    }
+  }
   async function pull(imap, box, dir, folder, ids, active) {
     const key = dir + ":" + box.id;
     const state = await imap.mailboxOpen(folder, { readOnly: true });
@@ -35,8 +73,17 @@ export function synchronizer(store, directory, services, client = client163, mon
     if (!state.uidValidity) throw gap("服务器未提供文件夹标识");
     const cursor = one("SELECT * FROM cursors WHERE box=? AND folder=? AND epoch=?", box.id, folder, epoch);
     const start = (cursor?.uid || 0) + 1;
+    const checkEarlier = async () => {
+      if (dir !== "in" || !cursor || !state.exists) return;
+      try {
+        await refreshSeen(imap, box, folder, epoch, cursor.uid, active);
+      } catch {
+        throw gap("163 已读状态检查失败，将自动重试");
+      }
+    };
     if (!state.exists || (state.uidNext && state.uidNext <= start)) {
       monitor?.record(key,{remaining:0,uid:cursor?.uid||0});
+      await checkEarlier();
       return false;
     }
     const query = cursor ? { uid: start + ":*" } : { since: new Date(box.since + "T00:00:00Z") };
@@ -47,7 +94,7 @@ export function synchronizer(store, directory, services, client = client163, mon
       if (!active()) return false;
       const stat = statfsSync(directory);
       if (stat.bavail * stat.bsize < 200 * 1024 * 1024) throw gap("存储空间不足，已暂停拉取");
-      const info = await imap.fetchOne(String(uid), { size: true, internalDate: true }, { uid: true });
+      const info = await imap.fetchOne(String(uid), { size: true, internalDate: true, flags: dir === "in" }, { uid: true });
       if (!info) throw gap("邮件已移动，等待重新检索");
       const received = new Date(info.internalDate).getTime();
       if (!Number.isFinite(received)) throw gap("邮件时间异常");
@@ -56,10 +103,13 @@ export function synchronizer(store, directory, services, client = client163, mon
       const bytes = partial ? item?.headers : item?.source;
       if (!bytes) throw gap("未能读取原信");
       if (!active()) return false;
-      await store.ingest(box, dir, folder, epoch, uid, bytes, received, ids, partial);
+      const wasRead = dir === "in" && seen(info);
+      await store.ingest(box, dir, folder, epoch, uid, bytes, received, ids, partial, wasRead);
+      if (dir === "in") reportFlags(info.flags instanceof Set, wasRead && received >= box.created);
       monitor?.record(key,{progress:Date.now(),uid,remaining:uids.length-uids.indexOf(uid)-1});
     }
     if(!uids.length)monitor?.record(key,{remaining:0});
+    await checkEarlier();
     return uids.length > 40;
   }
   async function sync(id) {

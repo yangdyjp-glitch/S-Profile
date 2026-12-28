@@ -209,7 +209,8 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       LEFT JOIN views v ON v.msg=m.id AND v.actor=?` + (shared ? `
       LEFT JOIN owners o ON o.service=m.service
       LEFT JOIN views teacher_view ON teacher_view.msg=m.id AND teacher_view.actor=o.account` : "");
-    const unread = "m.notice=1 AND v.msg IS NULL" + (shared ? " AND teacher_view.msg IS NULL" : "");
+    const unread = "m.notice=1 AND v.msg IS NULL AND NOT EXISTS (SELECT 1 FROM imap_seen WHERE msg=m.id)" +
+      (shared ? " AND teacher_view.msg IS NULL" : "");
     const brief = readers + `SELECT m.id,b.student,b.address,m.service,m.dir,m.at,m.subject,m.sender,m.recipients,m.kind,m.reason,m.parent,m.notice,m.partial,
       (${unread}) AS unread ${source}`;
     if (get && op === "summary") {

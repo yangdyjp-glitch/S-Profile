@@ -104,6 +104,9 @@ const inbox = [
 ];
 let fail = false,
   epoch = 1;
+const seenUids = new Set();
+let failSeen = false, flagChecks = 0, downloads = 0;
+const flags = uid => new Set(seenUids.has(uid) ? ["\\Seen"] : ["\\Recent"]);
 const fake = (user, pass) => {
   assert.equal(pass, "secretTest");
   let folder;
@@ -123,7 +126,16 @@ const fake = (user, pass) => {
     async search() {
       return folder.map((_, i) => i + 1);
     },
-    async fetchOne(uid) {
+    async fetchAll(range, query, options) {
+      assert.equal(folder, inbox);
+      assert.deepEqual(query, { uid: true, flags: true });
+      assert.deepEqual(options, { uid: true });
+      flagChecks++;
+      if (failSeen) throw Error("offline");
+      return range.split(",").map(Number).map(uid => ({ uid, flags: flags(uid) }));
+    },
+    async fetchOne(uid, query) {
+      if (query.source || query.headers) downloads++;
       if (folder === inbox && uid === "9")
         return {
           internalDate: new Date(Date.now() + 1000),
@@ -136,6 +148,7 @@ const fake = (user, pass) => {
           ),
         };
       return {
+        flags: query.flags && folder === inbox ? flags(Number(uid)) : undefined,
         internalDate: new Date(Date.now() + (uid === "1" ? -50000 : 1000)),
         size: folder[uid - 1].length,
         source: folder[uid - 1],
@@ -202,7 +215,7 @@ const firstCard = await checkCard(teacher);
 assert.deepEqual([firstCard.professors, firstCard.repliedProfessors, firstCard.replies], [1, 1, 2]);
 const msg = data.rows.find((m) => m.kind === "reply" && m.unread);
 const supervisor = { id: "lead", name: "教务主管", role: "user", isAcademicSupervisor: true };
-const alerted = async (actor, id) => (await api("summary", actor)).alerts.some(m => m.id === id);
+const alerted = async (actor, id) => (await api("summary", actor, "")).alerts.some(m => m.id === id);
 await api("open", other, "s1", { id: msg.id }, 403);
 await api("file?id=" + msg.id + "&part=0", other, "s1", null, 403);
 await api("file?id=" + msg.id + "&part=0", teacher);
@@ -328,7 +341,83 @@ assert.ok(await alerted(admin, unassigned));
 app.close();
 await write('UPDATE "user" SET name=? WHERE id=?', other.name, other.id);
 await testFirstBinding();
+await testRemoteReads();
 storage.close();
+
+async function testRemoteReads() {
+  const fresh = mkdtempSync(join(tmpdir(), "profile-imap-seen-"));
+  inbox.splice(4);
+  seenUids.add(2); // Professor reply already read before the first poll.
+  app = createMail(fresh, secret, db, fake, { env: {} });
+  const accounts = [teacher, supervisor, admin];
+  const list = () => api("list", teacher, "first");
+  const { id } = await api("bind", teacher, "first", { ...bind, preferred: "mine" });
+  async function poll() {
+    await api("sync", admin, "first", { box: id });
+    for (let i = 0; i < 150; i++) {
+      const state = await list();
+      if (!state.boxes[0].busy) return state;
+      await wait(15);
+    }
+    assert.fail("remote read sync timed out");
+  }
+  try {
+    const first = await poll();
+    const reply = first.rows.find(m => m.kind === "reply" && m.notice);
+    const review = first.rows.find(m => m.kind === "review" && m.dir === "in");
+    assert.equal(reply.unread, 0);
+    assert.equal(review.unread, 1);
+    for (const actor of accounts) {
+      assert.equal((await api("summary", actor, "")).unread, 2);
+      assert.equal((await checkCard(actor, "first")).unread, 2);
+    }
+    await wait(100); // Let the scheduled first sync finish before the no-new-mail check.
+    const bodies = downloads, checks = flagChecks;
+    seenUids.add(3);
+    failSeen = true;
+    assert.match((await poll()).boxes[0].issue, /已读状态检查失败/);
+    assert.ok(await alerted(teacher, review.id));
+    failSeen = false;
+    const next = await poll();
+    assert.ok(flagChecks > checks);
+    assert.equal(next.boxes[0].issue, null);
+    assert.equal(downloads, bodies);
+    for (const actor of accounts) {
+      assert.equal((await api("summary", actor, "")).unread, 1);
+      assert.equal(await alerted(actor, review.id), false);
+      const card = await checkCard(actor, "first");
+      assert.equal(card.unread, 1);
+      assert.equal(card.review, first.rows.filter(m => m.kind === "review").length);
+      assert.equal(card.replies, 2);
+      assert.equal(card.messages, first.rows.length);
+    }
+    seenUids.clear();
+    await poll();
+    assert.equal(await alerted(teacher, review.id), false);
+    assert.equal(downloads, bodies);
+    const remaining = next.rows.find(m => m.unread);
+    await api("open", teacher, "first", { id: remaining.id });
+    await poll();
+    assert.equal(seenUids.size, 0);
+    assert.equal((await api("summary", admin, "")).unread, 0);
+    // A new UID generation can reuse a number for a different message.
+    epoch++;
+    inbox[3] = incoming(88, prof);
+    const replaced = await poll();
+    assert.equal(replaced.rows.length, first.rows.length + 1);
+    assert.equal((await checkCard(teacher, "first")).unread, 1);
+    seenUids.add(4);
+    await poll();
+    assert.equal((await checkCard(teacher, "first")).unread, 0);
+  } finally {
+    app.close();
+  }
+  const saved = mailStore(join(fresh, "application-mail.sqlite"), secret);
+  assert.equal(saved.one("SELECT COUNT(*) n FROM imap_seen").n, 3);
+  assert.equal(saved.one("SELECT COUNT(*) n FROM views").n, 1);
+  saved.close();
+  console.log("163 one-way Seen OK: first poll, flag-only refresh, retry, all roles, review, UID reuse, restart");
+}
 
 async function testFirstBinding() {
   const fresh = mkdtempSync(join(tmpdir(), "profile-first-mail-"));

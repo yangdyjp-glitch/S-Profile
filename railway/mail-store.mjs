@@ -25,6 +25,7 @@ export function mailStore(path, secret) {
     CREATE TABLE IF NOT EXISTS links(msg INTEGER REFERENCES messages, contact INTEGER REFERENCES contacts,
       PRIMARY KEY(msg,contact));
     CREATE TABLE IF NOT EXISTS views(msg INTEGER REFERENCES messages, actor TEXT, at INTEGER, PRIMARY KEY(msg,actor));
+    CREATE TABLE IF NOT EXISTS imap_seen(msg INTEGER PRIMARY KEY REFERENCES messages(id), observed_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT, at INTEGER, action TEXT, detail TEXT);
   `);
   const one = (q, ...args) => db.prepare(q).get(...args);
@@ -177,7 +178,10 @@ export function mailStore(path, secret) {
       candidates.map((addr) => contact(box.student, chosen, addr, x).id),
     );
   }
-  async function ingest(box, dir, folder, epoch, uid, raw, received, services, partial = false) {
+  // A shared inbox cannot identify the reader. Never forge a personal view
+  // or reopen a dismissed reminder when a mail client removes the Seen flag.
+  const markSeen = (msg) => run("INSERT OR IGNORE INTO imap_seen(msg,observed_at) VALUES(?,?)", msg, Date.now());
+  async function ingest(box, dir, folder, epoch, uid, raw, received, services, partial = false, seen = false) {
     const m = await decode(raw);
     const id = tx(() => {
       const insert = run(
@@ -199,6 +203,7 @@ export function mailStore(path, secret) {
         ? insert.lastInsertRowid
         : one("SELECT id FROM messages WHERE box=? AND dir=? AND hash=?", box.id, dir, m.hash).id;
       run("INSERT OR IGNORE INTO sources VALUES(?,?,?,?,?)", box.id, folder, epoch, uid, id);
+      if (dir === "in" && seen && received >= box.created) markSeen(id);
       run("INSERT OR REPLACE INTO cursors VALUES(?,?,?,?)", box.id, folder, epoch, uid);
       if (insert.changes && partial)
         run(
@@ -240,5 +245,5 @@ export function mailStore(path, secret) {
         AND upper(coalesce(m.subject,'')) NOT LIKE '%TEST%' AND coalesce(m.subject,'') NOT LIKE '%测试%'
         AND NOT EXISTS (SELECT 1 FROM links x WHERE x.msg=m.id AND x.contact<>c.id)`);
   }
-  return Object.assign(resultMonitor,{one, all, run, tx, seal, read, contact, ingest, retry, professorEvidence, close: () => db.close()});
+  return Object.assign(resultMonitor,{one, all, run, tx, seal, read, contact, ingest, markSeen, retry, professorEvidence, close: () => db.close()});
 }

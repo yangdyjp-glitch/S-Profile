@@ -258,7 +258,7 @@ function Alerts() {
               </small>
             </button>
           ))}
-          <small>系统每两分钟查收邮件。负责教务在这里打开原信后，主管和管理员的对应提醒会自动消失。管理人员先查看不影响负责教务的提醒。原信保留在“全部邮件”中。</small>
+          <small>系统每两分钟查收邮件并检查 163 已读状态。任何人在 163 将来信标为已读后，所有人的对应提醒都会消失。在这里查看不会改动 163。负责教务查看后，主管和管理员的提醒也会消失，管理人员先看不影响教务。</small>
         </>
       )}
     </div>
@@ -608,7 +608,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                       max={tokyoDay(new Date())}
                     />
                   </label>
-                  <small>只读同步收件箱和已发送。历史邮件不提醒。请核对学生和邮箱，授权后即开始同步。若已开启自动写入，OpenAI 将从导入的历史邮件和新邮件中提取教授信息，系统会将教授资料与回信写入对应 Excel。</small>
+                  <small>只读同步收件箱和已发送。历史邮件和 163 已读来信不提醒。在此查看不会改变 163 已读状态。请核对学生和邮箱，授权后即开始同步。若已开启自动写入，OpenAI 将从导入的历史邮件和新邮件中提取教授信息，系统会将教授资料与回信写入对应 Excel。</small>
                   <div className="mail-tools">
                     <button className="btn primary" disabled={busy}>
                       保存并同步
