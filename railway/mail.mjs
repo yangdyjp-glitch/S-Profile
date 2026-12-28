@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { mailAuthFailed, mailProvider } from "../lib/profile/mail-provider.mjs";
 import { managesAcademics } from "../lib/profile/account-access.mjs";
 import { responsibleTeacher, teacherLinks } from "../lib/profile/teacher-links.mjs";
 import { checkpoint } from "./sync-preflight.mjs";
@@ -136,9 +137,10 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
   }
   monitor.start({load,async retry(c){
     const people=await roster();
-    if(c.retry==="mail"&&people.some(p=>p.student===c.student)&&
-      one("SELECT 1 FROM boxes WHERE id=? AND student=? AND enabled=1 AND coalesce(issue,'') NOT LIKE '163 授权失败%'",c.box,c.student))
-      return sync.sync(c.box);
+    if (c.retry === "mail" && people.some(p => p.student === c.student)) {
+      const box = one("SELECT issue FROM boxes WHERE id=? AND student=? AND enabled=1", c.box, c.student);
+      if (box && !mailAuthFailed(box.issue)) return sync.sync(c.box);
+    }
     if(c.retry==="contact"&&people.some(p=>p.service===c.service&&p.student===c.student&&p.phase!=="paused"))
       return professors.scan(c);
     return false;
@@ -348,10 +350,8 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
           .trim()
           .toLowerCase(),
         token = String(input.token || "").trim();
-      check(
-        /^[a-z0-9_.-]{1,64}@163\.com$/.test(address) && /^[!-~]{6,128}$/.test(token),
-        "请输入 163 邮箱和客户端授权码",
-      );
+      check(mailProvider(address), "请填写 @163.com 或 @126.com 邮箱地址");
+      check(/^[!-~]{6,128}$/.test(token), "请填写邮箱客户端授权码");
       check(!input.preferred || valid(input.preferred), "请选择有效申请服务");
       const since = String(input.since || "");
       check(
@@ -415,7 +415,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       const raw = store.read("original:" + m.address, one("SELECT raw FROM messages WHERE id=?", id).raw);
       const data = await decode(raw);
       if (get) {
-        if (m.partial) fail("仅保存信头，请到 163 查看原信", 409);
+        if (m.partial) fail("仅保存信头，请到原邮箱查看原信", 409);
         const part = String(input.part);
         const attachment = data.attachments[Number(part)];
         if (part !== "raw" && !attachment) fail("附件不存在", 404);
@@ -443,7 +443,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       });
     }
     if (!get && op === "assign") {
-      if (m.partial) fail("仅保存信头，请到 163 核实", 409);
+      if (m.partial) fail("仅保存信头，请到原邮箱核实", 409);
       const service = input.service;
       check(valid(service), "请先确认申请服务");
       const kind = input.kind;

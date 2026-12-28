@@ -207,7 +207,7 @@ export function mailStore(path, secret) {
       run("INSERT OR REPLACE INTO cursors VALUES(?,?,?,?)", box.id, folder, epoch, uid);
       if (insert.changes && partial)
         run(
-          "UPDATE messages SET partial=1,kind='review',reason='超出 24 MB，仅保存信头，请到 163 查看原信' WHERE id=?",
+          "UPDATE messages SET partial=1,kind='review',reason='超出 24 MB，仅保存信头，请到原邮箱查看原信' WHERE id=?",
           id,
         );
       return insert.changes ? id : null;

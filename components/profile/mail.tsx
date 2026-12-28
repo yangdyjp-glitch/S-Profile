@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback, useRef, type FormEvent } from "react";
 import { Mail, ArrowLeft, Paperclip, RefreshCw, ChevronRight, Settings } from "lucide-react";
+import { mailProvider } from "../../lib/profile/mail-provider.mjs";
 import { profilePath } from "../../lib/profile/portal";
 import { serviceIdentity, tokyoDay } from "../../lib/profile/model";
 import { request, useSite, studentPath } from "./ui";
@@ -258,12 +259,49 @@ function Alerts() {
               </small>
             </button>
           ))}
-          <small>系统每两分钟查收邮件并检查 163 已读状态。任何人在 163 将来信标为已读后，所有人的对应提醒都会消失。在这里查看不会改动 163。负责教务查看后，主管和管理员的提醒也会消失，管理人员先看不影响教务。</small>
+          <small>系统每两分钟查收邮件并检查邮箱已读状态。任何人在原邮箱将来信标为已读后，所有人的对应提醒都会消失。在这里查看不会改变原邮箱的已读状态。负责教务查看后，主管和管理员的提醒也会消失，管理人员先看不影响教务。</small>
         </>
       )}
     </div>
   );
 }
+function MailCredentials({ bound }: { bound?: string }) {
+  const [address, setAddress] = useState(bound ?? "");
+  const provider = mailProvider(address);
+  return (
+    <>
+      <label>
+        学生专属邮箱
+        <input
+          required
+          name="address"
+          type="email"
+          placeholder="支持 @163.com 和 @126.com"
+          value={address}
+          onChange={(event) => setAddress(event.target.value)}
+          readOnly={!!bound}
+        />
+      </label>
+      <small role="status">
+        {provider
+          ? `已识别为网易 ${provider.name} 邮箱`
+          : "请填写完整的 @163.com 或 @126.com 邮箱地址，系统会自动识别。"}
+      </small>
+      <label>
+        {provider ? `${provider.name} 客户端授权码` : "客户端授权码"}
+        <input
+          key={provider?.name}
+          required
+          name="token"
+          type="password"
+          autoComplete="new-password"
+          placeholder="请先在邮箱开启 IMAP，请勿填写登录密码"
+        />
+      </label>
+    </>
+  );
+}
+
 function Mailbox({ student, initialTab = "已发教授", initial }: { student: string; initialTab?: MailTab; initial?: number }) {
   const { w, go, close, open } = useSite();
   const [data, set] = useState<List>(),
@@ -487,7 +525,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                       {b.issue}
                     </div>
                   )}
-                  {!b.sent && <small>尚未找到发件副本，请核对 163 网页端的已发送文件夹和客户端保存设置。</small>}
+                  {!b.sent && <small>尚未找到发件副本，请核对原邮箱网页端的已发送文件夹和客户端保存设置。</small>}
                   {data.manager && (
                     <div className="mail-tools">
                       <button
@@ -550,7 +588,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
               )}
               {canBind && box === undefined && (
                 <button className="btn primary" onClick={() => edit(null)}>
-                  绑定 163 邮箱
+                  绑定邮箱（163 / 126）
                 </button>
               )}
               {canBind && box !== undefined && (data.manager || box === null) && (
@@ -565,27 +603,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                   }}
                 >
                   {!data.manager && <small>只能为自己负责的学生首次绑定。请核对邮箱、申请服务和导入日期。绑定后如需修改，请联系教务主管或管理员。</small>}
-                  <label>
-                    学生专属邮箱
-                    <input
-                      required
-                      name="address"
-                      type="email"
-                      placeholder="学生申请邮箱 @163.com"
-                      defaultValue={box?.address}
-                      readOnly={!!box}
-                    />
-                  </label>
-                  <label>
-                    163 客户端授权码
-                    <input
-                      required
-                      name="token"
-                      type="password"
-                      autoComplete="new-password"
-                      placeholder="请先在 163 邮箱开启 IMAP，请勿填写登录密码"
-                    />
-                  </label>
+                  <MailCredentials bound={box?.address} />
                   <label>
                     {data.manager ? "优先归入" : "申请服务"}
                     <select
@@ -608,7 +626,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                       max={tokyoDay(new Date())}
                     />
                   </label>
-                  <small>只读同步收件箱和已发送。历史邮件和 163 已读来信不提醒。在此查看不会改变 163 已读状态。请核对学生和邮箱，授权后即开始同步。若已开启自动写入，OpenAI 将从导入的历史邮件和新邮件中提取教授信息，系统会将教授资料与回信写入对应 Excel。</small>
+                  <small>只读同步收件箱和已发送。历史邮件和原邮箱中已读的来信不提醒。在此查看不会改变原邮箱的已读状态。请核对学生和邮箱，授权后即开始同步。若已开启自动写入，OpenAI 将从导入的历史邮件和新邮件中提取教授信息，系统会将教授资料与回信写入对应 Excel。</small>
                   <div className="mail-tools">
                     <button className="btn primary" disabled={busy}>
                       保存并同步
@@ -672,7 +690,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                     {data.boxes.length
                       ? "同步完成后，可在全部邮件中查看原信或确认收件人。"
                       : canBind
-                        ? "请在邮箱设置中绑定学生专属的 163 申请邮箱。"
+                        ? "请在邮箱设置中绑定学生专属的 163 或 126 邮箱。"
                         : "请联系主管检查该学生的邮箱绑定。"}
                   </small>
                   {!data.boxes.length && canBind && (
@@ -683,7 +701,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                         edit(null);
                       }}
                     >
-                      绑定 163 邮箱
+                      绑定邮箱（163 / 126）
                     </button>
                   )}
                 </div>

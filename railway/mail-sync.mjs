@@ -1,12 +1,15 @@
+import { mailAuthFailed, mailProvider } from "../lib/profile/mail-provider.mjs";
 import { ImapFlow } from "imapflow";
 import { statfsSync } from "node:fs";
 
 const maxSize = 24 * 1024 * 1024;
 const seen = (item) => item?.flags instanceof Set && [...item.flags].some(flag => flag.toLowerCase() === "\\seen");
 const gap = (message) => Object.assign(new Error("mail gap"), { gap: message });
-export function client163(address, pass) {
+export function mailClient(address, pass) {
+  const provider = mailProvider(address);
+  if (!provider) throw gap("暂不支持该邮箱类型");
   const imap = new ImapFlow({
-    host: "imap.163.com",
+    host: provider.host,
     port: 993,
     secure: true,
     tls: { minVersion: "TLSv1.2" },
@@ -24,7 +27,7 @@ export function client163(address, pass) {
   return imap;
 }
 
-export function synchronizer(store, directory, services, client = client163, monitor) {
+export function synchronizer(store, directory, services, client = mailClient, monitor) {
   const { one, run, all } = store;
   const current = new Map();
   let stopped = false,
@@ -78,7 +81,7 @@ export function synchronizer(store, directory, services, client = client163, mon
       try {
         await refreshSeen(imap, box, folder, epoch, cursor.uid, active);
       } catch {
-        throw gap("163 已读状态检查失败，将自动重试");
+        throw gap("邮箱已读状态检查失败，将自动重试");
       }
     };
     if (!state.exists || (state.uidNext && state.uidNext <= start)) {
@@ -177,8 +180,9 @@ export function synchronizer(store, directory, services, client = client163, mon
       }
     } catch (e) {
       if (active()) {
-        const issue =
-          e.gap || (e.authenticationFailed ? "163 授权失败，请检查 IMAP 和授权码" : "连接或解析失败，将自动重试");
+        const issue = e.gap || (e.authenticationFailed
+          ? `${mailProvider(box.address)?.name || "邮箱"} 授权失败，请检查 IMAP 和授权码`
+          : "连接或解析失败，将自动重试");
         run("UPDATE boxes SET issue=?,failedAt=coalesce(failedAt,?) WHERE id=?", issue, Date.now(), id);
       }
     } finally {
@@ -205,7 +209,7 @@ export function synchronizer(store, directory, services, client = client163, mon
     monitor?.pulse("mail","start");
     try {
       const queue = all("SELECT id,issue FROM boxes WHERE enabled=1 ORDER BY last ASC")
-        .filter(b=>!monitor?.enabled || !b.issue?.startsWith("163 授权失败"));
+        .filter(b=>!monitor?.enabled || !mailAuthFailed(b.issue));
       async function work() {
         while (queue.length && !stopped) {
           await sync(queue.shift().id);

@@ -1,7 +1,8 @@
+import { mailAuthFailed } from "../lib/profile/mail-provider.mjs";
 import { compact, digest } from "./professor-ai.mjs";
 
 export const descriptions = {
-  auth: ["163 授权失败", "更新客户端授权后等待收发检查及补拉完成"],
+  auth: ["邮箱授权失败", "更新客户端授权后等待收发检查及补拉完成"],
   storage: ["存储保护", "核查持久卷剩余空间"],
   mail: ["邮箱没有进展", "核查网络、启用状态和上次游标"],
   inbox: ["收件检查失败", "核查收件文件夹和读取权限"],
@@ -26,7 +27,7 @@ export const descriptions = {
 export const bookId = (id) => (id ? digest(id).slice(0, 12) : undefined);
 export function reason(input) {
   const s = String(input?.message || input || "");
-  if (/163 授权失败/.test(s)) return "auth";
+  if (mailAuthFailed(s)) return "auth";
   if (/存储空间不足/.test(s)) return "storage";
   if (/服务账号配置|Google.*(?:401|根目录|授权)|授权目录/.test(s)) return "shared";
   if (/权限|只读|Google.*403|仅可查看/.test(s)) return "access";

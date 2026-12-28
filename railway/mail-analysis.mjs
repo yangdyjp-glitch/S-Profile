@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 export function ordinaryNotice(from, subject) {
   if (!from || !subject) return "";
   const title = subject.normalize("NFKC").trim();
-  const plain = title.replace(/^(?:【(?:网易|163|网易163)(?:免费)?(?:邮箱|帐号|账号|安全中心)?】|(?:网易|163|网易163)(?:免费)?邮箱)\s*[:·-]?\s*/, "");
+  const plain = title.replace(/^(?:【(?:网易|(?:网易)?(?:163|126))(?:免费)?(?:邮箱|帐号|账号|安全中心)?】|(?:网易|(?:网易)?(?:163|126))(?:免费)?邮箱)\s*[:·-]?\s*/, "");
   if (/^(?:新设备|异地|异常|陌生设备)登录(?:提醒|通知|警报)[!。]?$/.test(plain))
     return "系统通知 · 登录提醒";
   if (/^(?:(?:账号|帐号|邮箱|登录|安全|身份|注册)验证码|验证码)(?:\s*(?:为|是|:)?\s*\d{4,8})?[!。]?$/.test(plain))

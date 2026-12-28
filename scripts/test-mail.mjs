@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
+import { mailClient } from "../railway/mail-sync.mjs";
+import { reason } from "../railway/sync-checks.mjs";
 import { createMail } from "../railway/mail.mjs";
 import { openStorage } from "../railway/storage.mjs";
 import { mailStore } from "../railway/mail-store.mjs";
@@ -48,9 +50,16 @@ await sv("b", "s1", "O");
 await sv("c", "s2", "O");
 await sv("d", "s2", "T", "teaching");
 const before = await db.prepare("select * from services order by id").all();
-const address = "example@163.com",
+// Run the same integration suite for each supported domain.
+const provider = process.argv.includes("--126") ? "126" : "163";
+const address = `example@${provider}.com`,
   prof = "yamada@test.invalid",
   second = "sato@test.invalid";
+const imap = mailClient(address, "dummy");
+assert.equal(imap.host, `imap.${provider}.com`);
+assert.equal(imap.port, 993);
+assert.equal(imap.options.secure, true);
+assert.throws(() => mailClient("test@126.com.invalid", "dummy"));
 const out = (id, to, body) =>
   Buffer.from(
     [
@@ -112,6 +121,7 @@ const fake = (user, pass) => {
   let folder;
   return {
     async connect() {
+      if (fail === "auth") throw Object.assign(Error("denied"), { authenticationFailed: true });
       if (fail) throw Error("offline");
     },
     close() {},
@@ -187,7 +197,9 @@ await api("professors", admin, "s1", {service:"c",action:"bind",url:"https://doc
 assert.equal((await checkCard(admin)).boxes.length, 0);
 const bind = { address, token: "secretTest", since: "2026-01-01", preferred: "a" };
 await api("bind", teacher, "s1", bind, 403);
-const { id: box } = await api("bind", admin, "s1", bind);
+for (const bad of ["x@126.com.invalid", "x@evil126.com", "x@163.com@126.com", "x@126Xcom", "x@qq.com"])
+  await api("bind", admin, "s1", { ...bind, address: bad }, 422);
+const { id: box } = await api("bind", admin, "s1", { ...bind, address: " " + address.toUpperCase() + " " });
 await api("bind", admin, "s2", { ...bind, preferred: "c" }, 409);
 async function refresh() {
   await api("sync", admin, "s1", { box });
@@ -200,6 +212,7 @@ async function refresh() {
 }
 let data = await refresh();
 assert.equal(data.boxes[0].issue, null);
+assert.equal(data.boxes[0].address, address);
 assert.equal(data.rows.length, 10);
 assert.equal(data.contacts.length, 1);
 const who = data.contacts[0];
@@ -261,12 +274,17 @@ await api("assign", teacher, "s1", { id: changed.id, service: "a", kind: "reply"
 await api("assign", teacher, "s1", { id: changed.id, service: "b", kind: "reply", contact: who.id }, 422);
 epoch++;
 data = await refresh();
+assert.equal(data.boxes[0].address, address);
 assert.equal(data.rows.length, 10);
 assert.equal(data.contacts.length, 2);
 assert.equal(data.rows.filter((m) => m.kind === "sent").length, 3);
 assert.equal(data.contacts.find((p) => p.id === who.id).replies, 3);
 assert.equal(data.contacts.find((p) => p.id === who.id).name, "修订");
 assert.equal((await api("summary", teacher)).unread, 4);
+fail = "auth";
+const authIssue = (await refresh()).boxes[0].issue;
+assert.ok(authIssue.startsWith(provider + " 授权失败"));
+assert.equal(reason(authIssue), "auth");
 fail = true;
 assert.ok((await refresh()).boxes[0].issue);
 assert.equal((await checkCard(admin)).boxes[0].issue, true);
@@ -416,7 +434,7 @@ async function testRemoteReads() {
   assert.equal(saved.one("SELECT COUNT(*) n FROM imap_seen").n, 3);
   assert.equal(saved.one("SELECT COUNT(*) n FROM views").n, 1);
   saved.close();
-  console.log("163 one-way Seen OK: first poll, flag-only refresh, retry, all roles, review, UID reuse, restart");
+  console.log(provider + " one-way Seen OK: first poll, flag-only refresh, retry, all roles, review, UID reuse, restart");
 }
 
 async function testFirstBinding() {
@@ -434,7 +452,7 @@ async function testFirstBinding() {
   await write("INSERT INTO applications VALUES('result',?,1,'','admit')", JSON.stringify({ admitted: true }));
   await write("INSERT INTO services(id,data,version,updated_at,student_id) VALUES('own2',?,1,'','second')",
     JSON.stringify({ teacher: teacher.id, phase: "progress" }));
-  const data = { ...bind, address: "first@163.com", preferred: "mine" };
+  const data = { ...bind, address: `first@${provider}.com`, preferred: "mine" };
   app = createMail(fresh, secret, db, fake, { env: {} });
   try {
     assert.equal((await checkCard(teacher, "first")).canBind, true);
@@ -450,7 +468,7 @@ async function testFirstBinding() {
     await api("bind", teacher, "second", { ...data, preferred: "own2" }, 403);
     const submit = address => app.handle(new Request("https://example.invalid/api/mail/bind", { method: "POST" }),
       teacher, async () => ({ student: "first", ...data, address }));
-    const results = await Promise.all([submit(data.address), submit("duplicate@163.com")]);
+    const results = await Promise.all([submit(data.address), submit(`duplicate@${provider}.com`)]);
     assert.equal(results.filter(r => r.status === 200).length, 1);
     assert.ok([403, 409].includes(results.find(r => r.status !== 200).status));
     const { id } = await results.find(r => r.status === 200).json();
@@ -507,6 +525,7 @@ async function testNotices() {
   const login = await notice(system, "新设备登录提醒", "other");
   const manual = await notice(system, "【网易邮箱】异地登录通知", "other");
   const partial = await notice(system, "网易邮箱安全提醒", "other");
+  await notice("security@126.com", "【网易126邮箱】异地登录通知", "other");
   await notice("no-reply@163.com", "登录验证码：123456", "other");
   await notice("promo@test.invalid", "【广告】本周优惠", "other");
   await notice("admissions@test.invalid", "入学申请验证码", "office");
