@@ -34,20 +34,21 @@ export async function planScope(
   const ids = (settings.APP_PLAN_USERS || "").split(",").map((v) => v.trim());
   if (settings.APP_PLAN_ENABLED !== "1" || !actor.username || !ids.includes(actor.username)) return;
   const manager = managesAcademics(actor);
-  const [users, teachers] = await Promise.all([
-    db
-      .prepare('SELECT id FROM "user" WHERE coalesce(banned,0)=0 AND name=?')
-      .bind(actor.name)
-      .all<{ id: string }>(),
-    all<Catalog>(db, "catalogs", "WHERE kind='teacher'"),
-  ]);
-  const teacher = responsibleTeacher(settings.TEACHER_LINKS ?? new Map(), actor, users.results, teachers);
+  const teacher = await teacherForAccount(db,env,actor);
   return {
     manager,
     teacher,
     crm: env.CRM_TAIL_SYNC === true,
     contacts: (s) => settings.MAIL?.planContacts(s.studentId, s.id) || [],
   };
+}
+export async function teacherForAccount(db: D1Database, env: Cloudflare.Env, actor: Account) {
+  const [users, teachers] = await Promise.all([
+    db.prepare('SELECT id FROM "user" WHERE coalesce(banned,0)=0 AND name=?')
+      .bind(actor.name).all<{ id: string }>(),
+    all<Catalog>(db, "catalogs", "WHERE kind='teacher'"),
+  ]);
+  return responsibleTeacher((env as Flags).TEACHER_LINKS ?? new Map(), actor, users.results, teachers);
 }
 export function allowed(scope: PlanScope, s: Service) {
   return s.serviceType !== "teaching" && (scope.manager || Boolean(scope.teacher && scope.teacher === s.teacher));

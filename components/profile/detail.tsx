@@ -1,5 +1,6 @@
 "use client";
 import { SchoolPlans } from "./school-plans";
+import { CrmHints } from "./crm-hints";
 import { TailField } from "./tail-payments";
 import { StudentMailCard } from "./mail";
 import { RecommendButton } from "./professor-recommend";
@@ -569,6 +570,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
           </>
         }
       />
+      {s && <CrmHints key={s.id} id={s.id} />}
       <div className="service-overview">
         <section className="panel service-summary-row" aria-labelledby="student-summary-heading">
           <h2 id="student-summary-heading">学生资料</h2>

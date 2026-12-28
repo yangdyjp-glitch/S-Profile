@@ -5,7 +5,7 @@ import {
   member,
   setupAvailable,
 } from "./auth";
-import { legacyApplication, allowService, planData, planHistory, planScope } from "./plan-access";
+import { legacyApplication, allowService, planData, planHistory, planScope, teacherForAccount } from "./plan-access";
 import type { Application, Workspace } from "./model";
 import { business } from "./business";
 import { channelStates, setChannelMode } from "./channel-sync";
@@ -206,6 +206,21 @@ export async function api(
       if (!await hasActiveCrmAccount(db, portal?.crmLocalId))
         throw new Problem(403, "签约订单需要同时拥有 S Profile 和 CRM 权限", "crmOrderNo");
     };
+    if (section === "services" && p.length === 3 && child === "crm-hints" && method === "GET") {
+      await requireCrmAccess("import");
+      const service = await one<Service>(db, "services", key);
+      if (!managesAcademics(actor)) {
+        const teacher = scope?.teacher ?? await teacherForAccount(db, env, actor);
+        if (!teacher || teacher !== service.teacher) return json([]);
+      }
+      // A shared order can cover different students. Never attribute its full quota to each.
+      const rows = await db.prepare(`SELECT cardinality(service_ids) AS n,
+        to_jsonb(o)->'service_hints' AS hints FROM crm.profile_sync_orders o
+        WHERE ?=ANY(service_ids) ORDER BY signed_day DESC, order_no DESC`)
+        .bind(key).all<{n:number;hints:string[] | null}>();
+      return json([...new Set(rows.results.flatMap(({n,hints}) =>
+        !hints?.length ? [] : n === 1 ? hints : ["同一订单关联多份服务，请主管核对备注适用范围"]))]);
+    }
     let importType: CrmServiceType | undefined;
     if (section === "crm-orders") {
       if (p.length === 3 && method === "POST") {

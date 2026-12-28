@@ -193,7 +193,9 @@ export function CrmOrders({ no }: { no?: string }) {
           return <tr key={o.order_no} tabIndex={0} data-peek-key={o.order_no} className={preview.selected(o.order_no)}><td>{o.student_name}</td><td>{usesTyai() && o.order_id
               ? <a className="link" href={"/crm/orders/"+o.order_id} target="_blank" rel="noreferrer">{o.order_no}</a> : o.order_no}
               <br/><small>{o.signed_day}</small>{o.reason && <div>{o.reason}</div>}</td>
-            <td>{o.product}{o.teaching_units != null && <><br/><small>签约 {o.teaching_units} 课时</small></>}</td><td>{o.channel || "—"}</td><td>{linked.length ? linked.map(s=>
+            <td>{o.product}{o.teaching_units != null && <><br/><small>签约 {o.teaching_units} 课时</small></>}
+              {o.service_hints?.map(hint => <div key={hint}><small>备注 · {hint}</small></div>)}
+            </td><td>{o.channel || "—"}</td><td>{linked.length ? linked.map(s=>
               <div key={s.id}><button className="link" onClick={()=>go(studentPath(s.studentId,s.id))}>{serviceIdentity(s,w.catalogs,w.services)}</button>
                 <ChannelMode order={o} service={s} refresh={refresh} /></div>)
               : o.service_ids.length ? "关联服务当前不可见" : closedOrder(o) ? "不可关联" : "待关联"}</td>

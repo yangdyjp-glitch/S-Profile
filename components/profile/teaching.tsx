@@ -1,6 +1,7 @@
 "use client";
 
 import { Facts as PreviewFacts, Note, usePreview } from "./Preview";
+import { CrmHints } from "./crm-hints";
 import { TailField } from "./tail-payments";
 import { DeleteServiceButton, DeleteStudentButton } from "./student-recycle";
 import { useDeferredValue, useMemo, useState } from "react";
@@ -140,7 +141,7 @@ export function TeachingDetail({ st, s, switcher }: { st: Student; s: Service; s
     <DeleteStudentButton student={st} />
     <NewStudentService studentId={st.id} />
   </>} />
-  <div className="stack"><Section title="授课服务">
+  <div className="stack"><CrmHints key={s.id} id={s.id} /><Section title="授课服务">
     <Facts values={[[ "授课状态", servicePhaseLabel(s) ],[ "总课时", balance.total + " 课时" ],
       [ "已授课时", balance.used + " 课时" ],[ "剩余课时", balance.remaining + " 课时" ],[ "尾款", <TailField key={s.id} service={s} /> ]]} />
     <div className="section-pad actions"><button className="btn" onClick={() => open("调整课时",<TeachingEditor old={s} />)}>调整课时</button>

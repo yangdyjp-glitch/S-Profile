@@ -13,6 +13,7 @@ export interface CrmOrder {
   signed_day: string;
   service_ids: string[];
   teaching_units?: number | null;
+  service_hints?: string[];
   order_id?: number;
   order_status?: string;
   reason?: string;
@@ -131,7 +132,9 @@ export async function crmOrders(db: D1Database, no?: string, available?: CrmServ
     }
     const where = filters.length ? " WHERE " + filters.join(" AND ") : "";
     const stmt = db.prepare("SELECT * FROM crm.profile_sync_orders" + where + " ORDER BY signed_day DESC, order_no DESC");
-    return (await (params.length ? stmt.bind(...params) : stmt).all<CrmOrder>()).results;
+    const rows = (await (params.length ? stmt.bind(...params) : stmt).all<CrmOrder>()).results;
+    if (available) for (const row of rows) delete row.service_hints;
+    return rows;
   } catch { throw new Problem(503, "CRM 签约单暂不可用，请稍后刷新"); }
 }
 export async function syncOrder(db: D1Database, orderNo: unknown) {

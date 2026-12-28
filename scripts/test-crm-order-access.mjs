@@ -53,6 +53,8 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
       portal.platformAdmin = false;
       assert.equal(access.canViewCrmOrders, page);
       assert.equal(access.canImportCrmOrders, active);
+      const hints = await call("services/" + service.id + "/crm-hints", active ? 200 : 403);
+      if (active) assert.deepEqual(hints, []);
       assert.deepEqual(await call("tail-payments", 200), { states: { [service.id]: "pending" } });
       const denied = await call("services/" + service.id + "/tail-payment", 409, {expectedVersion:service.version,state:"received"}, "PATCH");
       assert.equal(denied.field, "tailPayment");
@@ -138,7 +140,7 @@ export async function checkCrmOrderAccess(ownerUrl, appUrl, directory) {
 
 async function checkChannels(pg,env,read) {
   await pg.query(`UPDATE sprofile.services SET data=(data::jsonb || jsonb_build_object('studentId',student_id,'serviceType','teaching','teaching',jsonb_build_object('totalMinutes',4800)))::text WHERE id='linked';
-    CREATE TABLE crm.fixture_channels AS SELECT *,NULL::text acquisition_id,NULL::text channel_issue FROM crm.profile_sync_orders;
+    CREATE TABLE crm.fixture_channels AS SELECT *,NULL::text acquisition_id,NULL::text channel_issue,ARRAY['请核对赠课安排'] AS service_hints FROM crm.profile_sync_orders;
     CREATE OR REPLACE VIEW crm.profile_sync_orders AS SELECT * FROM crm.fixture_channels;
     UPDATE crm.fixture_channels SET channel='员工推荐',channel_no=NULL,acquisition_id='8' WHERE order_no='L'`);
   const sync=(apply=true)=>reconcileChannels(env.DB,apply);
@@ -158,6 +160,22 @@ async function checkChannels(pg,env,read) {
     assert.equal(res.status,code,path);
     return res.json();
   };
+  assert.deepEqual(await page("services/linked/crm-hints"),["请核对赠课安排"]);
+  assert.deepEqual(await page("services/linked/crm-hints",undefined,200,"user"),[]);
+  await pg.query(`INSERT INTO sprofile.catalogs(id,kind,name_key,data,version,updated_at)
+    VALUES ('hint-teacher','teacher','备注测试教务','{"name":"备注测试教务","kind":"teacher","active":true}',1,'2026-01-01');
+    UPDATE sprofile.services SET data=(data::jsonb || '{"teacher":"hint-teacher"}')::text WHERE id='linked'`);
+  env.TEACHER_LINKS = new Map([["fixture","hint-teacher"]]);
+  assert.deepEqual(await page("services/linked/crm-hints",undefined,200,"user"),["请核对赠课安排"]);
+  await pg.query("UPDATE crm.fixture_channels SET service_ids=ARRAY['linked','another'] WHERE order_no='L'");
+  assert.deepEqual(await page("services/linked/crm-hints",undefined,200,"user"),["同一订单关联多份服务，请主管核对备注适用范围"]);
+  await pg.query("UPDATE crm.fixture_channels SET service_ids=ARRAY['linked'] WHERE order_no='L'");
+  delete env.TEACHER_LINKS;
+  assert.equal((await page("crm-orders?available=teaching"))[0].service_hints,undefined);
+  const original = await page("crm-orders/L?page=1");
+  assert.deepEqual(original.items[0].service_hints, ["请核对赠课安排"]);
+  await pg.query("UPDATE crm.fixture_channels SET service_hints='{}' WHERE order_no='L'");
+  assert.deepEqual((await page("crm-orders/L?page=1&known="+original.version)).items[0].service_hints,[]);
   const lock={serviceId:"linked",mode:"manual",expectedVersion:3};
   const route="crm-orders/L/channel-mode";
   await page(route,lock,403,"user");
