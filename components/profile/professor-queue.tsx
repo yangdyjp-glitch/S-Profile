@@ -7,21 +7,21 @@ import { Profile, ProfessorTable, labels } from "./professors";
 import { parseProfessorWorkbook, professorFields as fields, workbookPrompt } from "../../lib/profile/professor-workbook";
 
 type Target = { student: string; service: string; name: string };
-type Count = { allowed: boolean; count?: number };
+type Count = { allowed: boolean; count?: number; recommend?: boolean };
 type Page = { people: Professor[] };
-export function PendingCount({target, standalone=false}: {target:Target;standalone?:boolean}) {
-  const {open} = useSite();
-  const {student,service,name} = target;
-  const [result,set] = useState<Count>();
-  const [error,fail] = useState(false);
+export function usePendingCount(student?:string, service?:string) {
+  const [last,set] = useState<{service:string;result?:Count;error?:boolean}>();
   useEffect(()=>{
+    if(!student || !service) return;
     let generation = 0;
     const refresh = () => {
       if(document.hidden) return;
       const current = ++generation;
       getDirectory<Count>("queue-count",{student,service}).then(r=>{
-        if(current===generation){set(r);fail(false);}
-      }).catch(()=>{if(current===generation)fail(true);});
+        if(current===generation)set(old=>old?.service===service && !old.error &&
+          old.result?.count===r.count && old.result?.allowed===r.allowed && old.result?.recommend===r.recommend
+          ? old : {service,result:r});
+      }).catch(()=>{if(current===generation)set({service,error:true});});
     };
     refresh();
     window.addEventListener("professor-queue-change",refresh);
@@ -34,6 +34,12 @@ export function PendingCount({target, standalone=false}: {target:Target;standalo
       window.clearInterval(timer);
     };
   },[student,service]);
+  return last?.service===service ? last : undefined;
+}
+export function PendingCount({target, pending, standalone=false}: {target:Target;pending:ReturnType<typeof usePendingCount>;standalone?:boolean}) {
+  const {open} = useSite();
+  const {name} = target;
+  const {result,error} = pending ?? {};
   if (result?.allowed===false || (standalone && !result?.allowed)) return null;
   const button = <button className={result?.count ? "needs-attention":""}
     onClick={()=>open(name+" · 待发教授", <ProfessorQueue target={target}/>,true)}>

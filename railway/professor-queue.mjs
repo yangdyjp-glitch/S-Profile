@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { compact } from "./professor-ai.mjs";
 import { change, directory, snapshot, requireValue as check } from "./professor-store.mjs";
 import { emailOf, rank, shared, web } from "./professor-records.mjs";
+import { readProfiles, sortCatalog } from "./professor-pages.mjs";
 
 const allowedFields = ["school","faculty","name","email","title","major","labName","lab","field","keywords","intro","reference"];
 function publicRecord(row, index) {
@@ -32,26 +33,16 @@ async function selected(db, service, requested) {
   const read = choices.results[0];
   const saved = read && JSON.parse(read.data);
   const ids = saved?.student === service.student ? saved.ids : [];
-  const state = {seq:revision.results[0].seq || 0, choices:new Map(), people:new Map(), sources:new Map(), files:new Map()};
+  const state = await readProfiles(db,requested ?? ids);
+  // Guard writes against changes since the choice list was read.
+  state.seq = revision.results[0].seq || 0;
+  state.choices = new Map();
   if (saved) state.choices.set(service.id,saved);
-  const fetchIds = requested ?? ids;
-  if (fetchIds.length) {
-    const slots = fetchIds.map(()=>"?").join(",");
-    const rows = await db.batch([
-      db.prepare("SELECT id,data FROM professor_people WHERE id IN ("+slots+")").bind(...fetchIds),
-      db.prepare("SELECT id,data FROM professor_sources WHERE professor IN ("+slots+")").bind(...fetchIds),
-      db.prepare("SELECT id,data FROM professor_files WHERE id IN (SELECT file_id FROM professor_sources WHERE professor IN ("+slots+"))").bind(...fetchIds),
-    ]);
-    ["people","sources","files"].forEach((k,i) => {
-      for (const row of rows[i].results) state[k].set(row.id,JSON.parse(row.data));
-    });
-  }
   return {state, ids};
 }
 
 function sorted(state, store, catalog) {
-  if (catalog) state.sources = new Map([...state.sources].sort(([,a],[,b]) =>
-    b.modified.localeCompare(a.modified) || a.file.localeCompare(b.file) || a.sheet.localeCompare(b.sheet) || a.row-b.row));
+  if (catalog) sortCatalog(state);
   return directory(state,store);
 }
 
@@ -59,13 +50,16 @@ export async function queueRequest({db, store, scan, actorId, input, get, servic
   const {action} = input;
   const reading = action === "queue-count" || action === "queue";
   check(get === (reading || action === "queue-find"), "请求方式无效", 405);
+  const current = reading ? await selected(db,service) : null;
+  if (current && !current.ids.length)
+    return {allowed:true, count:0, ...(action==="queue" && {people:[]})};
   const sent = new Set(store.all(`SELECT DISTINCT c.address FROM contacts c
     JOIN links l ON l.contact=c.id JOIN messages m ON m.id=l.msg AND m.service=c.service
     WHERE c.student=? AND c.service=? AND m.kind='sent' AND m.dir='out'`,service.student,service.id)
     .map(r => compact(r.address)).filter(Boolean));
   const contacted = p => sent.has(compact(p.email));
   if (reading) {
-    const {state,ids} = await selected(db,service);
+    const {state,ids} = current;
     const profiles = new Map(sorted(state,store,scan.catalog).map(({profile:p}) => [p.id,p]));
     const pending = ids.map(id => profiles.get(id)).filter(p=>p && !contacted(p));
     return {allowed:true, count:pending.length, ...(action==="queue" && {people:pending})};
@@ -86,7 +80,6 @@ export async function queueRequest({db, store, scan, actorId, input, get, servic
   const state = remove || bySelection
     ? (await selected(db, service, remove ? [] : input.ids)).state
     : await snapshot(db);
-  if (scan.catalog) check([...state.sources.values()].every(s=>s.catalog && state.files.get(s.file)?.catalog),"资料来源异常，请核对",409);
   const saved = state.choices.get(service.id) || {student:service.student, ids:[], words:""};
   check(saved.student === service.student, "学生信息有变，请刷新核对",409);
   const ids = new Set(saved.ids);

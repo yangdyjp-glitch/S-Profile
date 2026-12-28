@@ -220,7 +220,8 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       );
     // Derive management reminders from real per-account views. Do not mark
     // a manager as having opened a message or mutate the original IMAP flags.
-    const shared = manager && list.length && get && ["summary", "card", "list"].includes(op);
+    const shared = manager && list.length && get && ["summary", "card", "list"].includes(op) &&
+      (op !== "card" || !!one("SELECT 1 FROM boxes WHERE student=? LIMIT 1", student));
     const readers = shared ? "WITH owners AS MATERIALIZED (SELECT key AS service, value AS account FROM json_each(?)) " : "";
     const params = shared ? [await serviceReaders(list), actor.id] : [actor.id];
     const source = `FROM messages m JOIN boxes b ON b.id=m.box

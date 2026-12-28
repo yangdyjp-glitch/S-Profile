@@ -27,7 +27,7 @@ const admin={id:"A",role:"admin",name:"管理员"}, manager={id:"M",role:"user",
   teacher={id:"T",role:"user",name:"教务"}, other={id:"O",role:"user",name:"其他"};
 async function api(actor,action,params={},expected=200) {
   const input={student:"S",service:"a",action,...params};
-  const method=["save","queue-add","queue-remove"].includes(action) ? "POST" : "GET";
+  const method=["save","queue-add","queue-remove","edit"].includes(action) ? "POST" : "GET";
   const res=await app.handle(new Request("https://example.invalid/api/mail/directory?"+new URLSearchParams(input),{method}),actor,async()=>input);
   const body=await res.json();
   assert.equal(res.status,expected,JSON.stringify(body).slice(0,200));
@@ -120,6 +120,27 @@ try {
   assert.deepEqual(await api(manager,"queue-add",payload),{added:0,created:0,skipped:300});
   assert.equal((await api(teacher,"queue-count",{service:"file"})).count,300);
   assert.equal((await api(admin,"list")).people.length,352);
+  assert.equal((await api(admin,"queue-count")).recommend,true);
+  assert(!("recommend" in await api(teacher,"queue-count")));
+  const first = await api(teacher,"list",{page:"0"});
+  assert.equal(first.total,352);
+  assert.equal(first.people.length,40);
+  assert.equal((await api(admin,"list",{page:"8"})).people.length,32);
+  await api(teacher,"list",{page:"-1"},422);
+  assert.deepEqual((await api(teacher,"list",{schools:"1"})).schools,[row.school]);
+  const filtered = await api(teacher,"list",{page:"0",q:"ＴＥＡＣＨＥＲ 299",school:row.school,status:"待核实"});
+  assert.equal(filtered.count,1);
+  const id = filtered.people[0].id;
+  const profile = await api(teacher,"detail",{id});
+  assert(!profile.sources);
+  assert.equal(profile.profile.email,"teacher299@example.org");
+  const details = await api(admin,"detail",{id});
+  assert.equal(details.sources.length,1);
+  const patch = {id,seq:details.seq,values:{school:"新大学"},reason:"核实学校"};
+  await api(admin,"edit",patch);
+  const updated = await api(teacher,"list",{page:"0",school:"新大学"});
+  assert.deepEqual(updated.people.map(p=>p.id),[id]);
+  assert.equal((await api(admin,"list",{page:"0",q:"teacher299",school:row.school})).count,0);
   assert.equal(local.all("SELECT id FROM messages").length,1);
   sheet.getCell("A301").value="other";
   await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/301 行/);

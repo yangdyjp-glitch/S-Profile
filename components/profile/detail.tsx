@@ -6,7 +6,7 @@ import { StudentMailCard, useStudentMail } from "./mail";
 import { profilePath } from "../../lib/profile/portal";
 import { RecommendButton } from "./professor-recommend";
 import { DeleteServiceButton, DeleteStudentButton } from "./student-recycle";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { archiveServiceOrder } from "../../lib/profile/student-list";
 import {
   ArrowRight,
@@ -540,7 +540,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
   const selected = serviceId ? choices.find(({ service }) => service.id === serviceId) : choices[0];
   const s = selected?.service;
   const selectedId = s?.id;
-  const mail = useStudentMail(s && s.serviceType !== "teaching" ? st?.id : undefined);
+  const mail = useStudentMail(s && s.serviceType !== "teaching" ? st?.id : undefined, selectedId);
   useEffect(() => {
     if (!selectedId || (!legacy && serviceId)) return;
     const original = legacy ? "service/" + selectedId : studentPath(id);
@@ -568,7 +568,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
         actions={
           <>
             <DeleteStudentButton student={st} />
-            {s && <RecommendButton key={s.id} service={s} />}
+            {s && mail.pending?.result?.recommend && <RecommendButton key={s.id} service={s} />}
             <NewStudentService studentId={id} />
           </>
         }
@@ -658,6 +658,16 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
         )}
         {s && <StudentMailCard key={s.id} student={st.id} name={st.name} service={s.id} mail={mail} />}
       </div>
+      <StudentRecords st={st} s={s} />
+    </DetailFields>
+  );
+}
+
+// Mail and queue refreshes should not rebuild the timelines or application tables.
+const StudentRecords = memo(function StudentRecords({st,s}:{st:Student;s?:Service}) {
+  const {w}=useSite();
+  const selectedId=s?.id;
+  return (
       <div className="overview-records stack">
         {s && <ServiceHistoryPanels s={s} />}
         <Timeline key={selectedId || st.id} st={st} serviceId={selectedId} kind="progress" />
@@ -675,8 +685,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
             ]} />
           </Section>
         )}
-        <HistoryPanel studentId={id} serviceId={selectedId} />
+        <HistoryPanel studentId={st.id} serviceId={selectedId} />
       </div>
-    </DetailFields>
   );
-}
+});

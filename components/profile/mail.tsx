@@ -7,7 +7,7 @@ import { serviceIdentity, tokyoDay } from "../../lib/profile/model";
 import { request, useSite, studentPath } from "./ui";
 import { AddContactPlan } from "./school-plans";
 import { DriveEntry, DriveMatches } from "./drive-matches";
-import { PendingCount } from "./professor-queue";
+import { PendingCount, usePendingCount } from "./professor-queue";
 import "./mail.css";
 
 type Person = {
@@ -104,30 +104,47 @@ function useMailUpdates<T>(url: string) {
   const [error, setError] = useState("");
   useEffect(() => {
     if (!url) return;
-    let alive = true,
-      version = 0;
-    const refresh = async () => {
-      const stamp = ++version;
+    const card = url.startsWith("mail/card?");
+    let controller: AbortController | undefined;
+    let retryTimer: number | undefined;
+    const refresh = async (retry=false) => {
+      window.clearTimeout(retryTimer);
+      controller?.abort();
+      const run = controller = new AbortController();
+      const deadline = card ? window.setTimeout(()=>run.abort(), 5500) : undefined;
       try {
-        const res = await request<T>(url);
-        if (alive && stamp === version) {
-          set({ url, data: res });
-          setError("");
-        }
+        const data = await request<T>(url,"GET",undefined,undefined,undefined,run.signal);
+        if (controller!==run) return;
+        set(previous => card && previous?.url===url && JSON.stringify(data)===JSON.stringify(previous.data)
+          ? previous : {url,data});
+        setError("");
       } catch (e) {
-        if (alive && stamp === version) {
-          set(undefined);
-          setError((e as Error).message);
+        if (controller!==run) return;
+        const status = (e as {status?:number}).status;
+        if (card && !retry && (!status || status===502 || status===503 || status===504)) {
+          retryTimer = window.setTimeout(()=>void refresh(true),350);
+          return;
         }
+        set(undefined);
+        setError((e as Error).message);
+      } finally {
+        window.clearTimeout(deadline);
+        if (controller===run) controller=undefined;
       }
     };
-    void refresh();
-    const timer = setInterval(refresh, 30000);
-    window.addEventListener("mail-updated", refresh);
+    const update = ()=>void refresh();
+    const poll = ()=>{if (!document.hidden && !controller) update();};
+    update();
+    const timer = setInterval(poll, 30000);
+    window.addEventListener("mail-updated", update);
+    document.addEventListener("visibilitychange",poll);
     return () => {
-      alive = false;
+      controller?.abort();
+      controller=undefined;
+      window.clearTimeout(retryTimer);
       clearInterval(timer);
-      window.removeEventListener("mail-updated", refresh);
+      window.removeEventListener("mail-updated", update);
+      document.removeEventListener("visibilitychange",poll);
     };
   }, [url, attempt]);
   return { summary: result?.url === url ? result.data : undefined, error, retry: () => { setError(""); reload((n) => n + 1); } };
@@ -147,17 +164,19 @@ type CardData = {
   messages: number;
 };
 
-export function useStudentMail(student?: string) {
-  return useMailUpdates<CardData | { allowed: false }>(
+export function useStudentMail(student?: string, service?:string) {
+  const pending = usePendingCount(student,service);
+  const mail = useMailUpdates<CardData | { allowed: false }>(
     student ? "mail/card?student=" + encodeURIComponent(student) : "",
   );
+  return {...mail,pending};
 }
 
 export function StudentMailCard({ student, name, service, mail }: { student: string; name: string; service: string; mail: ReturnType<typeof useStudentMail> }) {
   const { open } = useSite();
   const { summary: data, error, retry } = mail;
   const target = {student,service,name};
-  if (data && !data.allowed) return <PendingCount target={target} standalone/>;
+  if (data && !data.allowed) return <PendingCount target={target} pending={mail.pending} standalone/>;
   const show = (tab: MailTab) =>
     open(name + " · 学生邮件", <Mailbox student={student} initialTab={tab} />, true);
   const boxes = data?.boxes ?? [];
@@ -174,9 +193,12 @@ export function StudentMailCard({ student, name, service, mail }: { student: str
     <section className="panel service-summary-row student-mail" aria-labelledby="student-mail-heading">
       <h2 id="student-mail-heading">学生邮件</h2>
       {!data ? (
-        <div className="student-mail-state" role="status">
+        <>
+        <div className="student-mail-account" role="status">
           {error ? <>邮件加载失败 <button className="link" onClick={retry}>重新加载</button></> : "正在读取邮件…"}
         </div>
+        <div className="student-mail-counts"><PendingCount target={target} pending={mail.pending}/></div>
+        </>
       ) : (
         <>
           <div className="student-mail-account">
@@ -186,7 +208,7 @@ export function StudentMailCard({ student, name, service, mail }: { student: str
             <small className={issue ? "has-issue" : ""}>{status}</small>
           </div>
           <div className="student-mail-counts">
-              <PendingCount target={target}/>
+              <PendingCount target={target} pending={mail.pending}/>
             {([
               ["已发教授", data.professors, "位"],
               ["回复教授", data.repliedProfessors, "位"],

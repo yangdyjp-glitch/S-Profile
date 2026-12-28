@@ -6,7 +6,7 @@ import { useSite } from "./ui";
 import { type Professor, getDirectory, postDirectory } from "./professor-recommend";
 import { Report } from "./professor-report";
 
-type List = { preparing?: boolean; people: Professor[]; seq: number; manager: boolean; ai: boolean };
+type List = { total?: number; count?: number; preparing?: boolean; people: Professor[]; seq: number; manager: boolean; ai: boolean };
 type Source = {
   manual?: boolean;
   id: string;
@@ -49,7 +49,6 @@ export const labels = {
 };
 type Key = keyof typeof labels;
 const keys = Object.keys(labels) as Key[];
-const fold = (s: string) => s.normalize("NFKC").replace(/\s/g, "").toLowerCase();
 function Badge({ text }: { text: string }) {
   return (
     <span className="pf-badge" data-state={text}>
@@ -58,8 +57,40 @@ function Badge({ text }: { text: string }) {
   );
 }
 
+function MergeSearch({ profile, value, choose }: {profile:Professor; value:string; choose:(id:string)=>void}) {
+  const [term, search] = useState(profile.name);
+  const [rows, set] = useState<Professor[]>([]);
+  const [page, turn] = useState(0);
+  const [total, count] = useState(0);
+  const [problem, fail] = useState("");
+  useEffect(()=>{
+    let live = true;
+    const timer = setTimeout(()=>{
+      getDirectory<List>("list",{page:String(page),q:term}).then(r=>{
+        if(live){ set(r.people.filter(t=>t.id!==profile.id));count(r.count??0);fail(""); }
+      }).catch(e=>{if(live)fail(e.message);});
+    },200);
+    return ()=>{live=false;clearTimeout(timer);};
+  },[term,page,profile.id]);
+  function changePage(next:number){choose("");set([]);turn(next);}
+  return <>
+    <input aria-label="搜索待合并教授" placeholder="姓名、学校或邮箱" value={term}
+      onChange={e=>{search(e.target.value);changePage(0);}}/>
+    <select aria-label="选择待合并教授" value={value} onChange={e=>choose(e.target.value)}>
+      <option value="">选择并入当前档案的教授</option>
+      {rows.map(t=><option key={t.id} value={t.id}>{t.name} · {t.school} · {t.email || t.faculty} · {t.id.slice(0,6)}</option>)}
+    </select>
+    {problem && <p role="alert">{problem}</p>}
+    {total>40 && <>
+      <button className="btn" disabled={!page} onClick={()=>changePage(page-1)}>上一页</button>
+      <button className="btn" disabled={(page+1)*40>=total} onClick={()=>changePage(page+1)}>下一页</button>
+    </>}
+  </>;
+}
+
 export function Profile({ p, list, reload }: { p: Professor; list: List; reload: () => void }) {
   const { notice, close } = useSite();
+  const [merging, toggleMerge] = useState(false);
   const [info, setInfo] = useState<Detail>(),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -251,20 +282,10 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
               </div>
             ))}
           </details>
-          <details>
+          <details onToggle={e=>{toggleMerge(e.currentTarget.open);choose("");}}>
             <summary>合并重复档案</summary>
             <div className="pf-bar">
-              <select aria-label="选择待合并教授" value={from} onChange={(e) => choose(e.target.value)}>
-                <option value="">选择并入当前档案的教授</option>
-                {list.people
-                  .filter((t) => t.id !== p.id)
-                  .sort((a, b) => Number(b.name === p.name) - Number(a.name === p.name))
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} · {t.school} · {t.email || t.faculty} · {t.id.slice(0, 6)}
-                    </option>
-                  ))}
-              </select>
+              {merging && <MergeSearch profile={p} value={from} choose={choose}/>}
               <button className="btn" disabled={!from || !canSave} onClick={() => run("merge", { from })}>
                 确认并入
               </button>
@@ -286,43 +307,55 @@ export default function Professors() {
   const [error, setError] = useState(""),
     [report, showReport] = useState(false),
     [page, turn] = useState(0);
-  const reload = useCallback(() => {
-    getDirectory<List>("list")
-      .then((r) => {
-        setList(r);
-        setError("");
+  const [schools, setSchools] = useState<string[]>([]);
+  const [schoolError, setSchoolError] = useState(false);
+  const [revision, bump] = useState(0);
+  const [settled, settle] = useState("");
+  const pageKey = JSON.stringify([page,query,school,stage,revision]);
+  const [term, search] = useState("");
+  const reload = useCallback(()=>bump(n=>n+1),[]);
+  useEffect(()=>{
+    const timer = setTimeout(()=>search(query),query ? 220 : 0);
+    return ()=>clearTimeout(timer);
+  },[query]);
+  useEffect(()=>{
+    if (term!==query) return;
+    let live=true;
+    getDirectory<List>("list", { page:String(page), q:term, school, status:stage })
+      .then(r=>{
+        if(!live)return;
+        if (page && !r.people.length) { turn(0);return; }
+        setList(r);setError("");
       })
-      .catch((e) => setError(e.message));
-  }, []);
-  useEffect(() => {
-    reload();
-  }, [reload]);
+      .catch(e=>{if(live)setError(e.message);})
+      .finally(()=>{if(live)settle(pageKey);});
+    return ()=>{live=false;};
+  },[term,query,page,school,stage,pageKey]);
+  const ready = !!list && !list.preparing;
+  useEffect(()=>{
+    if(!ready) return;
+    let live=true;
+    getDirectory<{schools:string[]}>("list",{schools:"1"}).then(r=>{
+      if(live){setSchools(r.schools || []);setSchoolError(false);}
+    }).catch(()=>{if(live)setSchoolError(true);});
+    return ()=>{live=false;};
+  },[ready,revision]);
   useEffect(() => {
     if (!list?.preparing) return;
     const timer = window.setTimeout(reload, 15000);
     return () => window.clearTimeout(timer);
   }, [list, reload]);
   const people = list?.people || [];
-  const results = people.filter(
-    (p) =>
-      (!school || p.school === school) &&
-      (!stage || p.status === stage) &&
-      fold(
-        [p.name, p.title, p.school, p.faculty, p.email, p.labName, p.keywords, p.major, p.field, p.intro].join(
-          " ",
-        ),
-      ).includes(fold(query)),
-  );
-  const schools = [...new Set(people.map((p) => p.school).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b, "zh"),
-  );
+  const total = list?.total ?? people.length;
+  const count = list?.count ?? people.length;
+  const waiting = settled!==pageKey || term!==query;
   const openProfile = (p: Professor) =>
     list && open("教授档案", <Profile key={p.id} p={p} list={list} reload={reload} />, true);
   return (
     <>
       <PageHead
         title="教授库"
-        count={people.length.toLocaleString("zh-CN") + " 份档案"}
+        count={list ? total.toLocaleString("zh-CN") + " 份档案" : "加载中…"}
         actions={
           list?.manager && (
             <button className="btn primary" onClick={() => showReport(!report)}>
@@ -338,6 +371,7 @@ export default function Professors() {
             {error} <button onClick={reload}>重新加载</button>
           </p>
         )}
+        {schoolError && !error && <p role="alert">学校筛选暂时无法加载 <button onClick={reload}>重试</button></p>}
         {!list && !error && (
           <div role="status" className="pf-empty">
             读取教授档案中…
@@ -400,19 +434,19 @@ export default function Professors() {
                   重置
                 </button>
               </div>
-              <ProfessorTable people={results.slice(page * 40, page * 40 + 40)} openProfile={openProfile} />
-              {!results.length && (
+              {waiting ? <div role="status" className="pf-empty">读取中…</div> : !error && <ProfessorTable people={people} openProfile={openProfile} />}
+              {!waiting && !error && !count && (
                 <div className="pf-empty">
                   <BookOpenCheck size={32} />
-                  <b>{people.length ? "未找到符合条件的教授" : "暂无已入库教授"}</b>
+                  <b>{total ? "未找到符合条件的教授" : "暂无已入库教授"}</b>
                   <span>
-                    {people.length
+                    {total
                       ? "请调整关键词或筛选条件。"
                       : list.preparing
                         ? "正在重新核对申请校信息库，完成后将自动刷新。"
                         : "请联系管理员核对申请校信息库。"}
                   </span>
-                  {!people.length && list.manager && (
+                  {!total && list.manager && (
                     <button className="btn" onClick={() => showReport(true)}>
                       查看扫描报告
                     </button>
@@ -420,16 +454,16 @@ export default function Professors() {
                 </div>
               )}
               <div className="pf-bar">
-                <small>共 {results.length} 位 · 按学校、教授姓名和邮箱去重。同名异校分开展示。</small>
-                {results.length > 40 && (
+                <small>共 {count} 位 · 按学校、教授姓名和邮箱去重。同名异校分开展示。</small>
+                {count > 40 && (
                   <>
-                    <button className="btn" disabled={!page} onClick={() => turn(page - 1)}>
+                    <button className="btn" disabled={waiting || !page} onClick={() => turn(page - 1)}>
                       上一页
                     </button>
-                    {page + 1} / {Math.ceil(results.length / 40)}
+                    {page + 1} / {Math.ceil(count / 40)}
                     <button
                       className="btn"
-                      disabled={(page + 1) * 40 >= results.length}
+                      disabled={waiting || (page + 1) * 40 >= count}
                       onClick={() => turn(page + 1)}
                     >
                       下一页

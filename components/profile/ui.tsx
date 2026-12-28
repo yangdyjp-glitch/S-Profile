@@ -52,6 +52,7 @@ export async function request<T = any>(
   data?: unknown,
   key?: string,
   since?: number | null,
+  signal?: AbortSignal,
 ): Promise<T> {
   const headers = new Headers();
   if (data !== undefined) {
@@ -64,6 +65,7 @@ export async function request<T = any>(
   }
   const target = ownerSetupKey && url === "access?workspace=1" ? url + "&setup=1" : url;
   const r = await fetch(profilePath("/api/" + target), {
+    signal,
     method,
     credentials: "same-origin",
     cache: "no-store",

@@ -182,24 +182,10 @@ function Recommend({ s }: { s: Service }) {
 }
 export function RecommendButton({ service: s }: { service: Service }) {
   const { open } = useSite();
-  const [enabled, set] = useState(false);
-  useEffect(() => {
-    let live = true;
-    getDirectory<{ recommend: boolean }>("capabilities", { student: s.studentId, service: s.id })
-      .then((r) => {
-        if (live) set(r.recommend);
-      })
-      .catch(() => {
-        if (live) set(false);
-      });
-    return () => {
-      live = false;
-    };
-  }, [s.id, s.studentId]);
-  return enabled ? (
+  return (
     <button className="btn" onClick={() => open("推荐教授", <Recommend s={s} />, true)}>
       <GraduationCap size={16} />
       推荐教授
     </button>
-  ) : null;
+  );
 }

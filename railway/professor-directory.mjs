@@ -2,6 +2,7 @@ import { compact, model } from "./professor-ai.mjs";
 import { mailCredential } from "./professor-credential.mjs";
 import { catalogScanner } from "./catalog-sync.mjs";
 import { queueRequest } from "./professor-queue.mjs";
+import { catalogPages, legacyPage, readProfiles, sortCatalog } from "./professor-pages.mjs";
 import {
   change,
   directory,
@@ -70,6 +71,7 @@ export async function extractResearch(text, name, school, key, http = fetch) {
 
 export function createDirectory(db, store, scope, env = process.env, adapters = {}) {
   const scan = (adapters.scanner || catalogScanner)(db, store, env, adapters);
+  const page = catalogPages(db,store);
   const recommend = env.PROFESSOR_RECOMMEND === "1",
     ai = env.PROFESSOR_RESEARCH_AI === "1";
   async function handle(actor, input, get) {
@@ -84,7 +86,9 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
         : (await scope(actor,student)).list.find(s => s.id === id);
       if (get && action === "queue-count" && !service) return {allowed:false};
       check(service?.student === student && service.id === id && service.serviceType !== "teaching", "无权操作这份申请服务", 403);
-      return queueRequest({db, store, scan, actorId, input, get, service});
+      const result = await queueRequest({db, store, scan, actorId, input, get, service});
+      if (action === "queue-count" && manager && recommend) result.recommend = true;
+      return result;
     }
     if (!get || !["list", "detail", "capabilities"].includes(action)) admin();
     if (get && action === "capabilities") {
@@ -136,16 +140,15 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
       if(get && action==="list") return {manager, catalog:true, preparing:true, seq:0, people:[]};
       check(false,"申请校信息库正在核对，暂不可操作",409);
     }
-    const state = await snapshot(db);
-    if (scan.catalog) {
-      check([...state.sources.values()].every(s=>s.catalog && state.files.get(s.file)?.catalog),"资料来源异常，请核对",409);
-      state.sources=new Map([...state.sources].sort(([,a],[,b])=>b.modified.localeCompare(a.modified)||
-        a.file.localeCompare(b.file)||a.sheet.localeCompare(b.sheet)||a.row-b.row));
-    }
+    if (scan.catalog && get && action === "list" && (input.page != null || input.schools === "1"))
+      return {manager, catalog:true, ai:manager && ai, recommend:manager && recommend, ...await page(input)};
+    if (get && action === "detail") check(typeof input.id==="string" && input.id, "请选择教授档案");
+    const state = scan.catalog && get && action === "detail" ? await readProfiles(db,[input.id]) : await snapshot(db);
+    if (scan.catalog) sortCatalog(state);
     const list = directory(state, store);
     const item = list.find((p) => p.profile.id === input.id);
     if (get && action === "list")
-      return { manager, catalog: !!scan.catalog, ai: manager && ai, recommend: manager && recommend, seq: state.seq, people: list.map((p) => p.profile) };
+      return { manager, catalog: !!scan.catalog, ai: manager && ai, recommend: manager && recommend, seq: state.seq, ...legacyPage(list.map((p) => p.profile),input) };
     if (get && action === "detail") {
       check(item, "档案不存在", 404);
       return {
