@@ -1,8 +1,8 @@
 import { driveAutomation, holdBook } from "./drive-auto.mjs";
 import { readiness } from "./mail-readiness.mjs";
 import { randomUUID } from "node:crypto";
-import { checkWorkbook, driveSession, listWorkbooks } from "./professor-drive.mjs";
-import { fileId, matchBooks, unnamedWorkbook } from "./professor-match.mjs";
+import { checkWorkbook, driveSession, listWorkbooks, studentFolder } from "./professor-drive.mjs";
+import { fileId, matchBooks, unnamedWorkbook, validId } from "./professor-match.mjs";
 
 const requireMatch = (v, message) => {
   if (!v) throw new Error(message);
@@ -204,6 +204,23 @@ export function bindingManager(store, account, roster, adapters = {}, scan, env 
   };
   const board = readiness({ store, roster, account, authorize, adapters });
   review.archive = auto.archive;
+  // One Drive per student, independent of the application currently selected.
+  review.driveTarget = (student, ids) => {
+    const archive = all("SELECT service,parent,root FROM archive_tasks WHERE student=? AND state='done' ORDER BY at DESC", student)
+      .find(t => ids.includes(t.service) && roots.includes(t.root) && validId(t.parent) && !roots.includes(t.parent));
+    if (archive) return { folder: archive.parent };
+    const target = all("SELECT service,file FROM professor_targets WHERE student=? AND test=0 ORDER BY enabled DESC,service", student)
+      .find(t => ids.includes(t.service) && validId(t.file));
+    if (target) return { file: target.file };
+  };
+  review.studentFolder = async (file, name) => {
+    if (!account || !roots.length || !name) return;
+    // Limit the whole lookup, including authentication. A direct file share may hide its parents.
+    const signal = AbortSignal.timeout(5000);
+    const http = (url, options) => fetch(url, { ...options, signal });
+    const headers = await authorize(account, http, true);
+    return studentFolder(file, name, roots, headers, http);
+  };
   review.readiness = async (...args) => ({ ...await board.view(...args), writeDefault: auto.writeDefault() });
   review.close = () => {
     board.close();

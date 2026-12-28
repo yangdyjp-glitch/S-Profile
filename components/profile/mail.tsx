@@ -98,10 +98,11 @@ const time = (ms: number) =>
     : "暂无";
 const changed = () => window.dispatchEvent(new Event("mail-updated"));
 function useMailUpdates<T>(url: string) {
-  const [summary, set] = useState<T>();
+  const [result, set] = useState<{ url: string; data: T }>();
   const [attempt, reload] = useState(0);
   const [error, setError] = useState("");
   useEffect(() => {
+    if (!url) return;
     let alive = true,
       version = 0;
     const refresh = async () => {
@@ -109,7 +110,7 @@ function useMailUpdates<T>(url: string) {
       try {
         const res = await request<T>(url);
         if (alive && stamp === version) {
-          set(res);
+          set({ url, data: res });
           setError("");
         }
       } catch (e) {
@@ -128,12 +129,13 @@ function useMailUpdates<T>(url: string) {
       window.removeEventListener("mail-updated", refresh);
     };
   }, [url, attempt]);
-  return { summary, error, retry: () => { setError(""); reload((n) => n + 1); } };
+  return { summary: result?.url === url ? result.data : undefined, error, retry: () => { setError(""); reload((n) => n + 1); } };
 }
 const tabs = ["已发教授", "回复教授", "全部邮件", "教授回信", "未读来信", "待确认", "邮箱设置"] as const;
 type MailTab = (typeof tabs)[number];
 type CardData = {
   allowed: true;
+  hasDrive: boolean;
   canBind: boolean;
   boxes: { address: string; enabled: boolean; last: number | null; issue: boolean; busy: boolean }[];
   professors: number;
@@ -144,11 +146,15 @@ type CardData = {
   messages: number;
 };
 
-export function StudentMailCard({ student, name }: { student: string; name: string }) {
-  const { open } = useSite();
-  const { summary: data, error, retry } = useMailUpdates<CardData | { allowed: false }>(
-    "mail/card?student=" + encodeURIComponent(student),
+export function useStudentMail(student?: string) {
+  return useMailUpdates<CardData | { allowed: false }>(
+    student ? "mail/card?student=" + encodeURIComponent(student) : "",
   );
+}
+
+export function StudentMailCard({ student, name, mail }: { student: string; name: string; mail: ReturnType<typeof useStudentMail> }) {
+  const { open } = useSite();
+  const { summary: data, error, retry } = mail;
   if (data && !data.allowed) return null;
   const show = (tab: MailTab) =>
     open(name + " · 学生邮件", <Mailbox student={student} initialTab={tab} />, true);

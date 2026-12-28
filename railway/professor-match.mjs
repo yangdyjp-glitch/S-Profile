@@ -15,6 +15,10 @@ const dirName = (dir) =>
   fold(dir)
     .replace(/^\d+[-_.、]*/, "")
     .replace(/\(.*/, "");
+export function studentFolderMatches(name, studentFolder) {
+  const key = bare(name);
+  return key.length >= 2 && bare(dirName(studentFolder)) === key;
+}
 const stripYear = (s) => s.replace(/\([^()]*\d{2}年[^()]*\)/g, "");
 const fileName = (s) =>
   stripYear(fold(s).replace(/\.xlsx$/i, ""))

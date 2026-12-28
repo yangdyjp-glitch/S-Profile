@@ -1644,6 +1644,31 @@ select[name="progress"] option {
   gap: 10px;
   flex-wrap: wrap;
 }
+.service-drive {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 9px;
+  color: #205785;
+  background: #eff7ff;
+  border: 1px solid #bdd6eb;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+a.service-drive:is(:hover, :focus-visible) { background: #deeeff; border-color: #6796bd; }
+.service-drive[aria-disabled] { color: var(--muted); border-color: var(--line); background: transparent; }
+@container service-overview (min-width: 60rem) {
+  .service-drive { margin-top: auto; width: 100%; padding-inline: 2px; }
+}
+@container service-overview (60rem <= width < 76rem) {
+  .service-drive { font-size: 12px; }
+  .service-drive svg { display: none; }
+}
 .archive-majors {
   display: grid;
   gap: 6px;

@@ -7,6 +7,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { mailClient } from "../railway/mail-sync.mjs";
 import { reason } from "../railway/sync-checks.mjs";
 import { createMail } from "../railway/mail.mjs";
+import { studentFolder } from "../railway/professor-drive.mjs";
 import { openStorage } from "../railway/storage.mjs";
 import { mailStore } from "../railway/mail-store.mjs";
 
@@ -359,8 +360,60 @@ assert.ok(await alerted(admin, unassigned));
 app.close();
 await write('UPDATE "user" SET name=? WHERE id=?', other.name, other.id);
 await testFirstBinding();
+await testStudentDrive();
 await testRemoteReads();
 storage.close();
+
+async function testStudentDrive() {
+  const fresh = mkdtempSync(join(tmpdir(), "profile-student-drive-"));
+  const root = "approvedRoot00000000001", folder = "studentFolder0000000001";
+  const file = "workbook000000000000001", term = "termFolder0000000000001";
+  const folderType = "application/vnd.google-apps.folder";
+  const items = {
+    [file]: { mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", parents: [term] },
+    [term]: { mimeType: folderType, name: "张同学（2027年10月）", parents: [folder] },
+    [folder]: { mimeType: folderType, name: "012 张同学", parents: [root] },
+  };
+  const http = async url => {
+    const id = new URL(url).pathname.split("/").pop();
+    assert.ok(items[id]);
+    return Response.json({ id, ...items[id] });
+  };
+  const resolve = name => studentFolder(file, name, [root], {}, http);
+  assert.equal(await resolve("张同学"), folder);
+  assert.equal(await resolve("李同学"), undefined);
+  items[file].parents = [folder];
+  assert.equal(await resolve("张同学"), folder);
+  items[file].parents = [root];
+  assert.equal(await resolve("张同学"), undefined);
+  items[file].parents = [];
+  assert.equal(await resolve("张同学"), undefined);
+
+  app = createMail(fresh, secret, db, fake, { env: { PROFESSOR_DRIVE_ROOTS: root } });
+  const saved = mailStore(join(fresh, "application-mail.sqlite"), secret);
+  const open = actor => app.handle(new Request("https://example.invalid/api/mail/student-drive?student=first"), actor);
+  try {
+    assert.equal((await open(teacher)).status, 404);
+    saved.run("INSERT INTO professor_targets(service,student,file,enabled) VALUES('mine','first',?,0)", file);
+    assert.equal((await api("card", teacher, "first")).hasDrive, true);
+    assert.equal((await api("card", other, "first")).hasDrive, false);
+    assert.equal((await open(other)).status, 404);
+    assert.ok((await (await open(teacher)).text()).includes('content="0;url=https://drive.google.com/open?id=' + file + '"'));
+    saved.run("INSERT INTO archive_tasks(service,student,root,state,parent) VALUES('alsoMine','first',?,'done',?)", root, folder);
+    for (const actor of [teacher, admin, supervisor]) {
+      const response = await open(actor);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("content-type"), /text\/html/);
+      assert.ok((await response.text()).includes('content="0;url=https://drive.google.com/drive/folders/' + folder + '"'));
+      assert.match(response.headers.get("cache-control"), /no-store/);
+    }
+    assert.equal((await open(other)).status, 404);
+    await api("student-drive", teacher, "s2", undefined, 403);
+  } finally {
+    saved.close();
+    app.close();
+  }
+}
 
 async function testRemoteReads() {
   const fresh = mkdtempSync(join(tmpdir(), "profile-imap-seen-"));

@@ -243,6 +243,26 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     }
     if (get && op === "card" && student && !ids.length) return json({ allowed: false });
     if (!student || !ids.length) fail();
+    const driveTarget = () => professors.matches.driveTarget(student, ids);
+    if (get && op === "student-drive") {
+      const target = driveTarget();
+      if (!target) fail("该学生尚未关联 Google Drive", 404);
+      const { file } = target;
+      let folder = target.folder;
+      if (!folder) {
+        const [row] = await query("SELECT data FROM students WHERE id=?", student);
+        folder = await professors.matches.studentFolder(file, row && unpack(row).name).catch(() => undefined);
+        if (driveTarget()?.file !== file) fail("Drive 关联已变更，请刷新后重试", 409);
+      }
+      // TYAI only forwards same-origin HTTP redirects. Use browser navigation
+      // to a fixed Google origin and a validated Drive ID, with a manual link.
+      const location = folder ? "https://drive.google.com/drive/folders/" + folder : "https://drive.google.com/open?id=" + file;
+      const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+        <meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${location}">
+        <title>打开学生 Google Drive</title></head>
+        <body>正在打开学生的 Google Drive… <a href="${location}" rel="noreferrer">点击继续</a></body></html>`;
+      return new Response(page, { headers: { ...noStore, "Content-Type": "text/html; charset=utf-8" } });
+    }
     // A paused box, or one attached to another teacher's service, is still a binding.
     const hasBinding = () => !!one("SELECT 1 FROM boxes WHERE student=? LIMIT 1", student);
     const bindingOptions = async () => {
@@ -286,7 +306,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
       const boxes = all("SELECT id,address,preferred,enabled,last,issue FROM boxes WHERE student=? ORDER BY id", student)
         .filter(visibleBox)
         .map((b) => ({ address: b.address, enabled: !!b.enabled, last: b.last, issue: !!b.issue, busy: sync.busy(b.id) }));
-      return json({ allowed: true, manager, canBind: (await bindingOptions()).length > 0, boxes, professors, repliedProfessors, ...counts });
+      return json({ allowed: true, manager, canBind: (await bindingOptions()).length > 0, hasDrive: !!driveTarget(), boxes, professors, repliedProfessors, ...counts });
     }
     if (get && op === "list") {
       const boxes = all(

@@ -2,7 +2,8 @@
 import { SchoolPlans } from "./school-plans";
 import { CrmHints } from "./crm-hints";
 import { TailField } from "./tail-payments";
-import { StudentMailCard } from "./mail";
+import { StudentMailCard, useStudentMail } from "./mail";
+import { profilePath } from "../../lib/profile/portal";
 import { RecommendButton } from "./professor-recommend";
 import { DeleteServiceButton, DeleteStudentButton } from "./student-recycle";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -12,6 +13,7 @@ import {
   ChevronDown,
   CircleCheck,
   FileClock,
+  FolderOpen,
   GraduationCap,
   Pause,
   Play,
@@ -538,6 +540,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
   const selected = serviceId ? choices.find(({ service }) => service.id === serviceId) : choices[0];
   const s = selected?.service;
   const selectedId = s?.id;
+  const mail = useStudentMail(s && s.serviceType !== "teaching" ? st?.id : undefined);
   useEffect(() => {
     if (!selectedId || (!legacy && serviceId)) return;
     const original = legacy ? "service/" + selectedId : studentPath(id);
@@ -603,6 +606,19 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
           <div className="current-service-heading">
             <h2>当前服务</h2>
             {s && <span className={"stage-pill " + s.phase}>{phases[s.phase]}</span>}
+            {s && mail.summary?.allowed && (
+              mail.summary.hasDrive ? (
+                <a className="service-drive" target="_blank" rel="noopener noreferrer"
+                  href={profilePath("/api/mail/student-drive?student=" + encodeURIComponent(st.id))}
+                  aria-label="在新标签页打开学生的 Google Drive" title="打开学生的 Google Drive 文件夹">
+                  <FolderOpen size={15} aria-hidden="true" />Google Drive
+                </a>
+              ) : (
+                <span className="service-drive" aria-disabled="true" title="该学生尚未关联 Google Drive">
+                  <FolderOpen size={15} aria-hidden="true" />未关联 Drive
+                </span>
+              )
+            )}
           </div>
           {s && (
             <>
@@ -640,7 +656,7 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
             ]} />
           </section>
         )}
-        {s && <StudentMailCard key={st.id} student={st.id} name={st.name} />}
+        {s && <StudentMailCard key={st.id} student={st.id} name={st.name} mail={mail} />}
       </div>
       <div className="overview-records stack">
         {s && <ServiceHistoryPanels s={s} />}

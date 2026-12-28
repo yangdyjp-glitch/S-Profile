@@ -1,6 +1,6 @@
 import { sign } from "node:crypto";
 import { inspectBook, patchBook } from "./professor-sheet.mjs";
-import { legacyMatch, validId } from "./professor-match.mjs";
+import { legacyMatch, studentFolderMatches, validId } from "./professor-match.mjs";
 
 const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const endpoint = "https://oauth2.googleapis.com/token";
@@ -134,6 +134,23 @@ export async function writeContact(target, item, headers, active, http = fetch) 
 
 const filesUrl = "https://www.googleapis.com/drive/v3/files";
 const folderType = "application/vnd.google-apps.folder";
+// A workbook may be in a term subfolder or directly in the student folder.
+// Only return the matching student directory directly under an approved root.
+export async function studentFolder(file, name, roots, headers, http = fetch) {
+  async function item(id, type) {
+    if (!validId(id) || roots.includes(id)) return;
+    const url = filesUrl + "/" + id + "?supportsAllDrives=true&fields=id,name,mimeType,trashed,parents";
+    const data = await (await request(http, url, { headers })).json();
+    if (data.id === id && data.mimeType === type && !data.trashed && data.parents?.length === 1) return data;
+  }
+  const book = await item(file, mime);
+  const parent = await item(book?.parents[0], folderType);
+  if (!parent) return;
+  const student = roots.includes(parent.parents[0]) ? parent : await item(parent.parents[0], folderType);
+  if (student && roots.includes(student.parents[0]) && studentFolderMatches(name, student.name))
+    return student.id;
+}
+
 const fileFields = "id,name,version,modifiedTime,mimeType,parents,size,trashed,capabilities(canEdit,canDownload)";
 export const validDriveId = id => typeof id === "string" && /^[\w-]{10,120}$/.test(id);
 
