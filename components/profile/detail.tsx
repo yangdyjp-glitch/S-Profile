@@ -611,11 +611,11 @@ export function StudentDetail({ id, serviceId, legacy }: { id: string; serviceId
                 <a className="service-drive" target="_blank" rel="noopener noreferrer"
                   href={profilePath("/api/mail/student-drive?student=" + encodeURIComponent(st.id))}
                   aria-label="在新标签页打开学生的 Google Drive" title="打开学生的 Google Drive 文件夹">
-                  <FolderOpen size={15} aria-hidden="true" />Google Drive
+                  <FolderOpen size={15} aria-hidden="true" />Drive
                 </a>
               ) : (
                 <span className="service-drive" aria-disabled="true" title="该学生尚未关联 Google Drive">
-                  <FolderOpen size={15} aria-hidden="true" />未关联 Drive
+                  <FolderOpen size={15} aria-hidden="true" />未关联
                 </span>
               )
             )}
