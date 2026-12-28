@@ -322,7 +322,7 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
   // Supplemental data never replaces a newer Drive value or an administrator edit.
   const review = person.academicReview;
   if (review) {
-    for (const k of ["major","title","labName","lab","field","keywords","reference"])
+    for (const k of ["major","title","labName","lab","field","keywords","reference","faculty"])
       if (!profile[k] && !Object.hasOwn(edits,k) && review.values[k]) profile[k]=review.values[k];
   }
   const evidence = new Set(),

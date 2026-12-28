@@ -1,0 +1,108 @@
+// Public, read-only, university-only HTTP client. No cookies, proxy, environment
+// credentials, forwarded headers or automatic redirects. Pin the checked DNS result.
+import {lookup} from "node:dns/promises";
+import {get} from "node:https";
+import {createRequire} from "node:module";
+import {setTimeout as wait} from "node:timers/promises";
+import {webDomain} from "./university-cohort.mjs";
+const ip=createRequire(import.meta.url)("next/dist/compiled/ipaddr.js");
+export const routable=address=>ip.isValid(address)&&ip.parse(address).kind()==="ipv4"&&ip.parse(address).range()==="unicast"&&!/^(?:192\.0\.0\.|192\.88\.99\.)/.test(address);
+export function publicURL(raw,domain,base){
+  if(typeof raw!=="string"||!raw.trim()||raw.length>480||!domain||/[\x00-\x20\\<>@"']/.test(raw))return "";
+  try{
+    const u=new URL(raw,base);
+    if(!/^https?:$/.test(u.protocol)||u.username||u.password||u.port||webDomain(u.href)!==domain||
+       !/^[a-z0-9.-]+$/.test(u.hostname)||u.hostname.includes("..")||u.hostname.startsWith("xn--"))return "";
+    u.protocol="https:";u.hash="";
+    const path=decodeURIComponent(u.pathname);
+    if(/[@\\\x00-\x1f%]|(?:admin|login|logout|private|settings|callback|account|reset|unsubscribe|delete|update|wp-json|calendar|edit\.|mailform|shibboleth|contact-form|signin|signout|download|api\/|\/auth\/|\/cgi-bin\/.*mail)|\.(?:zip|png|ico|jpg|webp|pdf|docx?|pptx?|xlsx?|js|css|exe|csv|mp4|svg)$/i.test(path))return "";
+    for(const [k,v]of u.searchParams){
+      if(!/^(?:lang|l|id|uid|rid|person_id|researcher_id|page|p|pageid|per|pp|submit|m|s|a[1-4]|o|org[1-3]_cd|systemid|code|no|pid|teacher|uid|view|post_type|page_id|cid|mode|cat|keyid)$/i.test(k)||
+        !/^[a-zA-Z0-9._-]{0,48}$/.test(v)||/delete|logout|reset|edit|login|admin/i.test(v))return "";
+    }
+    return u.href.length<=500?u.href:"";
+  }catch{return ""}
+}
+export function policy(text,path) {
+ const rules=[];
+ let enabled=false,group=false,delay=0;
+ for(const l of text.split(/\r?\n/)){
+   const m=l.replace(/#.*/,"").trim().match(/^([a-z-]+)\s*:\s*(.*)$/i);
+   if(!m)continue;
+   const k=m[1].toLowerCase(),v=m[2].trim();
+   if(k==="user-agent"){enabled=(group&&enabled)||v==="*"||v.toLowerCase()==="sprofileacademic";group=true;continue}
+   group=false;
+   if(!enabled||!v)continue;
+   if(k==="crawl-delay"&&Number(v)>delay)delay=Number(v);
+   if(!["allow","disallow"].includes(k)||v.length>400)continue;
+   let target=path,matched=true;
+   const bits=v.replace(/\$$/,"").split("*");
+   for(let i=0;i<bits.length;i++){
+     const pos=target.indexOf(bits[i]);
+     if(pos<0||(!i&&pos!==0)){matched=false;break}
+     target=target.slice(pos+bits[i].length);
+   }
+   if(matched&&(!v.endsWith("$")||!target||v.endsWith("*$")))rules.push([v.length,k==="allow"]);
+ }
+ rules.sort((a,b)=>b[0]-a[0]||Number(b[1])-Number(a[1]));
+ return {allowed:delay<=30&&(rules[0]?.[1]??true),delay:Math.max(1600,delay*1000)};
+}
+async function request(href,robots=false){
+  const parsed=new URL(href);
+  const result=await Promise.race([lookup(parsed.hostname,{family:4}),wait(4000,null,{ref:false})]);
+  if(!result||!routable(result.address))throw Error("address");
+  return new Promise((resolve,reject)=>{
+   const req=get(parsed,{agent:false,family:4,lookup:(_host,_opts,done)=>done(null,result.address,4),
+    signal:AbortSignal.timeout(9000),headers:{"User-Agent":"SProfileAcademic/1.0 (public university faculty verification)","Accept":robots?"text/plain":"text/html, application/xhtml+xml","Accept-Language":"ja, en;q=0.4","Accept-Encoding":"identity"}},res=>{
+    const status=res.statusCode, type=res.headers["content-type"]||"";
+    if(status!==200||(!robots&&!/^(?:text\/html|application\/xhtml\+xml)/i.test(type))){
+      resolve({status,location:res.headers.location});res.destroy();return;
+    }
+    const chunks=[];let n=0;
+    res.on("error",reject);
+    res.on("data",b=>{n+=b.length;if(n>(robots?350000:1800000)){reject(Error("size"));res.destroy()}else chunks.push(b)});
+    res.on("end",()=>{try{
+      let buffer=Buffer.concat(chunks);
+      const cs=(type+" "+buffer.subarray(0,4200).toString("ascii")).match(/charset\s*=\s*["']?([\w-]+)/i)?.[1]||"utf8";
+      resolve({status,text:new TextDecoder(cs).decode(buffer)});
+    }catch(e){reject(e)}});
+   });
+   req.on("error",reject);
+  });
+}
+export function reader(stopped){
+ const times=new Map(),bots=new Map(),paused=new Set();
+ const stats={requests:0,html:0,denied:0,failed:0};
+ async function pace(u,ms){
+  const next=Math.max(Date.now(),times.get(u.host)||0);
+  times.set(u.host,next+ms);
+  if(next>Date.now())await wait(next-Date.now());
+  if(stopped()||paused.has(u.host))throw Error("stop");
+ }
+ async function read(h,domain){
+   try{
+    let url=publicURL(h,domain);
+    for(let k=0;k<4&&url;k++){
+      const u=new URL(url);
+      if(!bots.has(u.origin))bots.set(u.origin,(async()=>{
+        await pace(u,1600);
+        const r=await request(u.origin+"/robots.txt",true);
+        if(r.status===404||r.status===410)return "";
+        if(r.status!==200||typeof r.text!=="string"||/^\s*</.test(r.text))return null;
+        return r.text
+      })().catch(()=>null));
+      const b=await bots.get(u.origin);
+      const pol=b===null?null:policy(b,u.pathname+u.search);
+      if(!pol?.allowed){stats.denied++;return}
+      await pace(u,pol.delay);stats.requests++;
+      const r=await request(url);
+      if([429,503].includes(r.status))paused.add(u.host);
+      if([301,302,303,307,308].includes(r.status)){url=publicURL(r.location,domain,url);continue}
+      if(r.text){stats.html++;return {url,html:r.text,checkedAt:Date.now()}}
+      break;
+    }
+   }catch{}
+   stats.failed++;
+ }
+ return {read,stats}
+}

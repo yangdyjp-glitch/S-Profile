@@ -1,4 +1,5 @@
-import { inventory as universityInventory, wave } from "./university-cohort.mjs";
+import { wave } from "./university-cohort.mjs";
+import { launchUniversity } from "./university-worker.mjs";
 import { randomUUID } from "node:crypto";
 import { compact, digest } from "./professor-ai.mjs";
 import { driveCredential } from "./professor-credential.mjs";
@@ -169,6 +170,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
   const scope = scopeKey(roots),
     allowImport = env.PROFESSOR_IMPORT === "1";
   const hourly = !!(roots.length && allowImport && env.PROFESSOR_SYNC === "1");
+  let universityTask;
   let working,
     closed = false,
     timer;
@@ -495,10 +497,14 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       });
       check(verified, "入库回读异常");
       pulse("success");
-      if (!closed && mode === "sync" && saved.people.size >= 25217) {
+      if (!closed && !universityTask && mode === "sync" && env.PROFESSOR_UNIVERSITY_WAVE === "20261228-22629") {
         try {
-          if (!await db.prepare("SELECT id FROM professor_runs WHERE id=?").bind(wave).first())
-            await universityInventory(db,saved,info);
+          if (await db.prepare("SELECT id FROM professor_runs WHERE id=?").bind(wave).first()) {
+            const task=await launchUniversity(db,saved,info,()=>closed);
+            if(task) universityTask=task.run().catch(e=>{
+              info("university-hold",{reason:["scope","guard","readback"].includes(e.message)?e.message:"batch"});
+            }).finally(()=>{universityTask=undefined});
+          }
         } catch {
           info("university-hold",{reason:"scope"});
         }
