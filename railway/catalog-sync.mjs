@@ -4,6 +4,7 @@ import { driveCredential } from "./professor-credential.mjs";
 import {
   driveSession,
   isCatalog,
+  validDriveId,
   listCatalogBooks,
   readCatalogBook,
   readProgressBook,
@@ -243,7 +244,11 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       const progressIds = new Set(targets.map((t) => t.file));
       const inventory = (h) => (adapters.list || listCatalogBooks)(roots, h, fetch, progressIds);
       const all = await inventory(headers);
-      const books = all.filter((f) => isCatalog(f.name)).sort((a, b) => a.id.localeCompare(b.id));
+      // Retire only named Drive IDs from the catalog. Progress sheets and Drive originals stay untouched.
+      const excluded = new Set((env.PROFESSOR_CATALOG_EXCLUDED_IDS || "").split(",").map(id => id.trim()).filter(Boolean));
+      check([...excluded].every(validDriveId), "教授库排除文件编号无效");
+      const include = (f) => isCatalog(f.name) && !excluded.has(f.id);
+      const books = all.filter(include).sort((a, b) => a.id.localeCompare(b.id));
       check(books.length && new Set(books.map((f) => f.id)).size === books.length, "申请校信息库文件清单异常");
       batch.manifest = manifest(books);
       if (review) check(review.parserVersion === parserVersion, "字段规则有变，请重新试扫描");
@@ -258,13 +263,16 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
           old.get(s.file).push(s);
         }
       const cache = new Map(previous?.files?.map((f) => [f.id, f]));
+      check([...excluded].every(id => !old.has(id) && !cache.get(id)?.rows),
+        "排除清单包含已入库的教授资料，保留原版本");
       const payloads = new Map();
       const rows = [],
         issues = {},
         mismatches = {};
       let processed = 0,
         transientErrors = 0;
-      info("inventory", { files: books.length, mode, initial: !previous });
+      info("inventory", { files: books.length, mode, initial: !previous,
+        excluded: all.filter(f => isCatalog(f.name) && excluded.has(f.id)).length });
       await parallel(books, async (f, i) => {
         check(!closed, "扫描已停止");
         const item = { id: f.id, title: f.name, version: f.version, rows: 0, rejected: [] };
@@ -398,7 +406,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         return batch;
       }
       if (!previous || mode === "import" || driveUnchanged < books.length || history.changed) {
-        const after = (await inventory(await auth())).filter((f) => isCatalog(f.name));
+        const after = (await inventory(await auth())).filter(include);
         check(manifest(after) === batch.manifest, "扫描期间文件发生变化，将重新核对");
       }
       check(!closed, "扫描已停止");

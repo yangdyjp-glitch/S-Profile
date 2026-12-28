@@ -300,6 +300,26 @@ try {
   assert.equal(preview2.totals.people, 3);
   assert.equal((await api.scan.start("import", "admin", preview2.id)).totals.rows, 5);
   assert.equal((await api.handle(user, detail, true)).profile.reviewDate, "2026-12-28");
+  // A duplicate filename must not affect exclusions. Never download a retired workbook.
+  const excluded = { ...files[0], id: "retired00000000003" };
+  files.push(excluded);
+  env.PROFESSOR_CATALOG_EXCLUDED_IDS = excluded.id;
+  const reads = calls;
+  const filtered = await api.scan.start("preview", "admin");
+  assert.equal(filtered.totals.driveFiles, 2);
+  assert.equal(filtered.totals.failed, 0);
+  assert.equal(calls, reads + 2);
+  assert.equal((await api.scan.start("import", "admin", filtered.id)).totals.rows, 5);
+  excluded.version = "2";
+  const sync = await api.scan.start("sync", "system");
+  assert.equal(sync.totals.rows, 5);
+  assert.equal(sync.totals.people, 3);
+  assert(!sync.files.some(f => f.id === excluded.id));
+  assert(sync.files.some(f => f.id === files[0].id));
+  assert.equal(calls, reads + 4);
+  env.PROFESSOR_CATALOG_EXCLUDED_IDS = files[0].id;
+  assert.match((await api.scan.start("sync", "system")).error, /已入库/);
+  assert.equal((await snapshot(db)).people.size, 3);
   console.log("Catalog tests passed");
 } finally {
   api.close();

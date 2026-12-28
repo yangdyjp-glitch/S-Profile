@@ -81,7 +81,21 @@ try {
   assert.equal((await api(teacher,"queue-find")).people[0].id,picked);
   assert.equal((await api(teacher,"queue-add",{ids:[picked]})).added,1);
   assert.equal((await api(admin,"list")).people.length,2);
-  console.log("Professor queue scope, saved recommendations, batch, reuse, sync, sent and removal passed");
+  const rows = Array.from({length:50}, (_,i) => ({
+    ...row, name:"教授"+i, email:"prof"+i+"@example.org", intro:"研究方向".repeat(150)
+  }));
+  await api(manager,"queue-add",{rows:[...rows, row]},422);
+  await api(manager,"queue-add",{rows:rows.with(49,{...rows[49],email:row.email})},409);
+  assert.equal((await api(admin,"list")).people.length,2);
+  assert.deepEqual(await api(manager,"queue-add",{rows}),{added:50,created:50,skipped:0});
+  assert.deepEqual(await api(manager,"queue-add",{rows}),{added:0,created:0,skipped:50});
+  assert.equal((await api(teacher,"queue-count")).count,51);
+  const pending = (await api(teacher,"queue")).people.slice(1);
+  assert.deepEqual(pending.map(p=>p.email),rows.map(r=>r.email));
+  assert.equal((await api(admin,"list")).people.length,52);
+  assert.equal((await api(other,"queue-count",{service:"b"})).count,1);
+  assert.equal(local.all("SELECT id FROM messages").length,1);
+  console.log("Professor queue passed: 50 new, 50 duplicates skipped, 51 rejected, atomic conflict, scope, sync and sent");
 } finally {
   local.close();
   app.close();
