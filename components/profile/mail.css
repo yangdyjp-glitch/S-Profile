@@ -179,6 +179,17 @@
 .mail-line small:not(:nth-child(2)) {
   grid-column: 1/-1;
 }
+.mail-context {
+  display: grid;
+  gap: 5px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--primary);
+  border-radius: 6px;
+  background: var(--paper);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.mail-context strong { color: var(--primary); }
 .mail-text {
   white-space: pre-wrap;
   max-height: 40vh;

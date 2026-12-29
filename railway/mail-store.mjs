@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, hkdfSync, createCipheriv, createDecipheriv } from "node:crypto";
 import { decode, office, ordinaryNotice } from "./mail-analysis.mjs";
+import { party } from "./mail-roles.mjs";
 
 export function mailStore(path, secret) {
   const db = new DatabaseSync(path);
@@ -139,6 +140,7 @@ export function mailStore(path, secret) {
           return finish("other", reason);
       }
       if (m.flags) return finish(m.flags, m.flags === "auto" ? "自动应答" : "事务或秘书来信");
+      if (party(m,dir).staffSeen) return finish("review","待核对学校经办人");
       const found = pool.filter((c) => c.address === m.from);
       if (found.length === 1 && (parent || !m.refs.length))
         return finish(
@@ -150,6 +152,7 @@ export function mailStore(path, secret) {
       return finish("review", parent ? "回信地址与原收件人不一致" : "尚未确认来信身份");
     }
     const x = m.identity;
+    if (party(m,dir).staffSeen) return finish("review","待核对学校经办人");
     if (x.addressed && m.to.some(office)) return finish("review","公共邮箱，请核对实际联系人");
     if ((x.office && !x.addressed) || (m.to.length && m.to.every(office))) return finish("office", "学校事务");
     if (!chosen) return finish("review", "请确认申请服务");

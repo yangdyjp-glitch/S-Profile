@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { mailStore } from "../railway/mail-store.mjs";
+import { mailContext } from "../railway/mail-context.mjs";
+import { inferRoles } from "../railway/mail-roles.mjs";
+
+const store=mailStore(":memory:","fixture-only");
+const {run,one}=store;
+const box={id:1,address:"student@example.invalid",student:"S",preferred:"A",created:0};
+run("INSERT INTO boxes(id,address,student,preferred) VALUES(1,?,'S','A')",box.address);
+const peer="staff@law.example.invalid";
+const subject="RE：２７年１０月研究生としての入学について（学生／山田先生）";
+const body="例示大学法学部\n研究生ご担当　田中様\n\nお世話になっております。\n今後の出願手続きについて\n山田先生にお送りした履歴書を添付しました。\n---- 回复的原邮件 ----\n佐藤先生";
+let uid=0;
+async function add({dir="out",title=subject,text=body,to=peer,extra=""}={}){
+  const msg=["From: "+(dir==="out"?box.address:peer),"To: "+(dir==="out"?to:box.address),"Subject: "+title,
+    "Message-ID: <"+(++uid)+"@example.invalid>",extra,"Content-Type: text/plain; charset=utf-8","",text].filter((v,i)=>i!==4||v).join("\r\n");
+  return store.ingest(box,dir,dir,"1",uid,Buffer.from(msg),Date.now(),["A"]);
+}
+const id=await add();
+const kind=i=>one("SELECT kind FROM messages WHERE id=?",i).kind;
+assert.equal(kind(id),"review");
+const entry=(body,serviceId="A",date="2020-01-01")=>({data:JSON.stringify({kind:"progress",body,serviceId,date})});
+let notes=[entry("例示大学已内诺了")];
+const query=async sql=>sql.includes("FROM services")?[{data:'{"phase":"progress"}'}]:notes;
+let failed=false;
+const mock=async input=>{
+  if(failed)throw Error("temporary");
+  return inferRoles(input,"fixture",async(url,options)=>{
+    const req=JSON.parse(options.body);
+    assert.equal(req.store,false);
+    assert.doesNotMatch(req.input,/田中|山田|例示|example|学生|履歴書|佐藤/);
+    const output={party:"学校教务",adviser:"关联",stage:input.topics[0]?.stage||"待核对",route:"出愿跟进"};
+    return {ok:true,json:async()=>({status:"completed",output:[{content:[{type:"output_text",text:JSON.stringify(output)}]}]})};
+  });
+};
+const context=mailContext(store,{ai:mock,query,manual:true,log:()=>{}});
+await context.scan();
+assert.equal(kind(id),"office");
+assert.deepEqual(context.info(id),{person:"田中",school:"例示大学",role:"学校教务",professor:"山田",contact:null,
+  stage:"出愿手续",route:"学校事务 · 出愿跟进",consentDate:"2020-01-01",thread:false});
+assert.equal(one("SELECT COUNT(*) n FROM contacts").n,0);
+assert.equal(one("SELECT COUNT(*) n FROM views").n,0);
+assert.equal(one("SELECT COUNT(*) n FROM links").n,0);
+assert.deepEqual(store.professorEvidence(),[]);
+notes=[entry("例示大学已内诺了","B"),entry("例示大学未内诺"),entry("例示大学已内诺了","A","2099-01-01")];
+const incoming=await add({dir:"in",text:"例示大学法学部\n研究生担当の田中です。\n出願書類を受領しました。",extra:"In-Reply-To: <1@example.invalid>"});
+const conflict=await add({text:body.replace("山田","林")});
+const multi=await add({to:peer+", another@example.invalid"});
+const cc=await add({extra:"Cc: other@example.invalid"});
+const manual=await add();
+run("UPDATE messages SET manual=1,kind='other' WHERE id=?",manual);
+const quote=await add({text:"こんにちは\n---- 回复的原邮件 ----\n"+body});
+await context.scan();
+assert.equal(kind(incoming),"office");
+assert.equal(context.info(incoming).professor,"山田");
+assert.equal(context.info(incoming).thread,true);
+assert.equal(context.info(incoming).consentDate,"");
+for(const n of [conflict,multi,cc,quote])assert.equal(kind(n),"review");
+assert.equal(kind(manual),"other");
+assert.equal(context.info(manual),null);
+assert.equal(one("SELECT COUNT(*) n FROM views").n,0);
+const late=await add();
+failed=true;
+await context.scan();
+assert.equal(kind(late),"review");
+failed=false;
+run("UPDATE mail_context SET retry=0 WHERE msg=?",late);
+await context.scan();
+assert.equal(kind(late),"office");
+run("UPDATE messages SET manual=1,kind='other' WHERE id=?",late);
+assert.equal(context.info(late),null);
+await context.scan();
+assert.equal(one("SELECT COUNT(*) n FROM audit WHERE action='mail-role'").n,3);
+const direct=await add({title:"面談について",text:"例示大学\n山田先生\nお世話になっております。\n面談のお願い",to:"teacher@example.invalid"});
+await context.scan();
+assert.equal(kind(direct),"sent");
+assert.equal(context.info(direct).role,"教授");
+assert.equal(store.professorEvidence().length,1);
+context.close();
+store.close();
+console.log("Mail roles OK: prior review, conversation, staff, adviser, notes, isolation, ambiguity, privacy, retry, manual priority, direct mail");

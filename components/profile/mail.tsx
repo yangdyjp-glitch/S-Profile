@@ -46,6 +46,8 @@ type Letter = {
   parent?: number;
 };
 type Original = Letter & {
+  context?: { school:string; person:string; role:string; professor:string; contact:number|null;
+    stage:string; route:string; consentDate:string; thread:boolean } | null;
   body: string;
   cc: string[];
   to: string[];
@@ -446,6 +448,17 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
           <div>发件人　{message.sender}</div>
           <div>收件人　{message.to.join("，")}</div>
           {!!message.cc.length && <div>抄送　{message.cc.join("，")}</div>}
+          {message.context && (
+            <section className="mail-context" aria-label="AI 邮件识别">
+              <strong>AI 邮件识别 · {message.context.route}</strong>
+              <div>实际通信人　{[message.context.school, message.context.person, message.context.role].filter(Boolean).join(" · ")}</div>
+              {message.context.professor && <div>关联教授　{message.context.professor}
+                {message.context.contact ? "（已匹配联系记录）" : "（邮件提及，未绑定教授邮箱）"}</div>}
+              <div>申请阶段　{message.context.stage}
+                {message.context.consentDate && " · " + message.context.consentDate + " 该校跟进记录提及内诺"}</div>
+              <small>{message.context.thread ? "已参考同一会话。" : ""}仅供跟进参考，不自动更改出愿状态或录取结果。</small>
+            </section>
+          )}
           <div className="mail-text">{message.partial ? message.reason : message.body || "（正文为空）"}</div>
           <div className="mail-tools">
             {!message.partial &&

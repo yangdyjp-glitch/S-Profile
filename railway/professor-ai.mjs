@@ -12,7 +12,7 @@ export function newText(body) {
   return body
     .replace(/\r\n?/g, "\n")
     .split(
-      /^(?:\s*>|On .{1,400} wrote:\s*$|[^\n]{0,350}(?:写道[：:]|さんは書きました[：:]|のメール[：:])\s*$|-{2,}\s*(?:Original Message|転送メッセージ|原始邮件)|From: .+\n(?:Sent|Date):)/im,
+      /^(?:\s*>|On .{1,400} wrote:\s*$|[^\n]{0,350}(?:写道[：:]|さんは書きました[：:]|のメール[：:])\s*$|-{2,}\s*(?:Original Message|転送メッセージ|原始邮件|回复的原邮件|原邮件|元のメッセージ)|From: .+\n(?:Sent|Date):)/im,
     )[0]
     .trim();
 }

@@ -464,6 +464,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
         cc: data.cc,
         body: data.body,
         identity: data.identity,
+        context: professors.context.info(id),
         attachments: data.attachments.map((a) => ({ name: a.filename || "附件", size: a.size })),
       });
     }

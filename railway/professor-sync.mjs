@@ -1,5 +1,6 @@
 import { bindingManager } from "./professor-bindings.mjs";
 import { decode } from "./mail-analysis.mjs";
+import { mailContext } from "./mail-context.mjs";
 import { compact, digest, evidence, extractProfessor, model } from "./professor-ai.mjs";
 import { driveCredential, mailCredential } from "./professor-credential.mjs";
 import { eventFor, matcher, publish } from "./direct-store.mjs";
@@ -42,6 +43,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
   }
   const {db,directory}=adapters;
   const ai=adapters.ai||extractProfessor;
+  const context=mailContext(store,{key:credential.key,query:adapters.archiveQuery,manual:adapters.manual,ai:adapters.roleAI});
   const matches=bindingManager(store,drive.account,adapters.roster,adapters,()=>{},env);
   const flags={ai:!!credential.key,drive:!!drive.account,email:false,direct:env.MAIL_DIRECT!=="0",excel:false};
   let closed=false,running=false,timer,prepared=false,lastAudit=0;
@@ -283,6 +285,6 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     store.onDirectoryVerified=()=>void scan();
     void scan();
   }
-  return {scan,inspect,flags,matches,settings,details,reconcile,publicKey:drive.publicKey||credential.publicKey,
-    close(){closed=true;matches.close();clearInterval(timer);store.onDirectoryVerified=undefined}};
+  return {scan,inspect,flags,matches,settings,details,reconcile,context,publicKey:drive.publicKey||credential.publicKey,
+    close(){closed=true;context.close();matches.close();clearInterval(timer);store.onDirectoryVerified=undefined}};
 }
