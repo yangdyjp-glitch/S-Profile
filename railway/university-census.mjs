@@ -1,7 +1,7 @@
 import { inflateRawSync } from "node:zlib";
-import { cohort, wave } from "./university-cohort.mjs";
+import { wave } from "./university-cohort.mjs";
 import { remainingIds, windowKey } from "./university-window.mjs";
-import { newPlan } from "./university-route.mjs";
+import { catalogEmail } from "./professor-catalog.mjs";
 
 export const campaign = wave + ":followup-15586-v1";
 export const readRun = async (db,id) => (await db.prepare("SELECT data FROM professor_runs WHERE id=?").bind(id).first())?.data;
@@ -61,34 +61,32 @@ export function priority(plan,progress){
   const focus=schools.filter(c=>c.count>=25&&/^[a-z0-9.-]+\.jp$/.test(c.domain)).slice(0,15);
   return {pending,schools:schools.length,focus:focus.map(c=>[c.domain,c.count,counts.get(c.domain)])};
 }
+
+// Stage one is sealed. Missing evidence must never trigger a new census or a DB write.
+let comparisonChecked=false;
+const eligible=s=>!!(s.catalog&&s.school&&s.faculty&&s.email&&catalogEmail(s.email)===s.email&&s.name);
 export async function census(db,saved,env,info){
-  if(Date.now()>=Date.parse("2026-12-30T16:00:00Z"))return;
-  const id=campaign+":census",stored=await readRun(db,id);
-  if(stored){
-    const previous=JSON.parse(stored);
-    assertScope(previous.targets===15586&&previous.stage===1);
-    info("followup-census",{...previous,replayed:true});
-    return previous;
-  }
-  if(!await readRun(db,windowKey+":complete")){
-    info("followup-hold",{stage:1,reason:"missing-receipt"});
+  if(Date.now()>=Date.parse("2026-12-30T05:33:36Z"))return;
+  const stored=await readRun(db,campaign+":census");
+  if(!stored){
+    info("followup-hold",{stage:1,reason:"missing-receipt",readOnly:true});
     return;
   }
-  const started=Date.now();
-  info("followup-start",{stage:1,started});
-  const ids=await targetSet(db),base=cohort(saved);
-  const plan=newPlan([...base.index.values()].filter(x=>ids.get(x.id)===x.identity),[]);
-  const cursor=oldCursor(await readRun(db,windowKey+":cursor"));
-  const result=classify(ids,base,plan,await groups(db,wave+":first:"),cursor);
-  result.priority=priority(plan,cursor);
-  result.started=started;
-  result.total=saved.people.size;
-  result.verifiedBefore=[...saved.people.values()].filter(p=>!p.merged&&p.academicReview?.url).length;
-  assertScope(Object.values(result.routes).reduce((a,b)=>a+b,0)===15586);
-  result.finished=Date.now();
-  const data=JSON.stringify(result);
-  await db.prepare("INSERT INTO professor_runs(id,started,data) VALUES(?,0,?) ON CONFLICT(id) DO NOTHING").bind(id,data).run();
-  const receipt=JSON.parse(await readRun(db,id));
-  info("followup-census",receipt);
-  return receipt;
+  const previous=JSON.parse(stored);
+  assertScope(previous.targets===15586&&previous.stage===1);
+  info("followup-census",{...previous,replayed:true});
+  if(!comparisonChecked&&env.RAILWAY_ENVIRONMENT_ID&&saved){
+    comparisonChecked=true;
+    let closed=false;
+    const stop=()=>{closed=true};
+    try{
+      const {launchCompare}=await import("./university-compare.mjs");
+      if(process.listenerCount("SIGTERM"))process.once("SIGTERM",stop);
+      if(process.listenerCount("SIGINT"))process.once("SIGINT",stop);
+      await launchCompare(db,saved,env,info,()=>closed,eligible);
+    }catch(e){
+      info("followup-hold",{stage:2,readOnly:true,reason:["query","scope","claim","seeds"].includes(e.message)?e.message:"setup"});
+    }
+  }
+  return previous;
 }
