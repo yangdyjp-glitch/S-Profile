@@ -13,6 +13,10 @@ for (const [ja, zh, ...other] of universityRows) {
 for (const [alias, ja] of [["新泻大学","新潟大学"],["琦玉大学","埼玉大学"],["京都工芸纎維大学","京都工芸繊維大学"],["文化学院大学","文化学園大学"],["庆英义塾大学","慶應義塾大学"],["关西学园大学","関西学院大学"]]) {
   check(university(alias)?.ja === ja, alias);
 }
+check(university("芝浦工大")?.ja === "芝浦工業大学" && university("ICU大学")?.ja === "国際基督教大学","initials");
+check(university("立 教 大 学 文 学 部","test@dept.rikkyo.ac.jp")?.ja==="立教大学","mixed cell");
+check(!university("立教大学/東京大学","test@rikkyo.ac.jp"), "mixed schools");
+check(!university("名册待核对","test@rikkyo.ac.jp"), "domain alone");
 const rows = ["早稻田大学","早稲田大学","早稻田大学（早稲田大学）","学校法人 早稲田大学大学院",
   "Waseda University","早大","京都大学","京都市立芸術大学","京都芸術大学","東京科学大学","東京理科大学",
   "東京工業大学","横浜市立大学","横滨国立大学","東京都立大学","首都大学東京","大阪大学","大阪公立大学",

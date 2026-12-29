@@ -80,7 +80,7 @@ function MergeSearch({ profile, value, choose }: {profile:Professor; value:strin
       onChange={e=>{search(e.target.value);changePage(0);}}/>
     <select aria-label="选择待合并教授" value={value} onChange={e=>choose(e.target.value)}>
       <option value="">选择并入当前档案的教授</option>
-      {rows.map(t=><option key={t.id} value={t.id}>{t.name} · {schoolLabel(t.school)} · {t.email || t.faculty} · {t.id.slice(0,6)}</option>)}
+      {rows.map(t=><option key={t.id} value={t.id}>{t.name} · {schoolLabel(t.school, t.email)} · {t.email || t.faculty} · {t.id.slice(0,6)}</option>)}
     </select>
     {problem && <p role="alert">{problem}</p>}
     {total>40 && <>
@@ -90,8 +90,8 @@ function MergeSearch({ profile, value, choose }: {profile:Professor; value:strin
   </>;
 }
 
-function SchoolName({ value }: { value: string }) {
-  const school = university(value);
+function SchoolName({ value, email }: { value: string; email: string }) {
+  const school = university(value, email);
   return school ? <><span lang="zh-CN">{school.zh}</span><small lang="ja">{school.ja}</small></> : <>{value || "待补充"}</>;
 }
 
@@ -134,7 +134,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
     <div className="prof prof-dialog">
       <div className="pf-bar">
         <h3>
-          {schoolLabel(current.school)}　{current.name}
+          {schoolLabel(current.school, current.email)}　{current.name}
         </h3>
         <Badge text={current.status} />
       </div>
@@ -155,7 +155,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
               <div className={long ? "pf-wide" : ""} key={k}>
                 <small>
                   {label}
-                  {k === "school" && list.manager && value && " · " + schoolLabel(value)}
+                  {k === "school" && list.manager && value && " · " + schoolLabel(value, current.email)}
                   {k === "keywords" && list.manager && " · " + Array.from(value || "").length + "/100"}
                   {info?.locked?.includes(k) ? " · 人工维护" : ""}
                   {link && current[k] && (
@@ -166,7 +166,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
                   )}
                 </small>
                 {!list.manager ? (
-                  <span>{k === "school" ? schoolLabel(value) : value}</span>
+                  <span>{k === "school" ? schoolLabel(value, current.email) : value}</span>
                 ) : k === "status" ? (
                   <select aria-label={label} value={value} onChange={(e) => set(e.target.value)}>
                     {status.map((t) => (
@@ -262,7 +262,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
                 >
                   {s.sheet} · 第 {s.row} 行 · v{s.version}
                 </a>}
-                <div>{[schoolLabel(s.school), s.faculty, s.major, s.email, s.name, s.title, s.keywords].join(" · ")}</div>
+                <div>{[schoolLabel(s.school, s.email), s.faculty, s.major, s.email, s.name, s.title, s.keywords].join(" · ")}</div>
                 <div>
                   {s.reference && (
                     <a href={s.reference} target="_blank" rel="noreferrer">
@@ -534,7 +534,7 @@ export function ProfessorTable({people, openProfile, action}: {people: Professor
               {p.reviewDate && <small>资料复核 {p.reviewDate}</small>}
             </td>
             <td>
-              <SchoolName value={p.school} />
+              <SchoolName value={p.school} email={p.email} />
               <small>{p.faculty}</small>
             </td>
             <td>{p.major}</td>

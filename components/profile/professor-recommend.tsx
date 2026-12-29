@@ -152,7 +152,7 @@ function Recommend({ s }: { s: Service }) {
             />
             <span>
               <b>
-                {p.name}　{schoolLabel(p.school)}
+                {p.name}　{schoolLabel(p.school, p.email)}
               </b>
               　{p.faculty}{" "}
               {p.lab && (

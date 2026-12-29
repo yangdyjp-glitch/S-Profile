@@ -31,47 +31,41 @@ export function sortCatalog(state) {
   return state;
 }
 
-// Only report institutional tokens and public academic domains for unresolved groups.
-// Treat arbitrary text, contact details, identifiers and URLs as opaque.
-function institutionHint(value) {
-  const s = value.normalize("NFKC").trim();
-  if (/[@:<>#\d]/.test(s) || s.length>65) return "other";
-  if (/^(?:[A-Z]{2,8}|[a-zA-Z .-]*(?:university|institute|college)[a-zA-Z .-]*)$/i.test(s)) return s;
-  const parts = s.split(/[()|/、,·\s]+/).filter(Boolean);
-  return parts.map(part => {
-    if (university(part)) return university(part).ja;
-    if (/^[\p{Script=Han}ぁ-ヿa-zA-Z]{1,18}(?:大[学學]?院?|学院|研究所|学校|大学校|専門学校|学園|学园|研究院|研究科)$/u.test(part)) return part;
-    const base = part.match(/^(.{1,18}?大[学學](?:院大学)?)/u);
-    if (base) return base[1]+"…";
-    if (/^[\p{Script=Han}ぁ-ヿ]{2,14}$/u.test(part) && university(part+"大学")) return part+"[+大学]";
-    if (/^[\p{Script=Han}ぁ-ヿ]{2,14}$/u.test(part) && /(?:先端|国立|市立|公立|理工|工業|工业|技術|技术|学部|美術|美术|大学|艺术|学院|教育|科学)/.test(part)) return part;
-    return "other("+[...part].length+")";
-  }).join("/");
+// Group counts only. For an unresolved group, return the shape of the cell,
+ // matching institutional tokens and verified public domains, never free text.
+function cellShape(value) {
+  const s = value.normalize("NFKC").toLowerCase().replace(/\s/g,"");
+  const words = s.match(/白萩学[园園]|学校法人|专门学校|専門学校|立教|九州|[东東]北|[東东]京都立|[东東]京|首都|茨城|tohoku|rikkyo|kyushu|tokyo|tmu|ibaraki|大学院|大学|学部|研究科|研究院|研究所|学院|学校|大学校|university|college|school|institute|センター|教育|工学|理学|文学|医学|社会|经济|経済|国際|法学|学科|教授|准教授|博士|研究|政策|先端|文化|科学|理工|工科|工業|工业|硕士|修士|履历书|募集|课程|学府|講座|国立|公立|未定|不明|待定|暂无|なし|无|中心|[a-z-]+\.ac\.jp/g);
+  const pattern = s.replace(/\p{Script=Han}/gu,"H").replace(/[ぁ-ヿ]/g,"J")
+    .replace(/[a-z]/g,"A").replace(/\d/g,"N").replace(/[^HJAN()/:@.-]/g,"_")
+    .replace(/(.)\1+/g,m=>m[0]+m.length);
+  return [words?.slice(0,12),pattern.slice(0,55)];
 }
-export function coverage(names, domains = []) {
+export function coverage(names, domains = [], resolved = []) {
   const seen = new Set(), groups = new Map(), missing = new Map();
-  let empty = 0, known = 0;
+  let empty = 0, known = 0, corroborated = 0;
   for (const [i, name] of names.entries()) {
     if (!name) { empty++; continue; }
     seen.add(name);
     const entry = university(name);
     if (entry) known++;
+    else if (resolved[i] && university(resolved[i])) { known++; corroborated++; }
     else {
       if (!missing.has(name)) missing.set(name, {n:0, domains:new Set()});
       const group = missing.get(name);
       group.n++;
       if (domains[i]) group.domains.add(domains[i]);
     }
-    const key = entry?.label || name.trim();
+    const key = resolved[i] || entry?.label || name.trim();
     if (!groups.has(key)) groups.set(key, new Set());
     groups.get(key).add(name);
   }
   const variants = [...groups.values()].filter(group => group.size > 1).length;
-  const exceptions = [...missing].slice(0,35).map(([n,g])=>[institutionHint(n),g.n,...[...g.domains].slice(0,3)]);
-  return { known, empty, original:seen.size, groups:groups.size, variants, unresolved:missing.size, exceptions };
+  const exceptions = [...missing].slice(0,25).map(([n,g])=>[cellShape(n),g.n,...[...g.domains].slice(0,3)]);
+  return { known, empty, original:seen.size, groups:groups.size, variants, corroborated, unresolved:missing.size, exceptions };
 }
 async function reportCoverage(db, keys) {
-  const profiles = coverage(Array.from(keys.values(), p => p.original), Array.from(keys.values(), p => p.campus));
+  const profiles = coverage(Array.from(keys.values(), p => p.original), Array.from(keys.values(), p => p.campus), Array.from(keys.values(), p => p.school));
   console.info("school-coverage professors", JSON.stringify(profiles));
   try {
     const rows = await db.prepare("SELECT data FROM catalogs WHERE kind='school'").all();
@@ -80,7 +74,7 @@ async function reportCoverage(db, keys) {
   } catch { console.warn("school-coverage catalog unavailable"); }
 }
 
-const searchable = p => compact([p.name,p.title,schoolTerms(p.school),p.faculty,p.email,p.labName,p.keywords,p.major,p.field,p.intro].join(" "));
+const searchable = p => compact([p.name,p.title,schoolTerms(p.school,p.email),p.faculty,p.email,p.labName,p.keywords,p.major,p.field,p.intro].join(" "));
 function pageStart(input) {
   const page = Number(input.page);
   check(Number.isSafeInteger(page) && page>=0 && page<=1000000, "页码无效");
@@ -89,11 +83,11 @@ function pageStart(input) {
 
 // Legacy workbooks need global email disambiguation before slicing the results.
 export function legacyPage(people, input) {
-  if (input.schools === "1") return {schools:[...new Set(people.map(p=>schoolLabel(p.school)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh"))};
+  if (input.schools === "1") return {schools:[...new Set(people.map(p=>schoolLabel(p.school,p.email)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh"))};
   if (input.page == null) return {people};
   const start = pageStart(input);
   const q = compact(input.q);
-  const matches = people.filter(p=>(!input.school || schoolLabel(p.school)===schoolLabel(input.school)) &&
+  const matches = people.filter(p=>(!input.school || schoolLabel(p.school,p.email)===schoolLabel(input.school)) &&
     (!input.status || p.status===input.status) && (!q || searchable(p).includes(q)));
   return {total:people.length,count:matches.length,people:matches.slice(start,start+pageSize)};
 }
@@ -144,7 +138,7 @@ export function catalogPages(db, store) {
       for (const s of state.sources.values()) if (!s.historical) live.add(s.professor);
       for (const id of chunk) keys.delete(id);
       for (const {profile:p} of directory(state,store)) {
-        keys.set(p.id,{school:schoolLabel(p.school),original:p.school,campus:p.email?.match(/(?:@|\.)([\w-]+\.ac\.jp|waseda\.jp|keio\.jp)$/i)?.[1],status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
+        keys.set(p.id,{school:schoolLabel(p.school,p.email),original:p.school,campus:p.email?.match(/(?:@|\.)([\w-]+\.ac\.jp|waseda\.jp|keio\.jp)$/i)?.[1],status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
       }
       await yieldTurn();
     }
