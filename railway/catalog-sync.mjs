@@ -423,6 +423,9 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       if (state.seq === revision) await db.batch(extra);
       published = true;
 
+      // Remember one expected catalog row before releasing the in-memory index.
+      const probe = sourceRows(next).next().value;
+      let sourceMatched = false;
       const expected = rows.length;
       rows.length = 0;
       const prevIds = new Set();
@@ -442,6 +445,8 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         fileRows = new Map();
       for (const src of sourceRows(saved)) {
         restored++;
+        if (probe && src.id === probe.id && src.file && src.sheet && src.row > 0 && src.version && src.professor &&
+            ["file","sheet","row","version","hash","professor"].every(k => src[k] === probe[k])) sourceMatched=true;
         const file = saved.files.get(src.file);
         if (!eligible(src) || !file?.catalog || file.version !== src.version || !saved.people.has(src.professor))
           invalidSources++;
@@ -482,7 +487,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       check(verified, "入库回读异常");
       info("keyword-audit",keywordStats(saved));
       pulse("success");
-      store.monitor?.formal(batch,saved,store);
+      store.monitor?.formal({...batch,sourceMatched},saved,store);
       for(const t of targets){
         const f=saved.files.get(t.file);
         store.monitor?.record("file:"+t.service,{at:Date.now(),book:digest(t.file).slice(0,12),

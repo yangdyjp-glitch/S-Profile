@@ -1,8 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import { bookId, collect, reason, checkImport, descriptions } from "./sync-checks.mjs";
 
-const minute = 60000,
-  trial = 48 * 60 * minute;
+import { acceptance, business, trial } from "./monitor-acceptance.mjs";
+
+const minute = 60000;
 const levels = { review: 1, delay: 2, block: 3 };
 const notes = [
   "核对授权",
@@ -28,7 +29,7 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
     failed = false,
     connect,
     sampling = false,
-    lastLog = 0;
+    lastStatus = "", lastLog = 0;
   const enabled = env.SYNC_MONITOR_ENABLED === "1";
   const off = { state: "off", at: null, notify: false };
   const get = (q, ...args) => db.prepare(q).get(...args);
@@ -62,6 +63,7 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
       CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY,incident INT,actor TEXT,at INT,action TEXT,note TEXT);
       CREATE INDEX IF NOT EXISTS by_incident ON journal(incident,id);
       CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY,incident INT,at INT,kind TEXT,code TEXT,n INT);
+      CREATE TABLE IF NOT EXISTS alert_members(alert INT, incident INT, business INT NOT NULL, PRIMARY KEY(alert,incident));
       CREATE TABLE IF NOT EXISTS receipts(actor TEXT PRIMARY KEY,seq INT);
       CREATE TABLE IF NOT EXISTS samples(at INT PRIMARY KEY,stats TEXT);`);
   }
@@ -99,18 +101,32 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
   }
   const log = (id, action, actor = "system", note = "") =>
     run("INSERT INTO journal(incident,actor,at,action,note) VALUES(?,?,?,?,?)", id, actor, now(), action, note);
-  const alert = (id, kind, code, n) =>
-    run("INSERT INTO alerts(incident,at,kind,code,n) VALUES(?,?,?,?,?)", id, now(), kind, code, n);
+  function alert(id, kind, code, n, members=[{id, code}]) {
+    const seq=run("INSERT INTO alerts(incident,at,kind,code,n) VALUES(?,?,?,?,?)", id, now(), kind, code, n).lastInsertRowid;
+    for (const i of members)
+      run("INSERT INTO alert_members VALUES(?,?,?)",seq,i.id,+business(i.code));
+  }
+  // Scope is derived from the authenticated request. Filter before aggregating
+  // so even the count in a mixed backlog cannot disclose system notifications.
+  function visible(actor,admin,first) {
+    return rows(`SELECT a.id,a.at,a.kind,a.code,a.incident,
+        CASE WHEN a.incident IS NULL THEN count(*) ELSE a.n END n
+      FROM alerts a JOIN alert_members m ON m.alert=a.id JOIN incidents i ON i.id=m.incident
+      WHERE a.id>coalesce((SELECT seq FROM receipts WHERE actor=?),0) AND a.id>=?
+        AND (?=1 OR m.business=1)
+        AND (a.kind='恢复' OR (i.closed IS NULL AND (i.owner IS NULL OR
+          (a.kind='级别升级' AND i.owner=? AND a.at>i.claimed))))
+      GROUP BY a.id ORDER BY a.id DESC LIMIT 100`, actor,first,+admin,actor);
+  }
+  const armed=()=>["auto","1"].includes(env.SYNC_MONITOR_NOTIFY) &&
+    ["auto","1"].includes(env.MAIL_DIRECT_NOTIFY);
   function reconcile(checks, meta) {
     const at = now(),
       active = rows("SELECT * FROM incidents WHERE closed IS NULL");
     const index = new Map(checks.map((c) => [c.key, c]));
     const existing = new Map(active.map((i) => [i.object + "|" + i.code, i]));
-    const live = env.SYNC_MONITOR_NOTIFY === "1" && at - meta.since >= trial;
-    meta.directSince ||= at;
-    const directLive=env.MAIL_DIRECT_NOTIFY==="1" && at-meta.directSince>=trial;
-    const direct=c=>["extract","direct","reconcile"].includes(c.stage)||c.job==="extract"||c.key?.startsWith("ai:");
-    const deliver=c=>direct(c)?directLive&&meta.directNotify:live&&meta.notify;
+    const live = armed() && !!meta.released;
+    const deliver=()=>live && meta.notify;
     const open = checks.filter((c) => levels[c.state]);
     const roots = new Set(open.map((c) => c.key));
     // A downstream delay is visible, but its notification belongs to the root.
@@ -191,28 +207,43 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
       if (deliver(old) && !old.parent) alert(i.id, "恢复", i.code, proof.scope.length);
     }
     if (live && !meta.notify) {
-      const n = rows("SELECT detail FROM incidents WHERE closed IS NULL").filter(
-        (i) => !JSON.parse(i.detail).parent&&!direct(JSON.parse(i.detail)),
-      ).length;
-      if (n) alert(null, "存量汇总", null, n);
+      meta.firstAlert=get("SELECT coalesce(max(id),0)+1 n FROM alerts").n;
+      const members=rows("SELECT id,code,detail FROM incidents WHERE closed IS NULL AND owner IS NULL")
+        .filter(i=>!JSON.parse(i.detail).parent);
+      if (members.length) alert(null,"存量汇总",null,members.length,members);
+      meta.backlog=members.length;
     }
-    if(directLive&&!meta.directNotify){
-      const n=open.filter(c=>direct(c)&&!c.parent).length;
-      if(n)alert(null,"直连存量汇总",null,n);
-    }
-    meta.directNotify=directLive;
-    meta.notify = live;
+    meta.directNotify=meta.notify=live;
   }
-  function save(checks, baseline = {}) {
+  function save(checks, baseline, data) {
     const at = now();
     return transaction(() => {
       const meta = read("meta");
       // A long collection gap requires a fresh silent observation window.
-      if (!meta.since || at - meta.at > 5 * minute) {
+      if (!meta.since || !meta.at || at<meta.at || at - meta.at > 5 * minute) {
         meta.directSince=at;
         meta.directNotify=false;
         meta.since = at;
         meta.notify = false;
+      }
+      if (!meta.directSince || !baseline.direct || meta.baseline?.direct===false) meta.directSince=at;
+      if (!meta.acceptance || !armed() || !baseline.direct || meta.released<Math.max(meta.since,meta.directSince)) {
+        meta.released=null;
+        meta.notify=meta.directNotify=false;
+      }
+      const unique=!get("SELECT 1 FROM incidents WHERE closed IS NULL GROUP BY object,code HAVING count(*)>1 LIMIT 1");
+      const coverage = at-Math.max(meta.since,meta.directSince)>=trial && get(
+        `SELECT min(at)<=? AND max(at)>=? AND max(gap)<=? AS valid FROM
+          (SELECT at,at-lag(at) OVER (ORDER BY at) AS gap FROM samples WHERE at BETWEEN ? AND ?)`,
+        at-trial+5*minute, at-5*minute, 5*minute,at-trial,at)?.valid;
+      meta.acceptance=acceptance(meta,data,checks,baseline,read,at,unique,coverage);
+      meta.armed=armed();
+      // Latch a successful acceptance once. Later faults must be delivered,
+      // never interpreted as a reason to suppress the alarm they cause.
+      if (!meta.released && meta.armed && meta.acceptance.passed) {
+        meta.released=at;
+        put("v2:release",{at,acceptance:meta.acceptance});
+        log(null,"V2 自动验收通过，开启站内通知");
       }
       reconcile(checks, meta);
       Object.assign(meta, { at, baseline });
@@ -241,7 +272,17 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
       if (stopped || failed) return;
       const { checks, baseline } = collect({ ...data, read, put, at: now() });
       if (failed) return;
-      const meta = save(checks, baseline);
+      const meta = save(checks, baseline, data);
+      const status=meta.acceptance.items.filter(i=>!i.ok).map(i=>i.key).join(",");
+      if (status!==lastStatus || meta.released===meta.at || !lastLog || now()-lastLog>=15*minute || now()-Math.max(meta.since,meta.directSince)<4*minute) {
+        lastStatus=status;
+        logger.info("sync-monitor-v2",JSON.stringify({
+          at:meta.at, due:meta.acceptance.due, armed:meta.armed, released:meta.released, notify:meta.notify,
+          directNotify:meta.directNotify, backlog:meta.backlog, passed:meta.acceptance.passed,
+          pending:meta.acceptance.items.filter(i=>!i.ok).map(i=>i.key),
+          status:meta.acceptance.items.map(i=>[i.key,i.detail])
+        }));
+      }
       if (!lastLog || now() - lastLog >= (now() - Math.max(meta.since,meta.directSince) < 4 * minute ? minute : 15 * minute)) {
         lastLog = now();
         const tally = {};
@@ -284,20 +325,15 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
     timer.unref();
     return tick();
   }
-  function report(actor, brief = false) {
+  function report(actor, brief = false, admin = false) {
     if (!enabled) return off;
     return (
       safe(() => {
         const meta = read("meta");
         if (failed || !meta.at || now() - meta.at > 3 * minute) return { ...unavailable, at: meta.at || null };
-        const notify = (!!meta.notify && env.SYNC_MONITOR_NOTIFY === "1") || (!!meta.directNotify && env.MAIL_DIRECT_NOTIFY==="1");
-        const notices = notify
-          ? rows(
-              "SELECT * FROM alerts WHERE id>coalesce((SELECT seq FROM receipts WHERE actor=?),0) ORDER BY id DESC LIMIT 100",
-              actor,
-            )
-          : [];
-        const top = { state: "on", ...meta, notify, notices };
+        const notify=!!(armed() && meta.notify && meta.directNotify && meta.released);
+        const notices=notify?visible(actor,admin,meta.firstAlert):[];
+        const top = { state: "on", ...meta, notify, directNotify:notify, notices };
         if (brief) return { state: top.state, at: meta.at, notify, notices };
         const events = rows(
           "SELECT * FROM incidents WHERE closed IS NULL OR id IN (SELECT id FROM incidents WHERE closed IS NOT NULL ORDER BY closed DESC LIMIT 100) ORDER BY CASE WHEN closed IS NOT NULL THEN 4 WHEN level='block' THEN 1 WHEN level='delay' THEN 2 ELSE 3 END,first",
@@ -313,6 +349,7 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
         return {
           ...top,
           peak,
+          limits: {warn:15,block:45,...read("v2:limits")},
           notes,
           descriptions,
           checks: read("snapshot"),
@@ -329,12 +366,24 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
       }) ?? unavailable
     );
   }
-  async function action(actor, input) {
+  async function action(actor, input, admin = false) {
     if (!enabled || failed || !db || report(actor, true).state !== "on") reject("采集暂停或状态未知");
     const { id, action, note, minutes } = input;
+    if (action==="limits") {
+      if (!admin) reject("仅管理员可调整阈值",403);
+      const {warn,block}=input;
+      if (!Number.isInteger(warn) || !Number.isInteger(block) || warn<1 || block<=warn || block>120)
+        reject("分钟数应为整数，预警早于升级且最长 120 分钟",422);
+      transaction(()=>{
+        put("v2:limits",{warn,block});
+        log(null,"调整识别与入库阈值",actor,warn+"/"+block);
+      });
+      await tick();
+      return {ok:true};
+    }
     if (!Number.isSafeInteger(id) || id <= 0) reject("记录编号无效", 422);
     if (action === "read") {
-      if (!get("SELECT 1 FROM alerts WHERE id=?", id)) reject("通知不存在");
+      if (!report(actor,true,admin).notices?.some(n=>n.id===id)) reject("通知不存在");
       run(
         "INSERT INTO receipts VALUES(?,?) ON CONFLICT(actor) DO UPDATE SET seq=max(seq,excluded.seq)",
         actor,
@@ -350,6 +399,7 @@ export function syncMonitor(path, env, now = Date.now, logger = console) {
       transaction(() => {
         if (action === "claim") {
           if (i.owner === actor) return;
+          if (i.owner) reject("已由其他同事接手，请刷新");
           run("UPDATE incidents SET owner=?,claimed=? WHERE id=?", actor, now(), id);
         } else run("UPDATE incidents SET mute=? WHERE id=?", now() + minutes * minute, id);
         log(id, action === "mute" ? "静默 " + minutes + " 分钟" : "接手", actor, note);

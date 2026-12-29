@@ -171,7 +171,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
         actual.get(e.contact).push({...e,professor:p.id});
       }
     }
-    let missing=0;
+    let missing=0,verifiedSent=0,inconsistent=0;
     for(const id of new Set([...ids.map(x=>x.contact),...actual.keys()])){
       if(known.has(id))continue;
       const c=contact(id);
@@ -181,6 +181,11 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     for(const j of jobs){
       if(j.state!=="done")continue;
       const c=item(contact(j.id)),found=actual.get(j.id)||[];
+      // Independent V2 receipt. Only aggregates leave the hourly reconciliation.
+      if(j.proof!==digest(c.events) || c.ambiguous || found.length!==c.events.length ||
+         c.events.some(e=>!found.some(x=>x.professor===j.professor &&
+           ["key","student","service","box","msg","contact","kind","at"].every(k=>x[k]===e[k])))) inconsistent++;
+      else if(!j.issue&&j.professor)verifiedSent+=c.events.filter(e=>e.kind==="sent").length;
       if(found.length!==c.events.length||c.events.some(e=>!found.some(x=>x.key===e.key&&x.kind===e.kind&&x.student===e.student&&x.service===e.service&&x.msg===e.msg))){
         missing+=run("UPDATE direct_jobs SET state='queued',since=?,rev=rev+1,issue='missing' WHERE contact=? AND rev=?",Date.now(),j.id,j.rev).changes;
       }else if(found.length&&found.some(x=>x.professor!==j.professor)){
@@ -190,7 +195,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
       }
     }
     lastAudit=Date.now();
-    store.monitor?.record("direct:check",{at:lastAudit,missing,events:seen.size});
+    store.monitor?.record("direct:check",{at:lastAudit,missing,events:seen.size,verifiedSent,inconsistent});
     log("reconcile",{missing,events:seen.size,jobs:jobs.length});
     return missing;
   }

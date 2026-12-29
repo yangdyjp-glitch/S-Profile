@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { syncMonitor } from "../railway/sync-monitor.mjs";
+import { reviewAdmins, samples } from "../railway/monitor-acceptance.mjs";
 import { bookId } from "../railway/sync-checks.mjs";
 import { checkpoint } from "../railway/sync-preflight.mjs";
 import { mailStore } from "../railway/mail-store.mjs";
@@ -24,8 +25,7 @@ const minute = 60000,
   book = bookId(file);
 let now = Date.now(),
   attempts = 0,
-  issues = [],
-  counter = 0;
+  issues = [];
 const { run, one } = store;
 const people = [
   { student: "s1", service: "sv", phase: "progress" },
@@ -39,7 +39,9 @@ const load = async () => ({
   configured: true,
   roots: [root],
   inspect: () => issues,
-  flags: { ai: true, drive: true, email: false,direct:true },
+  review:reviewAdmins([{username:actor,role:"admin"}], actor),
+  board:{writeDefault:false,rows:people.map(p=>({...p,enabled:false,mail:p.student==="s1"?"已启用":"未绑定",direct:{review:0,n:1,synced:1}}))},
+  flags: { ai: true, drive: true, email: false,direct:true,excel:false },
 });
 const make = () => syncMonitor(path, env, () => now, { info() {} });
 let m = make();
@@ -52,7 +54,7 @@ const start = async () =>
       return true;
     },
   });
-const get = () => m.report(actor);
+const get = () => m.report(actor,false,true);
 const check = (k) => get().checks.find((c) => c.key === k);
 const open = (code) => get().events.filter((e) => !e.closed && (!code || e.code === code));
 const tick = async (dt = 1) => {
@@ -241,6 +243,11 @@ try {
     api.close();
     await storage.close();
   }
+  await assert.rejects(m.action("lead",{action:"limits",warn:10,block:40}),{publicStatus:403});
+  await assert.rejects(m.action(actor,{action:"limits",warn:20,block:10},true),{publicStatus:422});
+  await m.action(actor,{action:"limits",warn:12,block:42},true);
+  assert.deepEqual(get().limits,{warn:12,block:42});
+  await m.action(actor,{action:"limits",warn:15,block:45},true);
   show("M09");
   const id = open("mail")[0].id;
   await m.action(actor, { id, action: "claim", note });
@@ -276,44 +283,104 @@ try {
   assert.equal(one("SELECT notice FROM messages WHERE id=1").notice, 1);
   show("M11");
   // A full continuous window with a fake clock, no sleeps or production calls.
-  env.SYNC_MONITOR_NOTIFY = "1";
+  env.SYNC_MONITOR_NOTIFY = env.MAIL_DIRECT_NOTIFY = "auto";
+  assert(!reviewAdmins([{username:actor,role:"admin"}],"").ok);
+  assert(!reviewAdmins([{username:"unexpected",role:"admin"}],actor).ok);
+  assert(!reviewAdmins([{username:actor,role:"admin"},{username:"other",role:"admin"}],actor).ok);
+  assert(!reviewAdmins([{username:actor,role:"user"}],actor).ok);
   const history=new DatabaseSync(path);
   history.prepare("INSERT INTO incidents(object,code,level,first,last,detail) VALUES('excel:8','column','review',?,?,'{}')").run(now,now);
   history.close();
-  m.record("file:sv2",{at:now,book:bookId("drive-002"),code:"scope"});
-  assert(!get().notify);
-  for (let step = 0; step < 721; step++) {
-    now += 4 * minute;
+  run("UPDATE direct_control SET ready=1,expanded=?,last_id=3",now);
+  m.record("file:sv2",{at:now,book:bookId("drive-002")});
+  while(now+4*minute<get().acceptance.due-1000) {
+    now+=4*minute;
     ok();
     await tick();
+    assert(!get().notify);
   }
-  assert(get().notify);
   assert.equal(get().events.find(x=>x.object==="excel:8").proof.method,"规则停用");
-  assert(!get().directNotify);
-  const alerts = (kind) => get().notices.filter((n) => n.kind === kind);
-  assert.equal(alerts("存量汇总").length, 1);
-  await tick();
-  assert.equal(alerts("存量汇总").length, 1);
-  now += minute;
-  env.MAIL_DIRECT_NOTIFY="1";
-  issues = [{ ...base, state:"queued", since:now }];
-  await tick();
-  for (let i = 0; i < 12; i++) {
-    now += 4 * minute;
+  const receipt=()=>{
     ok();
-    await tick();
-  }
-  assert.equal(alerts("首次发现").length, 1);
-  assert.equal(alerts("级别升级").length, 1);
-  issues = [{ ...base, state:"done",done:now,extracted:now }];
+    m.formal({mode:"sync",done:true,finished:now,files:[{id:file}],sourceMatched:true});
+    m.record("direct:check",{at:now,missing:0,events:1,verifiedSent:1,inconsistent:0});
+  };
+  const due=get().acceptance.due;
+  now=due-1000;
+  run("INSERT INTO messages(id,box,dir,kind,notice,partial,subject,service,at,sender,recipients) VALUES(4,1,'in','other',1,0,'hello','sv',?,NULL,'[]'),(5,1,'out','sent',0,0,'admission','sv',?,'student@example.invalid','[\"faculty@example.invalid\"]')",now,now);
+  run("INSERT INTO sources VALUES(1,'in','1',1,4),(1,'out','1',2,5)");
+  run("INSERT INTO links VALUES(5,1)");
+  run("UPDATE direct_jobs SET state='done',proof='digest',professor='abc',done=?,extracted=? WHERE contact=1",now,now);
+  receipt();
   await tick();
+  const pending=()=>get().acceptance.items.filter(i=>!i.ok).map(i=>i.key);
+  assert.deepEqual(pending(),["window"]);
+  run("UPDATE messages SET subject='[TEST] fake' WHERE id=5");
+  await tick(1000);
+  assert(!get().notify && pending().includes("out"));
+  run("UPDATE messages SET subject='admission' WHERE id=5");
+  run("UPDATE messages SET notice=0 WHERE id=4");
+  run("UPDATE professor_targets SET enabled=1");
   await tick();
-  assert.equal(alerts("恢复").length, 1);
+  assert(!get().notify && pending().includes("in") && pending().includes("excel"));
+  run("UPDATE professor_targets SET enabled=0");
+  run("UPDATE messages SET notice=1 WHERE id=4");
+  run("UPDATE contacts SET student='s2' WHERE id=1");
+  assert.equal(samples(store,people,get().directSince,now).linked,0);
+  run("UPDATE contacts SET student='s1' WHERE id=1");
+  m.record("direct:check",{inconsistent:1});
+  m.record("inventory",{sourceMatched:false});
+  await tick();
+  assert(!get().notify && pending().includes("catalog") && pending().includes("direct"));
+  env.MAIL_DIRECT_NOTIFY="0";
+  receipt();
+  await tick();
+  assert(get().acceptance.passed && !get().notify);
+  const fixture=new DatabaseSync(path);
+  const seed=fixture.prepare("INSERT INTO incidents(object,code,level,first,last,detail) VALUES(?,?,'review',?,?,'{}')");
+  const business=seed.run("pending:1","identity",now,now).lastInsertRowid;
+  seed.run("pending:2","database",now,now);
+  fixture.close();
+  env.MAIL_DIRECT_NOTIFY="auto";
+  await tick();
+  assert(get().notify && get().directNotify);
+  const alerts = kind=>get().notices.filter(n=>n.kind===kind);
+  assert.equal(alerts("存量汇总").length,1);
+  const lead=()=>m.report("lead",true,false).notices;
+  const before=alerts("存量汇总")[0].n;
+  assert(before>=2 && lead()[0].n<before);
+  m.close();m=make();await start();
+  assert.equal(alerts("存量汇总").length,1);
+  await m.action("lead",{action:"claim",id:business,note});
+  assert.equal(alerts("存量汇总")[0].n,before-1);
+  await assert.rejects(m.action(actor,{action:"claim",id:business,note}));
+  issues=[{...base,state:"queued",since:now}];
+  for(let i=0;i<12;i++){now+=4*minute;ok();await tick();}
+  assert.equal(alerts("首次发现").length,1);
+  assert.equal(alerts("级别升级").length,1);
+  assert(!lead().some(n=>n.code==="recognition"));
+  await assert.rejects(m.action("lead",{action:"read",id:get().notices[0].id}));
+  issues=[{...base,state:"done",done:now+1,extracted:now+1}];
+  await tick();await tick();
+  assert.equal(alerts("恢复").length,1);
+  assert.equal(alerts("首次发现").length,0);
+  assert(!lead().some(n=>n.code==="recognition"));
+  run("UPDATE boxes SET issue='AUTH authentication failed',failedAt=? WHERE id=1",now);
+  m.record("out:1",{ok:false,end:now});
+  await tick();
+  const pendingCase=lead().find(n=>["auth","sent"].includes(n.code));
+  assert(pendingCase && get().notices.some(n=>n.id===pendingCase.id));
+  await m.action("lead",{action:"claim",id:pendingCase.incident,note});
+  assert(!get().notices.some(n=>n.id===pendingCase.id));
+  assert(open().some(i=>i.id===pendingCase.incident));
+  now+=minute;ok();await tick();
+  assert(lead().some(n=>n.kind==="恢复" && n.incident===pendingCase.incident));
   assert(!JSON.stringify(get()).match(/@example|secret|private|drive-001/));
-  assert.equal(m.report("other").notices.length, 4);
-  await m.action(actor, { action: "read", id: get().notices[0].id });
-  assert.equal(get().notices.length, 0);
-  assert.equal(m.report("other").notices.length, 4);
+  await m.action(actor,{action:"read",id:get().notices[0].id},true);
+  assert.equal(get().notices.length,0);
+  assert(lead().length);
+  await tick(6*minute);
+  assert(!get().notify && pending().includes("window"));
   show("M12", "recognition");
 } finally {
   m.close();

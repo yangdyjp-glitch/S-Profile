@@ -3,6 +3,7 @@ import { mailAuthFailed, mailProvider } from "../lib/profile/mail-provider.mjs";
 import { managesAcademics } from "../lib/profile/account-access.mjs";
 import { responsibleTeacher, teacherLinks } from "../lib/profile/teacher-links.mjs";
 import { checkpoint } from "./sync-preflight.mjs";
+import { reviewAdmins } from "./monitor-acceptance.mjs";
 import { syncMonitor } from "./sync-monitor.mjs";
 import { mailStore } from "./mail-store.mjs";
 import { synchronizer } from "./mail-sync.mjs";
@@ -147,8 +148,13 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
   const {scan}=directoryService;
   const roots=(env.PROFESSOR_DRIVE_ROOTS||"").split(",").map(s=>s.trim()).filter(Boolean);
   async function load(){
-    const [people,approval]=await Promise.all([roster(),scan.configured?scan.baseline():null]);
-    return {store,people,approved:!!approval,hourly:scan.hourly,configured:scan.configured,roots,
+    const [people,approval,review,board]=await Promise.all([
+      roster(),scan.configured?scan.baseline():null,
+      query('SELECT username,role FROM "user" WHERE coalesce(banned,0)=0')
+        .then(rows=>reviewAdmins(rows,env.SYNC_MONITOR_ADMINS)).catch(()=>null),
+      professors.matches.readiness("system",false).catch(()=>null)
+    ]);
+    return {store,people,review,board,approved:!!approval,hourly:scan.hourly,configured:scan.configured,roots,
       inspect:professors.inspect,flags:professors.flags};
   }
   monitor.start({load,async retry(c){
@@ -177,7 +183,7 @@ export function createMail(directory, secret, db, client, matchOptions = {}) {
     const input = get ? Object.fromEntries(url.searchParams) : await body();
     if(op==="monitor"){
       if(!managesAcademics(actor))fail();
-      try{return json(get?monitor.report(actor.id,input.brief==="1"):await monitor.action(actor.id,input))}
+      try{return json(get?monitor.report(actor.id,input.brief==="1",actor.role==="admin"):await monitor.action(actor.id,input,actor.role==="admin"))}
       catch(e){if(e.publicStatus)throw e;fail("监控状态未知",503)}
     }
     if (op === "directory") return json(await directoryService.handle(actor,input,get));

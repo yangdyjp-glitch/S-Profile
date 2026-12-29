@@ -104,6 +104,15 @@ type Data = {
   since: number;
   state: string;
   notify: boolean;
+  armed?: boolean;
+  limits: { warn: number; block: number };
+  released?: number;
+  acceptance?: {
+    since: number;
+    due: number;
+    passed: boolean;
+    items: { key: string; label: string; ok: boolean; detail: string }[];
+  };
   notes: string[];
   checks: Check[];
   events: Incident[];
@@ -161,11 +170,11 @@ export default function SyncMonitor() {
       clearInterval(timer);
     };
   }, [load]);
-  async function act(action: string, id: number) {
+  async function act(action: string, id: number, limits?: {warn:number;block:number}) {
     if (busy) return;
     lock(true);
     try {
-      await request(path, "POST", { action, id, note, minutes });
+      await request(path, "POST", { action, id, note, minutes, ...limits });
       await load();
     } catch (e) {
       fail((e as Error).message);
@@ -179,7 +188,7 @@ export default function SyncMonitor() {
         <ArrowLeft size={15} />
         {sub ? "同步监控" : user.role === "admin" ? "管理后台" : "服务工作台"}
       </button>
-      <h2>邮件与 Drive 同步监控</h2>
+      <h2>异常监控 V2.0</h2>
       {user.role === "admin" && <>
         <button className="btn" onClick={() => open("readiness")}>邮件准备看板</button>
         <button className="btn" onClick={() => open("report")}>教授库扫描报告</button>
@@ -266,6 +275,22 @@ export default function SyncMonitor() {
         </span>
       </div>
       {error && <p role="alert">{error}</p>}
+      {data.acceptance && (
+        <details className="sm-gate" open={!data.notify}>
+          <summary>
+            <strong>{data.notify ? "运行检查" : "自动验收"} · {data.acceptance.items.filter(t=>t.ok).length} / {data.acceptance.items.length} 项通过</strong>
+            <span>{data.notify ? "通知开启于 " + time(data.released) :
+              !data.armed ? "自动开启已暂停" : at < data.acceptance.due ?
+              "最早于 " + time(data.acceptance.due) + " 开启" : "等待剩余项目通过"}</span>
+          </summary>
+          <p>直连观察自 {time(data.acceptance.since)}（东京时间）。{data.notify ?
+            "后续检查发现的异常将按权限提醒。" : "静默满 48 小时且全部通过后才会开启。"}业务提醒发给管理员和教务主管，系统提醒仅发给管理员。</p>
+          <ul>{data.acceptance.items.map(t=>(
+            <li key={t.key}><span className={t.ok?"sm-pass":"sm-hold"}>{t.ok?"通过":"待验"}</span>
+              <div><strong>{t.label}</strong><small>{t.detail}</small></div></li>
+          ))}</ul>
+        </details>
+      )}
       {!!data.notices.length && (
         <aside className="sm-notices">
           <button className="btn" disabled={busy} onClick={() => act("read", data.notices[0].id)}>
@@ -313,7 +338,15 @@ export default function SyncMonitor() {
       {tab === "trial" ? (
         <div className="sm-panel">
           <h3>近 48 小时的等待峰值</h3>
-          <p>邮箱无进展 10 / 30 分钟，提取及入库 15 / 45 分钟，每小时核对联系记录。建档、绑定和正式入库按各自实际轮次核对。</p>
+          <p>邮箱无进展 10 / 30 分钟，识别、提取及入库 {data.limits.warn} / {data.limits.block} 分钟，每小时核对联系记录。建档、绑定和正式入库按各自实际轮次核对。</p>
+          {user.role==="admin" && <form className="sm-filters" key={data.limits.warn+"-"+data.limits.block}
+            onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);
+              void act("limits",0,{warn:Number(f.get("warn")),block:Number(f.get("block"))});
+            }}>
+            <label>识别及入库预警（分钟）<input type="number" name="warn" min={1} max={119} required defaultValue={data.limits.warn}/></label>
+            <label>升级（分钟）<input type="number" name="block" min={2} max={120} required defaultValue={data.limits.block}/></label>
+            <button className="btn" disabled={busy}>保存阈值</button>
+          </form>}
           {Object.entries(data.peak).map(([k, q]) => (
             <p key={k}>
               {names[k]} · 最多 {q.count} 项 · 最长 {elapsed(q.longest)}
@@ -496,10 +529,10 @@ export default function SyncMonitor() {
                             </select>
                             <button
                               className="btn primary"
-                              disabled={busy || i.owner === user.id}
+                              disabled={busy || !!i.owner}
                               onClick={() => act("claim", i.id)}
                             >
-                              确认接手
+                              {i.owner ? "已接手" : "确认接手"}
                             </button>
                             <select value={minutes} aria-label="静默时长" onChange={(e) => mute(+e.target.value)}>
                               {[15, 30, 60, 120].map((n) => (

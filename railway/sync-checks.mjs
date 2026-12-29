@@ -1,5 +1,5 @@
 import { mailAuthFailed } from "../lib/profile/mail-provider.mjs";
-import { compact, digest } from "./professor-ai.mjs";
+import { digest } from "./professor-ai.mjs";
 
 export const descriptions = {
   database:["教授库写入或回读异常","核对档案、邮件归属与事件数，按原任务重试"],
@@ -49,15 +49,18 @@ export function checkImport(batch, state, store, read, put) {
   put("inventory", {
     at,
     files: files.size,
+    failed:batch.files.filter(f=>f.error).length,
+    sourceMatched:batch.sourceMatched===true,
     errors: batch.files
       .filter((f) => f.error && !f.active)
       .map((f) => ({ book: bookId(f.id), code: reason(f.error) || "template" })),
   });
 }
 
-export function collect({ store, people, approved, hourly, configured, roots, inspect, read, put, at, flags }) {
+export function collect({ store, people, approved, hourly, roots, inspect, read, put, at, flags }) {
   const { all, one } = store;
   const checks = [];
+  const limits=read("v2:limits");
   function add(stage, key, refs, state, code, more = {}) {
     const c = { stage, key, ...refs, state, ...more };
     if (code) c.code = code;
@@ -71,7 +74,7 @@ export function collect({ store, people, approved, hourly, configured, roots, in
     put(k, { stamp, at });
     return at;
   }
-  function timed(stage, key, refs, since, code, more = {}, warn = 15, block = 45) {
+  function timed(stage, key, refs, since, code, more = {}, warn = limits.warn ?? 15, block = limits.block ?? 45) {
     const age = (at - since) / min;
     const state = age >= block ? "block" : age >= warn ? "delay" : "wait";
     return add(stage, key, refs, state, state === "wait" ? null : code, { since, ...more });
@@ -303,7 +306,7 @@ export function collect({ store, people, approved, hourly, configured, roots, in
   }
   const audit=read("direct:check");
   if(flags.direct){
-    if(audit.missing||audit.duplicate)add("reconcile","direct:check",{},"block","mismatch",{since:audit.at});
+    if(audit.missing||audit.duplicate||audit.inconsistent)add("reconcile","direct:check",{},"block","mismatch",{since:audit.at});
     else if(at-(audit.at||clock("direct:check","active"))>70*min)add("reconcile","direct:check",{},"delay","stopped");
     else add("reconcile","direct:check",{},audit.at?"ok":"wait",null,{success:audit.at,result:"正式邮件与联系记录一致"});
   }
