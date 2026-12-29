@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomBytes, hkdfSync, createCipheriv, createDecipheriv } from "node:crypto";
-import { decode, office, ordinaryNotice } from "./mail-analysis.mjs";
+import { decode, office, ordinaryNotice, surnameOnly } from "./mail-analysis.mjs";
 import { party } from "./mail-roles.mjs";
 
 export function mailStore(path, secret) {
@@ -158,6 +158,11 @@ export function mailStore(path, secret) {
     if (!chosen) return finish("review", "请确认申请服务");
     if (!m.to.length || m.from !== box.address) return finish("review", "请核对发件人及收件人");
     if(m.to.length>1)return finish("review","请逐一确认教授收件人");
+    // A shortened follow-up may reuse an already verified direct link. The
+    // professor directory still checks mailbox uniqueness on every publication.
+    const knownSurname = c => surnameOnly(x.name,c.name) && (!x.school || x.school===c.school) &&
+      !office(c.address) && one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='direct_jobs'") &&
+      one("SELECT 1 FROM direct_jobs WHERE contact=? AND state='done' AND issue IS NULL AND professor IS NOT NULL AND proof IS NOT NULL",c.id);
     const candidates = [];
     for (const addr of m.to) {
       if (office(addr)) continue;
@@ -170,7 +175,8 @@ export function mailStore(path, secret) {
           (c) =>
             c.service === chosen &&
             ((c.address !== addr && c.name === x.name) ||
-              (c.address === addr && c.name && !c.manual && c.name !== x.name)),
+              (c.address === addr && c.name && !c.manual && c.name !== x.name &&
+                !knownSurname(c))),
         )
       )
         return finish("review", "姓名或邮箱存在冲突");

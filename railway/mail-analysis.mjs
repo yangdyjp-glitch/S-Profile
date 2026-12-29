@@ -37,6 +37,15 @@ export const office = (s) =>
     s,
   );
 
+// The directory's separator is evidence of the surname boundary. Do not
+// infer a surname from an arbitrary prefix, transliteration or unspaced name.
+export function surnameOnly(short, full) {
+  const parts = String(full || "").normalize("NFKC").trim().split(/\s+/u);
+  return parts.length === 2 && parts[0] === String(short || "").normalize("NFKC").trim() &&
+    parts.every(part => /^[\p{Script=Han}々ぁ-んァ-ヶー]{1,8}$/u.test(part)) &&
+    !/事務|教務|研究室|担当|各位|教授|先生|秘書|教室/.test(full);
+}
+
 export function extract(text, to) {
   const lines = text
     .split(/\r?\n/)

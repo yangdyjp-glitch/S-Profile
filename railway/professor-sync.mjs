@@ -1,5 +1,5 @@
 import { bindingManager } from "./professor-bindings.mjs";
-import { decode } from "./mail-analysis.mjs";
+import { decode, surnameOnly } from "./mail-analysis.mjs";
 import { mailContext } from "./mail-context.mjs";
 import { compact, digest, evidence, extractProfessor, model } from "./professor-ai.mjs";
 import { driveCredential, mailCredential } from "./professor-credential.mjs";
@@ -116,6 +116,12 @@ export function professorSync(store, validate, env = process.env, adapters = {})
     if(!cache)run("INSERT OR IGNORE INTO direct_cache VALUES(?,?)",fp,JSON.stringify(v));
     for(const k of ["name","school","faculty","major","title","labName","lab"]){
       if(!v[k])continue;
+      // Keep independent AI name evidence for verification against the catalog.
+      if(k==="name" && c.sent && surnameOnly(c.fields.name,v.name)){
+        c.extractedFullName=v.name;
+        continue;
+      }
+      if(k==="name" && c.sent && surnameOnly(v.name,c.fields.name))continue;
       if(["school","name"].includes(k)&&c.fields[k]&&compact(c.fields[k])!==compact(v[k]))c.ambiguous=true;
       c.fields[k]||=v[k];
     }
@@ -249,7 +255,7 @@ export function professorSync(store, validate, env = process.env, adapters = {})
               digest(c.events),c.id,c.rev);
           }
         });
-        log("readback",{jobs:batch.length,review:batch.filter(c=>c.result.issue).length,linked:batch.filter(c=>c.result.id).length});
+        log("readback",{jobs:batch.length,surnameMatches:batch.filter(c=>c.result.canonical).length,review:batch.filter(c=>c.result.issue).length,linked:batch.filter(c=>c.result.id).length});
       }
       if(pilot&&store.directoryVerified>=cutoff.since&&!inspect().some(j=>eligible(j)&&!["done","review"].includes(j.state))){
         if(!await reconcile()){

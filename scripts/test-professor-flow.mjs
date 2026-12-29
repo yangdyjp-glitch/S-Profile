@@ -81,6 +81,20 @@ try{
   const state=await snapshot(db);
   assert(!JSON.stringify([...state.people.values()]).match(/private|admission|@163.com/));
   const check=matcher(state).match;
+  const shortened={address:email,sent:true,fields:{name:"佐藤"}};
+  assert.equal(check(shortened).id,p.id);
+  assert.deepEqual(check(shortened).conflicts,[]);
+  assert.equal(check({...shortened,fields:{name:"佐藤",school:identity.school}}).id,p.id);
+  for (const bad of [
+    {fields:{name:"佐"}}, {fields:{name:"花子"}}, {fields:{name:"佐藤 一郎"}},
+    {fields:{name:"佐藤",school:"他大学"}}, {ambiguous:true}, {sent:false},
+    {extractedFullName:"佐藤 由子"}, {rows:[{kind:"sent",recipients:'["a","b"]'}]},
+  ]) assert(check({...shortened,...bad}).issue);
+  const simulated=(...values)=>matcher({...state,people:new Map(values.map((v,i)=>[String(i),{id:String(i),manual:{...identity,email,...v}}]))}).match;
+  assert(simulated({},{name:"佐藤 二郎"})(shortened).issue);
+  assert(simulated({name:"佐藤花子"})(shortened).issue);
+  assert(simulated({email:"office@example.org"})({...shortened,address:"office@example.org"}).issue);
+  assert.equal(simulated({name:"佐藤　花子"})({...shortened,extractedFullName:"佐藤 花子"}).id,"0");
   for(const address of ["office@example.org","other@example.org"])
     assert(check({fields:identity,address,sent:true}).issue);
   assert(check({fields:{...identity,school:"其他大学"},address:email,sent:true}).issue);
@@ -112,9 +126,46 @@ try{
   });
   await counts([2,2,1,1]);
   assert.equal(await worker.reconcile(),0);
+  // Reproduce a surname-only salutation on a different student and retry
+  // just that original job. No new profile, duplicate event or overwritten name.
+  const third={student:"s3",id:3,preferred:"sv3",address:"third@163.com",created:0};
+  boxes.push(third);
+  store.run("INSERT INTO boxes(id,address,student,preferred,created) VALUES(?,?,?,?,0)",third.id,third.address,third.student,third.preferred);
+  const note=["From: "+third.address,"To: "+email,"Subject: admission",
+    "Message-ID: <short@example.org>","Content-Type: text/plain; charset=utf-8","","佐藤 先生","お世話になっております。"].join("\r\n");
+  worker.close();
+  adapters.ai=async()=>({...identity});
+  worker=boot();
+  const msg=await store.ingest(third,"out","out","1",22,Buffer.from(note),Date.now(),["sv3"]);
+  const target=store.one("SELECT contact FROM links WHERE msg=?",msg);
+  assert(target);
+  const only={...target,student:"s3",service:"sv3"};
+  store.run("UPDATE direct_jobs SET state='review',issue='姓名或学校冲突，请核对' WHERE contact=?",target.contact);
+  assert(await worker.scan(only));
+  assert(await worker.scan(only));
+  assert.equal(worker.inspect().find(j=>j.contact===target.contact).state,"done");
+  assert.equal(worker.inspect().find(j=>j.contact===target.contact).issue,null);
+  const saved=(await snapshot(db)).people.get("to");
+  assert.equal(saved.mailIdentity.name,identity.name);
+  assert.equal(saved.mailIdentity.school,identity.school);
+  assert.equal(saved.mailEvents.filter(e=>e.msg===msg&&e.student==="s3").length,1);
+  assert.equal((await profiles())[0].name,identity.name);
+  assert.equal((await profiles())[0].status,"停止联系");
+  await counts([3,3,1,1]);
+  assert.equal(await worker.reconcile(),0);
+  const conflicted=note.replace(third.address,boxes[0].address).replace("short@example","conflict@example");
+  const held=await store.ingest(boxes[0],"out","out","1",23,Buffer.from(conflicted),Date.now(),["sv1"]);
+  assert.equal(store.one("SELECT kind FROM messages WHERE id=?",held).kind,"review");
+  const followup=note.replace(third.address,boxes[1].address).replace("short@example","later@example");
+  const later=await store.ingest(boxes[1],"out","out","1",23,Buffer.from(followup),Date.now(),["sv2"]);
+  assert.equal(store.one("SELECT kind FROM messages WHERE id=?",later).kind,"sent");
+  assert.equal(store.one("SELECT name FROM contacts WHERE student='s2'").name,identity.name);
+  const wrong=followup.replace("later@example","wrong@example").replace("佐藤 先生","佐 先生");
+  const other=await store.ingest(boxes[1],"out","out","1",24,Buffer.from(wrong),Date.now(),["sv2"]);
+  assert.equal(store.one("SELECT kind FROM messages WHERE id=?",other).kind,"review");
   assert.equal(writes,0);
   assert.equal(store.one("SELECT count(*) n FROM professor_targets").n,0);
-  console.log("Mail direct verified: cutover, two students, replay, review, correction, merge, source refresh, no writes");
+  console.log("Mail direct verified: cutover, surname-only retry, three students, replay, review, correction, merge, source refresh, no writes");
 }finally{
   worker.close();monitor.close();store.close();storage.close();await temp.remove();
 }

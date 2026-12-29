@@ -1,3 +1,4 @@
+import { surnameOnly, office } from "./mail-analysis.mjs";
 import { randomUUID } from "node:crypto";
 import { compact, digest } from "./professor-ai.mjs";
 import { emailOf, shared, web } from "./professor-records.mjs";
@@ -30,7 +31,18 @@ export function matcher(state){
     const found=emails.get(addr)||[],same=names.get(identity(input))||[];
     if(found.length>1||same.some(p=>compact(p.email)!==addr))return {issue:"一址多人或同校同名，请核对"};
     let p=found[0],created=false;
+    if(c.extractedFullName && (!p || compact(p.name)!==compact(c.extractedFullName)))
+      return {issue:"姓名或学校冲突，请核对"};
+    let surnameMatch=false;
     if(p){
+      // Only relax the name check after finding exactly one personal mailbox.
+      // Preserve the canonical identity in both the conflict check and fallback.
+      if(c.sent && surnameOnly(input.name,p.name) && !office(addr) &&
+          (!input.school || compact(p.school)===compact(input.school)) &&
+          !c.rows?.some(m=>m.kind==="sent" && JSON.parse(m.recipients).length!==1)){
+        input.name=p.name;
+        surnameMatch=true;
+      }
       if(different(p.name,input.name)||different(p.school,input.school))
         return {issue:"姓名或学校冲突，请核对"};
       if(!p.name&&!input.name)return {issue:"教授姓名待核对"};
@@ -44,7 +56,8 @@ export function matcher(state){
     const person=state.people.get(p.id);
     const conflicts=fields.filter(k=>different(p[k],input[k]));
     const fill=Object.fromEntries(Object.entries(input).filter(([k])=>!p[k]&&!Object.hasOwn(person?.edits||{},k)));
-    return {id:p.id,created,conflicts,fill:created?input:fill};
+    return {id:p.id,created,conflicts,fill:created?input:fill,
+      ...(surnameMatch && {canonical:{name:p.name,school:p.school}})};
   }
   return {match,owners,byId};
 }
@@ -87,7 +100,7 @@ export async function publish(db,items,valid,afterCommit){
       return conflicts.length?{...e,conflicts}:e;
     });
     ids.add(id);
-    proposed.set(id,{...p,mailIdentity:clean({name:c.fields.name,school:c.fields.school,email:c.address}),mailFields:{...fill,...p.mailFields},mailEvents:[...(p.mailEvents||[]),...events].sort(order)});
+    proposed.set(id,{...p,mailIdentity:clean({name:c.fields.name,school:c.fields.school,...c.result.canonical,email:c.address}),mailFields:{...fill,...p.mailFields},mailEvents:[...(p.mailEvents||[]),...events].sort(order)});
   }
   if(!await valid())throw Error("stale");
   await change(db,state,{actor:"system",action:"邮件直连教授库",reason:"核对联系记录 "+items.length},s=>{
@@ -98,7 +111,7 @@ export async function publish(db,items,valid,afterCommit){
   const summary=new Map(directory(saved,{professorEvidence:()=>[]}).map(({profile:p})=>[p.id,p]));
   for(const id of ids){
     const row=saved.people.get(id),want=proposed.get(id),p=summary.get(id);
-    if(!p||!row||!sameLog(row.mailEvents||[],want.mailEvents)
+    if(!p||!row||JSON.stringify(row.mailIdentity)!==JSON.stringify(want.mailIdentity)||!sameLog(row.mailEvents||[],want.mailEvents)
       ||JSON.stringify(row.mailFields)!==JSON.stringify(want.mailFields))throw Error("readback");
     for(const kind of ["sent","reply","bounce"])
       if((p[kind+"Count"]||0)!==want.mailEvents.filter(e=>e.kind===kind).length)throw Error("readback");
