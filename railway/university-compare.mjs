@@ -1,4 +1,5 @@
 // Read-only comparison. No catalog writes, free-text logs, remote model or applicant data.
+import { acquire,pack,restore } from "./university-recovery.mjs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -15,7 +16,8 @@ import { directories, admissions } from "./university-public-index.mjs";
 
 const {parse}=createRequire(import.meta.url)("next/dist/compiled/node-html-parser");
 export const start=Date.parse("2026-12-29T05:33:36Z"),cutoff=start+86400000;
-const ends=[0,0,6,10,14,18,22,24].map(h=>start+h*3600000);
+// Share the remaining evening with stage 3. All later limits stay unchanged.
+export const ends=[0,0,8,10,14,18,22,24].map(h=>start+h*3600000);
 const dataSite=/^https:\/\/(?:[^/]*\.)?(?:r-info|kdb|kyouindb|researchers?\d*|rdb|hyoka|w-rdb|kuid-rm-web|researchmap|profs|er-web|kyoiku-kenkyudb|univdb|nrid|soran|researchdb|researcherdb|ridb|k-ris)\./i;
 const isAdmission=/(?:入学試験|大学院入試|入試情報|出願|募集要項|受入教員|指導教員|入学案内|入試案内|研究生|admission|nyushi|juken|entrance.exam)/i;
 const isArchive=/過年度|過去の|以前の|旧年度|過去問|20(?:0\d|1\d|2[0-5])年度|令和[1-7]年度/;
@@ -62,6 +64,14 @@ function reset(plan){
   plan.known.clear();
   for(const c of plan.sites.values()){c.todo.clear();c.levels=[[],[],[],[]]}
 }
+// v1 never enqueued dataSite hosts in stage 2. Its in-memory visit set was lost.
+// Cap every other possible direct re-read, including followed links, at 200.
+export function recoveryLink(session,url){
+  if(dataSite.test(url))return true;
+  if(session.overlap.has(url))return true;
+  if(session.overlap.size>=200)return false;
+  session.overlap.add(url);return true;
+}
 export function queue(session,stage){
   const {plan,entries,pending,seen,attempted,research}=session;
   reset(plan);
@@ -70,12 +80,45 @@ export function queue(session,stage){
     if(!c)return;
     const u=publicURL(url,c.domain);
     if(!u||seen.has(u)||stage!==6&&attempted.has(u))return;
-    if(stage===2&&dataSite.test(u)){research.add(u);return}
+    if(stage===2&&session.recovery){
+      if(!recoveryLink(session,u))return;
+    }else if(stage===2&&dataSite.test(u)){research.add(u);return}
     const names=linked.filter(n=>c.names.has(n));
     if(linked.length&&!names.length)return;
     plan.enqueue(c,u,level,depth,names);
   };
-  if(stage===2){
+  if(stage===2&&session.recovery){
+    session.overlap=new Set();
+    for(const u of [...directories,...entries])if(dataSite.test(u))add(u,0);
+    // Follow the official roster links that v1 set aside. Leave previously
+    // read individual references for the later database review.
+    for(const c of plan.sites.values())for(const [url,ids] of c.refs){
+      if(!dataSite.test(url))continue;
+      const linked=[...ids].filter(id=>!session.recovery.linkedRead?.has(id))
+        .map(id=>nkey(plan.people.get(id).name));
+      if(linked.length)add(url,1,[...new Set(linked)]);
+    }
+    const tails=new Map();
+    for(const [d,t] of pending){
+      const c=plan.sites.get(d);
+      if(!c||!t?.url||webDomain(t.url)!==d)continue;
+      if(dataSite.test(t.url)){
+        add(t.url,t.linked?.length?1:2,t.linked||[],Math.min(5,t.depth||0));
+      }else if(!t.linked?.length&&publicURL(t.url,d)){
+        if(!tails.has(d))tails.set(d,[]);
+        tails.get(d).push(t);
+      }
+    }
+    // Revisit only the tail of the largest school queues, never replay all 18k seeds.
+    for(const d of session.recovery.focus){
+      const list=tails.get(d)||[];
+      for(const t of list.slice(-Math.min(10,Math.floor(list.length/4))).reverse()){
+        if(list.length<4)break;
+        add(t.url,2,[],Math.min(4,t.depth||0));
+      }
+    }
+    for(const u of directories)if(!dataSite.test(u)&&!attempted.has(u))add(u,1);
+  }else if(stage===2){
     for(const u of directories)add(u,0);
     for(const [domain,t] of pending){
       if(!t?.url||webDomain(t.url)!==domain)continue;
@@ -195,7 +238,9 @@ export function scanPage(session,c,task,page,stage,stats){
   for(const [id,ev] of matches)candidate(session,c,id,ev,stage);
   for(const [h,t] of next){
     if(attempted.has(h)||seen.has(h))continue;
-    if(stage<5&&dataSite.test(h)){research.add(h);continue}
+    if(stage===2&&session.recovery){
+      if(t.depth>5||!recoveryLink(session,h))continue;
+    }else if(stage<5&&dataSite.test(h)){research.add(h);continue}
     if(stage===6||stage===3&&!t.linked?.length||t.depth>5)continue;
     if(t.level===3&&!t.linked.length&&t.depth>2)continue;
     plan.enqueue(c,h,t.level,t.depth,t.linked);
@@ -203,14 +248,21 @@ export function scanPage(session,c,task,page,stage,stats){
 }
 export async function scan(session,stage,client,info,closed,until,fast=false){
   const {plan,record,attempted,seen}=session;
-  const initial=queue(session,stage),before=record.size,started=Date.now();
-  const baseline={...client.stats},stats={attempts:0,pages:0,errors:0},inflight=new Set(),sites=new Set();
+  const job=session.recovery,prior=job?.active;
+  const initial=prior?.initial??queue(session,stage),before=prior?.before??record.size,started=prior?.started??Date.now();
+  const baseline={...client.stats},stats=prior?.stats??{attempts:0,pages:0,errors:0},inflight=new Set(),sites=prior?.sites??new Set();
+  const network=()=>Object.fromEntries(["requests","denied","failed"].map(k=>[k,(prior?.network[k]||0)+client.stats[k]-baseline[k]]));
+  async function checkpoint(){
+    if(!job)return;
+    await job.save(pack(session,stage,job.summary,{initial,before,started,stats,sites,network:network()}));
+  }
   const ended=()=>closed()||Date.now()>=until;
   const report=()=>({stage,readOnly:true,started,until,at:Date.now(),initial,...stats,sites:sites.size,
-    requests:client.stats.requests-baseline.requests,denied:client.stats.denied-baseline.denied,
-    failed:client.stats.failed-baseline.failed,remainingPages:available(plan),pagesTotal:session.totalPages,
+    ...network(),remainingPages:available(plan),pagesTotal:session.totalPages,
+    ...(job&&stage===2?{deferredHostPages:stats.deferredHostPages||0,possibleRepeatPages:stats.possibleRepeatPages||0,priorCoverageUnknown:true}:{}),
     candidatesNew:record.size-before,candidatesTotal:record.size,remaining:15586,...blank()});
-  info("followup-start",report());
+  if(job&&!prior)await checkpoint();
+  info(prior?"followup-resume":"followup-start",report());
   async function processOne(c,task){
     const {url}=task;
     try{
@@ -225,14 +277,28 @@ export async function scan(session,stage,client,info,closed,until,fast=false){
         return;
       }
       sites.add(c.domain);
-      scanPage(session,c,task,page,stage,stats);
+      const was=stats.pages;
+      try{scanPage(session,c,task,page,stage,stats)}
+      finally{
+        if(job&&stage===2&&stats.pages>was)count(stats,dataSite.test(url)&&dataSite.test(page.url)?"deferredHostPages":"possibleRepeatPages");
+      }
     }catch{stats.errors++}
     finally{c.todo.delete(url);c.ready=Date.now()+(fast?0:1900);c.busy=false}
   }
   const choose=scheduler(plan);
-  let pulse=Date.now()+30000;
+  let pulse=Date.now()+15000,saveAt=Date.now()+30000,firstSave=true;
   while(!ended()){
-    if(Date.now()>=pulse){info("followup-progress",report());pulse=Date.now()+180000}
+    if(job&&Date.now()>=saveAt){
+      await Promise.all(inflight);
+      if(ended())break;
+      await checkpoint();
+      if(firstSave){
+        info("followup-checkpoint",report());
+        firstSave=false;
+      }
+      saveAt=Date.now()+30000;
+    }
+    if(Date.now()>=pulse){info("followup-progress",report());pulse=Date.now()+90000}
     if(inflight.size>=5){await Promise.race(inflight);continue}
     const work=choose(Date.now());
     if(work){
@@ -258,7 +324,8 @@ export async function scan(session,stage,client,info,closed,until,fast=false){
   if(stage===5){out.externalIndexLinksOnPages=session.indicators.size;out.officialOnly=true}
   if(stage===6){out.evidence=auditCandidates(session);out.modelCalls=0}
   out.finished=Date.now();
-  info(out.exhausted?"followup-queue-complete":"followup-partial",out);
+  if(job&&stage===2){out.previousQueueLost=true;out.coverageComplete=false}
+  if(!job)info(out.exhausted?"followup-queue-complete":"followup-partial",out);
   return out;
 }
 
@@ -278,33 +345,35 @@ export async function readback(db,ids,eligible){
     remaining:targetPresent-targetVerified,consistent:targetPresent===ids.size&&!invalidSources&&!keywords.over&&!keywords.storedOver};
 }
 async function execute(db,ids,session,info,closed,eligible){
-  let stage=2;
+  const job=session.recovery;
+  let stage=job.stage;
   try{
-    const summary=[];
+    const {summary}=job;
     const stopped=()=>closed()||Date.now()>=ends[stage];
     const client=reader(stopped,3000);
     for(;stage<=6;stage++){
       if(closed()||Date.now()>=cutoff)throw Error("shutdown");
-      if(Date.now()>=ends[stage]){
-        info("followup-partial",{stage,reason:"window",pages:0,readOnly:true,...blank()});continue;
-      }
       const r=await scan(session,stage,client,info,closed,ends[stage]);
       summary.push({stage,pages:r.pages,remainingPages:r.remainingPages,exhausted:r.exhausted});
+      job.active=null;
+      await job.save(pack(session,stage+1,summary,null));
+      info(r.exhausted?"followup-queue-complete":"followup-partial",r);
     }
     if(closed()||Date.now()>=cutoff)throw Error("shutdown");
     info("followup-start",{stage,readOnly:true,at:Date.now()});
     const audit=await readback(db,ids,eligible);
     const result={stage,readOnly:true,started:session.started,finished:Date.now(),cutoff,pages:0,
       pagesTotal:session.totalPages,candidatesTotal:session.record.size,summary,...audit,...blank()};
+    if(audit.consistent)await job.finish();
     info(audit.consistent?"followup-readback":"followup-hold",result);
   }catch(e){
-    info("followup-hold",{stage,reason:["query","shutdown"].includes(e.message)?e.message:"comparison",pagesTotal:session.totalPages,readOnly:true});
+    info("followup-hold",{stage,reason:["query","shutdown","lease","checkpoint"].includes(e.message)?e.message:"comparison",pagesTotal:session.totalPages,readOnly:true});
   }
 }
-// The volume stores only an exclusive, anonymous start marker. A restart cannot replay the job.
+// The v1 marker stays sealed. Only resume this campaign and never invoke the old writer.
 export async function launchCompare(raw,state,env,info,closed,eligible){
   const now=Date.now();
-  if(closed()||now<start||now>=ends[2]||
+  if(closed()||now<start+6*3600000||now>=cutoff||
     env.RAILWAY_ENVIRONMENT_ID!=="b1df6f60-94fc-4c3c-ae90-31fe67a2dbfe"||
     env.RAILWAY_SERVICE_ID!=="6698fe26-d4b6-4535-b3a1-ae908005cf70"||
     !env.RAILWAY_VOLUME_MOUNT_PATH)return;
@@ -318,8 +387,20 @@ export async function launchCompare(raw,state,env,info,closed,eligible){
   assertScope(progress.pending.length===census.queuedPages);
   const entries=entryPages(env.PROFESSOR_TEN_HOUR_SEEDS);
   const session=context(items,progress.pending,entries);
-  if(closed()||Date.now()>=ends[2]||!await claim(join(env.RAILWAY_VOLUME_MOUNT_PATH,"s-profile"),Date.now()))return;
-  info("followup-compare",{readOnly:true,started:session.started,cutoff,targets:ids.size,eligible:items.length,
+  const job=await acquire(join(env.RAILWAY_VOLUME_MOUNT_PATH,"s-profile"),start,cutoff,closed);
+  if(!job||closed()||!job.valid())return;
+  if(!job.state&&Date.now()>=ends[2]){
+    info("followup-hold",{stage:2,reason:"window",readOnly:true});return;
+  }
+  if(job.state)restore(session,job.state);
+  const stage=job.state?.stage??2;
+  assertScope(Number.isInteger(stage)&&stage>=2&&stage<=7);
+  session.recovery={stage,save:job.save,finish:job.finish,summary:job.state?.summary??[],
+    active:job.state?.active,linkedRead:new Set(progress.read),focus:census.priority.focus.map(([domain])=>domain)};
+  const checkpoint=!!job.state;
+  job.state=null;
+  const log=(event,data)=>info(event,{...data,recovery:true,segment:"recovery-1"});
+  log("followup-compare",{stage,readOnly:true,checkpoint,started:session.started,cutoff,targets:ids.size,eligible:items.length,
     routed:session.plan.people.size,campuses:session.plan.sites.size,publicSeeds:directories.length,excluded:ids.size-items.length});
-  void execute(db,ids,session,info,closed,eligible);
+  void execute(db,ids,session,log,()=>closed()||!job.valid(),eligible);
 }
