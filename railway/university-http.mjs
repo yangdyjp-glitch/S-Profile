@@ -97,7 +97,7 @@ export function reader(stopped,minDelay=1600){
       })().catch(()=>null));
       const b=await bots.get(u.origin);
       const pol=b===null?null:policy(b,u.pathname+u.search);
-      if(!pol?.allowed){stats.denied++;return}
+      if(!pol?.allowed){if(task)task.denied=true;stats.denied++;return}
       await pace(u,pol.delay);stats.requests++;
       const r=await request(url);
       if([429,503].includes(r.status))paused.add(u.host);

@@ -17,7 +17,17 @@ async function create(path,bytes){
 export async function acquire(dir,start,cutoff,closed){
   const marker=JSON.parse(await readFile(join(dir,".faculty-compare-20261229-v1"),"utf8"));
   if(marker.start!==start||marker.cutoff!==cutoff||marker.claimed<start||!(marker.claimed<start+21600000))throw Error("scope");
-  const base=join(dir,".faculty-compare-20261229-recovery"),file=base+".bin";
+  return lock(join(dir,".faculty-compare-20261229-recovery"),start,cutoff,closed);
+}
+// A new namespace cannot reopen a completed comparison or use its old key.
+export async function acquireProof(dir,start,cutoff,closed){
+  const previous=Number(await get(join(dir,".faculty-compare-20261229-recovery.done")));
+  if(!(previous>0&&previous<start))throw Error("missing-receipt");
+  return lock(join(dir,".faculty-proof-20261230-v1"),start,cutoff,closed);
+}
+async function lock(base,start,cutoff,closed){
+  if(Date.now()<start||Date.now()>=cutoff||closed())return;
+  const file=base+".bin";
   if(await get(base+".done"))return;
   let ticket,expires;
   for(let i=0;i<100&&!closed()&&Date.now()<cutoff;i++){

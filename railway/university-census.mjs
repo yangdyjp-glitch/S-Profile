@@ -80,12 +80,12 @@ export async function census(db,saved,env,info){
     let closed=false;
     const stop=()=>{closed=true};
     try{
-      const {launchCompare}=await import("./university-compare.mjs");
+      const {launchProof}=await import("./university-proof-run.mjs");
       if(process.listenerCount("SIGTERM"))process.once("SIGTERM",stop);
       if(process.listenerCount("SIGINT"))process.once("SIGINT",stop);
-      await launchCompare(db,saved,env,info,()=>closed,eligible);
+      await launchProof(db,saved,env,info,()=>closed,eligible);
     }catch(e){
-      info("followup-hold",{stage:2,readOnly:true,reason:["query","scope","claim","seeds"].includes(e.message)?e.message:"setup"});
+      info("followup-proof-hold",{reason:["query","scope","claim","seeds","missing-receipt","checkpoint","readback"].includes(e.message)?e.message:"setup"});
     }
   }
   return previous;
