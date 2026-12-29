@@ -1,4 +1,5 @@
 "use client";
+import { schoolLabel } from "../../lib/profile/universities.mjs";
 import { managesAcademics } from "../../lib/profile/account-access.mjs";
 import { PlanEditor, PreparationFields } from "./school-plans";
 import { Fragment, useId } from "react";
@@ -667,7 +668,7 @@ export function CatalogEditor({ kind, old }: { kind: Kind; old?: Catalog }) {
       <div className="form-stack">
         <Text b={b} k="name" title="名称" required />
         {kind === "school" && (
-          <Text b={b} k="aliases" title="学校别名（每行一个）" type="area" />
+          <><small>{schoolLabel(b.v.name)}</small><Text b={b} k="aliases" title="学校别名（每行一个）" type="area" /></>
         )}
         <Toggle b={b} k="active" title="在新增资料时可选" />
       </div>

@@ -1,4 +1,5 @@
 "use client";
+import { schoolContains, schoolLabel } from "../../lib/profile/universities.mjs";
 import { managesAcademics } from "../../lib/profile/account-access.mjs";
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Search } from "lucide-react";
@@ -41,7 +42,7 @@ function DeleteCatalog({ item }: { item: Catalog }) {
         }
       }}
     >
-      <p>确认从{catalogs[item.kind]}名册删除「<strong data-project-level={item.kind === "project" ? projectLevel(item.name) : undefined}>{item.name}</strong>」？</p>
+      <p>确认从{catalogs[item.kind]}名册删除「<strong data-project-level={item.kind === "project" ? projectLevel(item.name) : undefined}>{item.kind === "school" ? schoolLabel(item.name) : item.name}</strong>」？</p>
       <p>此项会从新增资料的选项中移除。已有档案和奖励记录会保留原名称。</p>
     </FormShell>
   );
@@ -54,7 +55,7 @@ export function CatalogPage() {
     .filter(
       (c) =>
         !c.deleted && c.kind === kind &&
-        [c.name, ...c.aliases].some((n) => n.includes(q)),
+        (kind === "school" ? schoolContains(c, q) : [c.name, ...c.aliases].some((n) => n.includes(q))),
     )
     .sort(
       (a, b) =>
@@ -119,7 +120,7 @@ export function CatalogPage() {
               <tbody>
                 {items.map((c) => (
                   <tr key={c.id}>
-                    <td data-project-level={kind === "project" ? projectLevel(c.name) : undefined}>{c.name}</td>
+                    <td data-project-level={kind === "project" ? projectLevel(c.name) : undefined}>{kind === "school" ? schoolLabel(c.name) : c.name}</td>
                     {kind === "school" && (
                       <td>{c.aliases.join("、") || "—"}</td>
                     )}

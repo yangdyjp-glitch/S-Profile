@@ -1,3 +1,4 @@
+import { schoolMatches } from "./universities.mjs";
 import { managesAcademics } from "./account-access.mjs";
 import {
   catalogs,
@@ -242,6 +243,12 @@ export async function business(
       aliases: key === "school" ? strings(input.aliases ?? old?.aliases) : [],
     };
     required(c, ["name"]);
+    if (key === "school" && (!old || c.name !== old.name || input.aliases !== undefined)) {
+      const schools = await all<Catalog>(db, "catalogs", "WHERE kind='school'");
+      const added = [c.name, ...c.aliases].filter(n => !old || !schoolMatches(old, n));
+      if (schools.some(other => !other.deleted && other.id !== c.id && added.some(n => schoolMatches(other, n))))
+        throw new Problem(409, "该学校或别名已在名册中，请搜索已有学校");
+    }
     sql = record(db, "catalogs", old, c, actor, old ? "修改名册" : "新增名册");
     return { sql, result: { id: c.id } };
   }

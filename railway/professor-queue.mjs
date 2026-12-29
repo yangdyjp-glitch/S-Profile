@@ -1,3 +1,4 @@
+import { schoolLabel, schoolTerms } from "../lib/profile/universities.mjs";
 import { testSubject } from "./sync-checks.mjs";
 import { randomUUID } from "node:crypto";
 import { keywordLimit } from "./professor-keywords.mjs";
@@ -92,7 +93,7 @@ export async function queueRequest({db, store, scan, page, actorId, input, get, 
   if (action === "queue-find") {
     const q = compact(input.q).slice(0,100);
     const profiles = q ? list.map(x=>x.profile).filter(p =>
-      [p.name,p.school,p.faculty,p.major,p.keywords,p.email,p.field].some(x=>compact(x).includes(q))) :
+      [p.name,schoolTerms(p.school),p.faculty,p.major,p.keywords,p.email,p.field].some(x=>compact(x).includes(q))) :
       rank(list,service,saved.words,[]).candidates;
     return {people:profiles.filter(p=>!ids.has(p.id) && !contacted(p) &&
       !["停止联系","暂停联系"].includes(p.status)).slice(0,60)};
@@ -114,7 +115,7 @@ export async function queueRequest({db, store, scan, page, actorId, input, get, 
     };
     if (input.rows !== undefined) {
       const byAddress = new Map(), byIdentity = new Map();
-      const key = p => JSON.stringify([compact(p.school),compact(p.name)]);
+      const key = p => JSON.stringify([compact(schoolLabel(p.school)),compact(p.name)]);
       for (const p of byId.values()) {
         const address = compact(p.email);
         if (address) byAddress.set(address,byAddress.has(address) ? null : p);

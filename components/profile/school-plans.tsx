@@ -1,4 +1,5 @@
 "use client";
+import { schoolLabel, schoolMatches } from "../../lib/profile/universities.mjs";
 import { Fragment, useEffect, useState } from "react";
 import {
   emptyApplication,
@@ -58,7 +59,7 @@ function prefill(c: ProfessorSnapshot, catalogs: Catalog[]) {
       v.active &&
       !v.deleted &&
       c.school &&
-      [v.name, ...(v.aliases || [])].includes(c.school),
+      schoolMatches(v, c.school),
   );
   return {
     professorId: c.id,
@@ -92,7 +93,7 @@ function ProfessorPicker({ s, b, snapshot }: { s: Service; b: Binder; snapshot?:
       <Select
         k="professorId"
         placeholder="直考或暂不关联"
-        items={items.map((c) => [c.id, [c.name, c.school, c.faculty].filter(Boolean).join(" · ")] as const)}
+        items={items.map((c) => [c.id, [c.name, schoolLabel(c.school), c.faculty].filter(Boolean).join(" · ")] as const)}
         b={{
           v: b.v,
           set: (key, id) => {

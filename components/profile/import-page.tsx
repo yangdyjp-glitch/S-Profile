@@ -1,4 +1,5 @@
 "use client";
+import { schoolLabel } from "../../lib/profile/universities.mjs";
 import { useEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet, Upload } from "lucide-react";
 import {
@@ -362,7 +363,7 @@ function ResolveForm({ row, done }: { row: Source; done: () => void }) {
                       "offer",
                     ].map((k) => (
                       <Field
-                        label={k === "name" ? "学校名称" : labels[k]}
+                        label={k === "name" ? ["学校名称", schoolLabel(s[k])].filter(Boolean).join(" · ") : labels[k]}
                         key={k}
                       >
                         <input

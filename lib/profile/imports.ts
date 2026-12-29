@@ -1,3 +1,4 @@
+import { schoolMatches } from "./universities.mjs";
 import {
   catalogs,
   closureKinds,
@@ -292,8 +293,12 @@ export async function resolve(
   const mapped = (kind: Kind, name: string) => {
     if (!name) return "";
     const matches = (c: Catalog) => c.kind === kind &&
-      (c.name === name || c.id === name || c.aliases.includes(name));
-    const hit = list.find((c) => !c.deleted && matches(c));
+      (c.id === name || (kind === "school" ? schoolMatches(c, name) : c.name === name || c.aliases.includes(name)));
+    const candidates = list.filter(c => !c.deleted && matches(c));
+    const exact = candidates.find(c => c.id === name || c.name === name);
+    if (kind === "school" && candidates.length > 1 && !exact)
+      fail(kind, "校名匹配到多条记录，请核对学校名册");
+    const hit = exact || candidates[0];
     if (hit) return hit.id;
     const deleted = list.find(matches);
     if (deleted && (auto || deleted.id === name))

@@ -397,7 +397,7 @@ function workbook(data: ExportData) {
       data.catalogs.filter((c) => !c.deleted).map((c) => [
         c.id,
         c.kind,
-        c.name,
+        cat(c.id),
         c.aliases,
         c.active ? "启用" : "停用",
       ]),

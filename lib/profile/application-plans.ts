@@ -1,3 +1,4 @@
+import { schoolMatches } from "./universities.mjs";
 import {
   emptyApplication,
   preparation,
@@ -66,7 +67,7 @@ function prepare(
         c.active &&
         !c.deleted &&
         professor.school &&
-        [c.name, ...(c.aliases || [])].includes(professor.school),
+        schoolMatches(c, professor.school),
     );
     if (!row.school && matches.length === 1) row.school = matches[0].id;
     if (!("faculty" in input)) row.faculty = professor.faculty;

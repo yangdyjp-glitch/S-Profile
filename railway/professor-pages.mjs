@@ -1,3 +1,4 @@
+import { schoolLabel, schoolTerms, university } from "../lib/profile/universities.mjs";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { compact } from "./professor-ai.mjs";
 import { affected, changedPeople, directory, requireValue as check } from "./professor-store.mjs";
@@ -30,7 +31,36 @@ export function sortCatalog(state) {
   return state;
 }
 
-const searchable = p => compact([p.name,p.title,p.school,p.faculty,p.email,p.labName,p.keywords,p.major,p.field,p.intro].join(" "));
+// A read-only coverage check on a cold build. No person, source, email or ID is logged.
+export function coverage(names) {
+  const seen = new Set(), groups = new Map(), missing = new Set();
+  let empty = 0, known = 0;
+  for (const name of names) {
+    if (!name) { empty++; continue; }
+    seen.add(name);
+    const entry = university(name);
+    if (entry) known++;
+    else missing.add(name);
+    const key = entry?.label || name.trim();
+    if (!groups.has(key)) groups.set(key, new Set());
+    groups.get(key).add(name);
+  }
+  const variants = [...groups.values()].filter(group => group.size > 1).length;
+  // Limit exception diagnostics to isolated institution names. Never echo arbitrary free text.
+  const exceptions = [...missing].filter(s => /^[\p{Script=Han}ぁ-ヿ]{1,16}大[学學](?:院)?$/u.test(s)).slice(0,60);
+  return { known, empty, original:seen.size, groups:groups.size, variants, unresolved:missing.size, exceptions };
+}
+async function reportCoverage(db, keys) {
+  const profiles = coverage(Array.from(keys.values(), p => p.original));
+  console.info("school-coverage professors", JSON.stringify(profiles));
+  try {
+    const rows = await db.prepare("SELECT data FROM catalogs WHERE kind='school'").all();
+    const schools = rows.results.map(r => JSON.parse(r.data)).filter(c => !c.deleted);
+    console.info("school-coverage catalog", JSON.stringify(coverage(schools.map(c => c.name))));
+  } catch { console.warn("school-coverage catalog unavailable"); }
+}
+
+const searchable = p => compact([p.name,p.title,schoolTerms(p.school),p.faculty,p.email,p.labName,p.keywords,p.major,p.field,p.intro].join(" "));
 function pageStart(input) {
   const page = Number(input.page);
   check(Number.isSafeInteger(page) && page>=0 && page<=1000000, "页码无效");
@@ -39,11 +69,11 @@ function pageStart(input) {
 
 // Legacy workbooks need global email disambiguation before slicing the results.
 export function legacyPage(people, input) {
-  if (input.schools === "1") return {schools:[...new Set(people.map(p=>p.school).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh"))};
+  if (input.schools === "1") return {schools:[...new Set(people.map(p=>schoolLabel(p.school)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh"))};
   if (input.page == null) return {people};
   const start = pageStart(input);
   const q = compact(input.q);
-  const matches = people.filter(p=>(!input.school || p.school===input.school) &&
+  const matches = people.filter(p=>(!input.school || schoolLabel(p.school)===schoolLabel(input.school)) &&
     (!input.status || p.status===input.status) && (!q || searchable(p).includes(q)));
   return {total:people.length,count:matches.length,people:matches.slice(start,start+pageSize)};
 }
@@ -94,12 +124,13 @@ export function catalogPages(db, store) {
       for (const s of state.sources.values()) if (!s.historical) live.add(s.professor);
       for (const id of chunk) keys.delete(id);
       for (const {profile:p} of directory(state,store)) {
-        keys.set(p.id,{school:p.school,status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
+        keys.set(p.id,{school:schoolLabel(p.school),original:p.school,status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
       }
       await yieldTurn();
     }
     const ordered = [...keys.keys()].sort();
     const schools = [...new Set([...keys.values()].map(p=>p.school).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh"));
+    if (!cache) void reportCoverage(db, keys).catch(() => console.warn("school-coverage unavailable"));
     const ms = Date.now()-started;
     if (!updates || ms>=500) console.info("professor-catalog search-index",JSON.stringify({
       profiles:keys.size, refreshed:ids.length, full:!updates, ms
@@ -120,7 +151,7 @@ export function catalogPages(db, store) {
   }
   async function page(input) {
     if (input.schools === "1") return { schools:(await index()).schools };
-    const q = compact(input.q), school = input.school || "", status = input.status || "";
+    const q = compact(input.q), school = schoolLabel(input.school), status = input.status || "";
     const start = pageStart(input);
     let ids, total, count;
     if (!q && !school && !status) {

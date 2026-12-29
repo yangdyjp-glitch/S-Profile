@@ -1,4 +1,5 @@
 "use client";
+import { schoolLabel } from "../../lib/profile/universities.mjs";
 import { useEffect, useState, useCallback, useRef, type FormEvent } from "react";
 import { Mail, ArrowLeft, Paperclip, RefreshCw, ChevronRight, Settings } from "lucide-react";
 import { mailProvider } from "../../lib/profile/mail-provider.mjs";
@@ -284,7 +285,7 @@ function Alerts() {
               </b>
               <small>{time(m.at)}</small>
               <small>
-                {m.people?.map((c) => c.school + " " + c.name).join(" ")} {m.sender} · {kinds[m.kind]}
+                {m.people?.map((c) => schoolLabel(c.school) + " " + c.name).join(" ")} {m.sender} · {kinds[m.kind]}
               </small>
             </button>
           ))}
@@ -451,7 +452,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
           {message.context && (
             <section className="mail-context" aria-label="AI 邮件识别">
               <strong>AI 邮件识别 · {message.context.route}</strong>
-              <div>实际通信人　{[message.context.school, message.context.person, message.context.role].filter(Boolean).join(" · ")}</div>
+              <div>实际通信人　{[schoolLabel(message.context.school), message.context.person, message.context.role].filter(Boolean).join(" · ")}</div>
               {message.context.professor && <div>关联教授　{message.context.professor}
                 {message.context.contact ? "（已匹配联系记录）" : "（邮件提及，未绑定教授邮箱）"}</div>}
               <div>申请阶段　{message.context.stage}
@@ -681,7 +682,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                   }}
                 >
                   <b>
-                    {c.name || c.address}　{c.school} {c.faculty}
+                    {c.name || c.address}　{schoolLabel(c.school)} {c.faculty}
                   </b>
                   <strong>
                     发 {c.sent} · 回 {c.replies}
@@ -860,7 +861,7 @@ function Assignment({
                 {a}
               </label>
               <input placeholder="教授姓名" aria-label="教授姓名" name={"name" + i} defaultValue={info.name} />
-              <input placeholder="学校" aria-label="学校" name={"school" + i} defaultValue={info.school} />
+              <div><input placeholder="学校" aria-label="学校" name={"school" + i} defaultValue={info.school} /><small>{schoolLabel(info.school)}</small></div>
               <input placeholder="研究科" aria-label="研究科" name={"faculty" + i} defaultValue={info.faculty} />
               <input placeholder="研究室网址" aria-label="研究室网址" name={"lab" + i} defaultValue={info.lab} />
             </div>

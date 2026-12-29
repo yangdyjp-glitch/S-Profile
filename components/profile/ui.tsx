@@ -1,4 +1,5 @@
 "use client";
+import { schoolContains, schoolLabel } from "../../lib/profile/universities.mjs";
 import {
   createContext,
   useContext,
@@ -540,6 +541,11 @@ export function CatalogField({
     );
   const [query, setQuery] = useState(""),
     [search, setSearch] = useState(false);
+  const counts = new Map<string, number>();
+  if (search && kind === "school") for (const c of items) {
+    const label = schoolLabel(c.name);
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
   const add = async () => {
     if (!name.trim()) return;
     setBusy(true);
@@ -598,7 +604,7 @@ export function CatalogField({
         <div className="school-picker">
           <input
             aria-label="学校名称"
-            placeholder="输入校名或简称"
+            placeholder="输入中文、日文或简称"
             value={search ? query : labelOf(w.catalogs, b.v[k], "")}
             onFocus={() => {
               setQuery("");
@@ -613,7 +619,7 @@ export function CatalogField({
             <div className="suggest">
               {items
                 .filter((c) =>
-                  [c.name, ...c.aliases].some((v) => v.includes(query)),
+                  schoolContains(c, query),
                 )
                 .slice(0, 40)
                 .map((c) => (
@@ -626,6 +632,8 @@ export function CatalogField({
                     }}
                   >
                     {catalogOptionLabel(c)}
+                    {(counts.get(schoolLabel(c.name)) || 0) > 1 &&
+                      <small> · 原名册 {c.name}</small>}
                   </button>
                 ))}
               <button

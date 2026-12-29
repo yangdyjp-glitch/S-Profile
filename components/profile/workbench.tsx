@@ -1,4 +1,5 @@
 "use client";
+import { schoolLabel } from "../../lib/profile/universities.mjs";
 import { memo, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Facts, Note, PeekButton, usePreview } from "./Preview";
 import exportWorkerUrl from "../../lib/profile/export.worker.ts?worker&url";
@@ -554,7 +555,7 @@ export function Workbench({
     viewport.current?.scrollTo(scrollPositionRef.current);
   }, [f, hasRows, scrollPositionRef]);
   const students = useMemo(() => new Map(w.students.map((s) => [s.id, s])), [w.students]);
-  const names = useMemo(() => new Map(w.catalogs.map((c) => [c.id, c.name])), [w.catalogs]);
+  const names = useMemo(() => new Map(w.catalogs.map((c) => [c.id, c.kind === "school" ? schoolLabel(c.name) : c.name])), [w.catalogs]);
   const staff = useMemo(() => w.catalogs.filter((c) => c.kind === "teacher" || c.kind === "manager"), [w.catalogs]);
   const schools = useMemo(() => w.plans && schoolCounts(w.plans, w.applications), [w.plans, w.applications]);
   const managed = useMemo(() => new Set(w.planAccess?.services), [w.planAccess]);
