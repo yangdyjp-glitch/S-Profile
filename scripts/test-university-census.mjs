@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {classify,targetSet} from "../railway/university-census.mjs";
+import {classify,targetSet,priority,census} from "../railway/university-census.mjs";
 import {wave} from "../railway/university-cohort.mjs";
 import {windowKey} from "../railway/university-window.mjs";
 const ids=new Map(Array.from({length:22629},(_,i)=>[String(i),String(i)]));
@@ -20,4 +20,15 @@ assert.equal(s.queuedPages,2);
 assert.throws(()=>classify(keep,base,{people:base.index},[...hist,...hist],p),/scope/);
 batches.get(windowKey+":group:%")[0].outcome.push(["7042","verified"]);
 await assert.rejects(targetSet(db),/scope/);
+const site={domain:"sample.ac.jp",count:100,names:new Map([["match",[]]])};
+const pairs=["match","other","match",""].map((n,i)=>[site.domain,{url:"https://sample.ac.jp/"+(i%2),linked:n?[n]:[]}]);
+assert.deepEqual(priority({sites:new Map([[site.domain,site]])},{pending:pairs}),{pending:2,schools:1,focus:[[site.domain,100,2]]});
+let messages=[];
+const cached={prepare:()=>({bind:()=>({first:()=>({data:JSON.stringify({stage:1,targets:15586})})})})};
+const realNow=Date.now;
+try{
+ Date.now=()=>1798522413000;
+ await census(cached,null,{},(stage,x)=>messages.push([stage,x.replayed]));
+ assert.deepEqual(messages,[["followup-census",true]]);
+}finally{Date.now=realNow}
 console.log("Census scope, exclusion, counts and duplication checks passed.");

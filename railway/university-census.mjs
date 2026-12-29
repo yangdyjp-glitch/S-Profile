@@ -44,16 +44,51 @@ export function classify(ids,base,plan,history,progress){
   const top=[...byCampus].filter(([d,n])=>n>=25&&/^[a-z0-9.-]+\.(ac\.jp|jp)$/.test(d)).sort((a,b)=>b[1]-a[1]).slice(0,15);
   return {stage:1,targets:ids.size,prior,routes,withLinks,linkedRead,ambiguous,previousReview,campuses:byCampus.size,top,queuedPages:progress.pending.length};
 }
+// Prepare the campus order from tasks that are still pending. No network I/O.
+export function priority(plan,progress){
+  const counts=new Map(),seen=new Set();
+  let pending=0;
+  for(const [domain,t] of progress.pending){
+    const c=plan.sites.get(domain);
+    if(!c||!t?.url||seen.has(t.url))continue;
+    const eligible=!t.linked?.length||t.linked.some(n=>c.names.has(n));
+    if(!eligible)continue;
+    seen.add(t.url);pending++;
+    counts.set(domain,(counts.get(domain)||0)+1);
+  }
+  const schools=[...plan.sites.values()].filter(c=>counts.has(c.domain))
+    .sort((a,b)=>b.count-a.count||a.domain.localeCompare(b.domain));
+  const focus=schools.filter(c=>c.count>=25&&/^[a-z0-9.-]+\.jp$/.test(c.domain)).slice(0,15);
+  return {pending,schools:schools.length,focus:focus.map(c=>[c.domain,c.count,counts.get(c.domain)])};
+}
 export async function census(db,saved,env,info){
-  if(!env.PROFESSOR_TEN_HOUR_SEEDS||env.PROFESSOR_UNIVERSITY_WAVE!=="20261228-22629"||
-     Date.now()>=Date.parse("2026-12-30T16:00:00Z")||await readRun(db,campaign+":census")||!await readRun(db,windowKey+":complete"))return;
+  if(Date.now()>=Date.parse("2026-12-30T16:00:00Z"))return;
+  const id=campaign+":census",stored=await readRun(db,id);
+  if(stored){
+    const previous=JSON.parse(stored);
+    assertScope(previous.targets===15586&&previous.stage===1);
+    info("followup-census",{...previous,replayed:true});
+    return previous;
+  }
+  if(!await readRun(db,windowKey+":complete")){
+    info("followup-hold",{stage:1,reason:"missing-receipt"});
+    return;
+  }
+  const started=Date.now();
+  info("followup-start",{stage:1,started});
   const ids=await targetSet(db),base=cohort(saved);
   const plan=newPlan([...base.index.values()].filter(x=>ids.get(x.id)===x.identity),[]);
-  const result=classify(ids,base,plan,await groups(db,wave+":first:"),oldCursor(await readRun(db,windowKey+":cursor")));
-  result.started=Date.now();
+  const cursor=oldCursor(await readRun(db,windowKey+":cursor"));
+  const result=classify(ids,base,plan,await groups(db,wave+":first:"),cursor);
+  result.priority=priority(plan,cursor);
+  result.started=started;
   result.total=saved.people.size;
   result.verifiedBefore=[...saved.people.values()].filter(p=>!p.merged&&p.academicReview?.url).length;
-  const id=campaign+":census",data=JSON.stringify(result);
+  assertScope(Object.values(result.routes).reduce((a,b)=>a+b,0)===15586);
+  result.finished=Date.now();
+  const data=JSON.stringify(result);
   await db.prepare("INSERT INTO professor_runs(id,started,data) VALUES(?,0,?) ON CONFLICT(id) DO NOTHING").bind(id,data).run();
-  info("followup-census",JSON.parse(await readRun(db,id)));
+  const receipt=JSON.parse(await readRun(db,id));
+  info("followup-census",receipt);
+  return receipt;
 }
