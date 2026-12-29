@@ -17,6 +17,12 @@ check(university("芝浦工大")?.ja === "芝浦工業大学" && university("ICU
 check(university("立 教 大 学 文 学 部","test@dept.rikkyo.ac.jp")?.ja==="立教大学","mixed cell");
 check(!university("立教大学/東京大学","test@rikkyo.ac.jp"), "mixed schools");
 check(!university("名册待核对","test@rikkyo.ac.jp"), "domain alone");
+for (const [name,n] of [["九州大学",3],["立教大学",6]]) {
+  check(university([...name.repeat(n)].join("\n"))?.ja === name, "stacked cells");
+}
+check(!university("京都大学東京大学京都大学"),"mixed repetitions");
+check(university("G S I S","example@dept.tohoku.ac.jp")?.ja==="東北大学" &&
+  !university("GSIS","example@other.ac.jp"),"program code");
 const rows = ["早稻田大学","早稲田大学","早稻田大学（早稲田大学）","学校法人 早稲田大学大学院",
   "Waseda University","早大","京都大学","京都市立芸術大学","京都芸術大学","東京科学大学","東京理科大学",
   "東京工業大学","横浜市立大学","横滨国立大学","東京都立大学","首都大学東京","大阪大学","大阪公立大学",
@@ -29,6 +35,7 @@ for (const school of ["早大","早稻田大学","早稲田大学","早稻田大
   check(legacyPage(rows,{school,page:0}).count===6, school);
   check(legacyPage(rows,{q:school,page:0}).count===6, "query "+school);
 }
+check(legacyPage(rows,{q:"学校法人 早稲田大学大学院",page:0}).count===6,"school search");
 check(legacyPage(rows,{school:"早大",status:"可联系",page:0}).count===3,"status");
 check(legacyPage(rows,{school:"东京都立大学",page:0}).count===2,"renamed");
 check(legacyPage(rows,{school:"NAIST",page:0}).count===1,"graduate school");

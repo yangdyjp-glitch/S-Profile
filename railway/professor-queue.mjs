@@ -91,7 +91,7 @@ export async function queueRequest({db, store, scan, page, actorId, input, get, 
   const ids = new Set(saved.ids);
   const list = cached || sorted(state,store,scan.catalog);
   if (action === "queue-find") {
-    const q = compact(input.q).slice(0,100);
+    const q = compact(schoolLabel(input.q)).slice(0,100);
     const profiles = q ? list.map(x=>x.profile).filter(p =>
       [p.name,schoolTerms(p.school, p.email),p.faculty,p.major,p.keywords,p.email,p.field].some(x=>compact(x).includes(q))) :
       rank(list,service,saved.words,[]).candidates;
