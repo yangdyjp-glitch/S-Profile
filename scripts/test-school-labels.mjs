@@ -1,3 +1,4 @@
+import { placeholderSchool } from "../railway/professor-store.mjs";
 import { universityRows, schoolLabel, schoolMatches, schoolContains, university } from "../lib/profile/universities.mjs";
 import { legacyPage, coverage } from "../railway/professor-pages.mjs";
 
@@ -23,6 +24,13 @@ for (const [name,n] of [["九州大学",3],["立教大学",6]]) {
 check(!university("京都大学東京大学京都大学"),"mixed repetitions");
 check(university("G S I S","example@dept.tohoku.ac.jp")?.ja==="東北大学" &&
   !university("GSIS","example@other.ac.jp"),"program code");
+const checkMissing = (attributes = {}, row = {}) =>
+  placeholderSchool({email:"test@dept.tohoku.ac.jp",school:"xxxx",...attributes}, {}, [{catalog:true,...row}], new Map());
+check(checkMissing().schoolProof === "pending", "a mailbox alone is insufficient");
+check(checkMissing({lab:"https://research.tohoku.ac.jp/about"}).schoolDisplay === "東北大学", "official page");
+check(checkMissing({}, {sheet:"东北大学 研究科"}).schoolDisplay === "東北大学", "sheet");
+check(checkMissing({lab:"https://tohoku.ac.jp.example.com"}).schoolProof === "pending", "not an official source");
+check(checkMissing({lab:"https://www.kyoto-u.ac.jp/",reference:"https://www.tohoku.ac.jp/"}).schoolProof === "pending", "conflict");
 const rows = ["早稻田大学","早稲田大学","早稻田大学（早稲田大学）","学校法人 早稲田大学大学院",
   "Waseda University","早大","京都大学","京都市立芸術大学","京都芸術大学","東京科学大学","東京理科大学",
   "東京工業大学","横浜市立大学","横滨国立大学","東京都立大学","首都大学東京","大阪大学","大阪公立大学",

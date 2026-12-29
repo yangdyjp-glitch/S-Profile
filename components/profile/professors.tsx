@@ -80,7 +80,7 @@ function MergeSearch({ profile, value, choose }: {profile:Professor; value:strin
       onChange={e=>{search(e.target.value);changePage(0);}}/>
     <select aria-label="选择待合并教授" value={value} onChange={e=>choose(e.target.value)}>
       <option value="">选择并入当前档案的教授</option>
-      {rows.map(t=><option key={t.id} value={t.id}>{t.name} · {schoolLabel(t.school, t.email)} · {t.email || t.faculty} · {t.id.slice(0,6)}</option>)}
+      {rows.map(t=><option key={t.id} value={t.id}>{t.name} · {schoolLabel(t.schoolDisplay || t.school, t.email)} · {t.email || t.faculty} · {t.id.slice(0,6)}</option>)}
     </select>
     {problem && <p role="alert">{problem}</p>}
     {total>40 && <>
@@ -134,9 +134,11 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
     <div className="prof prof-dialog">
       <div className="pf-bar">
         <h3>
-          {schoolLabel(current.school, current.email)}　{current.name}
+          {schoolLabel(current.schoolDisplay || current.school, current.email)}　{current.name}
         </h3>
         <Badge text={current.status} />
+        {current.schoolProof && <small>{current.schoolProof === "pending" ? "原表缺少有效校名，待核实" :
+          current.schoolProof === "universitySite" ? "校名依据校方网页与邮箱域名补显" : "校名依据原始资料与邮箱域名补显"}</small>}
       </div>
       <small>
         {current.mailSource ? "含邮件资料" : current.manual ? "含学管补录资料" : current.reviewUrl ? "含历史复核资料" : "来源为申请校信息库"} · 其他来源 {current.sourceCount} 条
@@ -155,7 +157,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
               <div className={long ? "pf-wide" : ""} key={k}>
                 <small>
                   {label}
-                  {k === "school" && list.manager && value && " · " + schoolLabel(value, current.email)}
+                  {k === "school" && list.manager && value && " · " + schoolLabel(edits.school == null ? current.schoolDisplay || value : value, current.email)}
                   {k === "keywords" && list.manager && " · " + Array.from(value || "").length + "/100"}
                   {info?.locked?.includes(k) ? " · 人工维护" : ""}
                   {link && current[k] && (
@@ -166,7 +168,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
                   )}
                 </small>
                 {!list.manager ? (
-                  <span>{k === "school" ? schoolLabel(value, current.email) : value}</span>
+                  <span>{k === "school" ? schoolLabel(current.schoolDisplay || value, current.email) : value}</span>
                 ) : k === "status" ? (
                   <select aria-label={label} value={value} onChange={(e) => set(e.target.value)}>
                     {status.map((t) => (
@@ -534,7 +536,7 @@ export function ProfessorTable({people, openProfile, action}: {people: Professor
               {p.reviewDate && <small>资料复核 {p.reviewDate}</small>}
             </td>
             <td>
-              <SchoolName value={p.school} email={p.email} />
+              <SchoolName value={p.schoolDisplay || p.school} email={p.email} />
               <small>{p.faculty}</small>
             </td>
             <td>{p.major}</td>

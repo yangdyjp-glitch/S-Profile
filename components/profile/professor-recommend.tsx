@@ -17,6 +17,8 @@ export type Professor = {
   id: string;
   name: string;
   school: string;
+  schoolDisplay?: string;
+  schoolProof?: string;
   faculty: string;
   major: string;
   title: string;
@@ -152,7 +154,7 @@ function Recommend({ s }: { s: Service }) {
             />
             <span>
               <b>
-                {p.name}　{schoolLabel(p.school, p.email)}
+                {p.name}　{schoolLabel(p.schoolDisplay || p.school, p.email)}
               </b>
               　{p.faculty}{" "}
               {p.lab && (

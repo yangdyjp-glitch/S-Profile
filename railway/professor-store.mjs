@@ -218,6 +218,32 @@ export function importBook(state, file, book, binding) {
   }
 }
 
+// Project a label only. Never treat a placeholder as a reusable university alias.
+// Require an independent institutional source in addition to the email domain.
+export function placeholderSchool(profile, person, sources, files) {
+  const pending = {schoolDisplay:"学校待核实（所属大学未確認）",schoolProof:"pending"};
+  if (Object.hasOwn(person.edits || {}, "school") ||
+      !/@(?:[a-z0-9-]+\.)*tohoku\.ac\.jp$/i.test(profile.email || "")) return pending;
+  const active = sources.filter(s=>s.catalog && !s.removed && !s.unavailable);
+  if (!active.length) return pending;
+  const pages = [profile.reference,profile.lab,person.academicReview?.url,
+    ...active.flatMap(s=>[s.reference,s.lab,s.reviewUrl])];
+  let proof = "";
+  for (const page of pages.filter(Boolean)) {
+    const host = /^https?:\/\/([a-z0-9.-]+)(?:[/?#]|$)/i.exec(String(page).trim())?.[1];
+    if (!host) continue;
+    if (/(^|\.)tohoku\.ac\.jp$/i.test(host)) proof = "universitySite";
+    else if (/\.ac\.jp$/i.test(host)) return pending;
+  }
+  const labels = active.flatMap(s=>[files.get(s.file)?.title,s.sheet,s.faculty,s.major,s.labName,s.schoolAnchor?.[2]]);
+  for (const value of labels) {
+    const token = compact(value).replace(/東/g,"东").replace(/學/g,"学");
+    if (/东北大学|tohokuuniversity/.test(token) &&
+        !/大学|university/.test(token.replace(/东北大学|tohokuuniversity/g,""))) proof ||= "sourceSchool";
+  }
+  return proof ? {schoolDisplay:"東北大学",schoolProof:proof} : pending;
+}
+
 export function directory(state, store) {
   const byPerson = new Map(),
     mail = new Map(),
@@ -261,8 +287,11 @@ export function directory(state, store) {
       // Manual records live with the person, not in the Drive file inventory.
       if (p.manual) sources.push({ ...p.manual, id:"manual:" + p.id, file:"", sheet:"学管补录", row:1,
         professor:p.id, historical:true, ambiguous:true, manual:true });
+      const summary = summarize(p, sources, mail);
+      if (compact(summary.profile.school) === "xxxx")
+        Object.assign(summary.profile, placeholderSchool(summary.profile, p, sources, state.files));
       list.push({
-        ...summarize(p, sources, mail),
+        ...summary,
         sources: sources.map((s) => ({ ...s, mail: mail.get(s.id) || [] })),
       });
     }

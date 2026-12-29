@@ -47,13 +47,13 @@ export function coverage(names, resolved = []) {
     groups.get(key).add(name);
   }
   const variants = [...groups.values()].filter(group => group.size > 1).length;
-  const acronyms = [...missing].map(s => s.replace(/\s/g,""))
-    .filter(s => /^[A-Z]{4}$/i.test(s)).slice(0,5);
-  return {known, empty, original:seen.size, groups:groups.size, variants, corroborated, unresolved:missing.size, acronyms};
+  return {known, empty, original:seen.size, groups:groups.size, variants, corroborated, unresolved:missing.size};
 }
 async function reportCoverage(db, keys) {
   const profiles = coverage(Array.from(keys.values(), p => p.original), Array.from(keys.values(), p => p.school));
-  console.info("school-coverage professors", JSON.stringify(profiles));
+  const evidence = {pending:0,universitySite:0,sourceSchool:0};
+  for (const p of keys.values()) if (p.proof) evidence[p.proof]++;
+  console.info("school-coverage professors", JSON.stringify({...profiles,evidence}));
   try {
     const rows = await db.prepare("SELECT data FROM catalogs WHERE kind='school'").all();
     const schools = rows.results.map(r => JSON.parse(r.data)).filter(c => !c.deleted);
@@ -61,7 +61,7 @@ async function reportCoverage(db, keys) {
   } catch { console.warn("school-coverage catalog unavailable"); }
 }
 
-const searchable = p => compact([p.name,p.title,schoolTerms(p.school,p.email),p.faculty,p.email,p.labName,p.keywords,p.major,p.field,p.intro].join(" "));
+const searchable = p => compact([p.name,p.title,schoolTerms(p.schoolDisplay || p.school,p.email),p.faculty,p.email,p.labName,p.keywords,p.major,p.field,p.intro].join(" "));
 function pageStart(input) {
   const page = Number(input.page);
   check(Number.isSafeInteger(page) && page>=0 && page<=1000000, "页码无效");
@@ -70,11 +70,11 @@ function pageStart(input) {
 
 // Legacy workbooks need global email disambiguation before slicing the results.
 export function legacyPage(people, input) {
-  if (input.schools === "1") return {schools:[...new Set(people.map(p=>schoolLabel(p.school,p.email)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh"))};
+  if (input.schools === "1") return {schools:[...new Set(people.map(p=>schoolLabel(p.schoolDisplay || p.school,p.email)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh"))};
   if (input.page == null) return {people};
   const start = pageStart(input);
   const q = compact(university(input.q)?.label || input.q);
-  const matches = people.filter(p=>(!input.school || schoolLabel(p.school,p.email)===schoolLabel(input.school)) &&
+  const matches = people.filter(p=>(!input.school || schoolLabel(p.schoolDisplay || p.school,p.email)===schoolLabel(input.school)) &&
     (!input.status || p.status===input.status) && (!q || searchable(p).includes(q)));
   return {total:people.length,count:matches.length,people:matches.slice(start,start+pageSize)};
 }
@@ -125,7 +125,7 @@ export function catalogPages(db, store) {
       for (const s of state.sources.values()) if (!s.historical) live.add(s.professor);
       for (const id of chunk) keys.delete(id);
       for (const {profile:p} of directory(state,store)) {
-        keys.set(p.id,{school:schoolLabel(p.school,p.email),original:p.school,status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
+        keys.set(p.id,{school:schoolLabel(p.schoolDisplay || p.school,p.email),original:p.school,proof:p.schoolProof,status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
       }
       await yieldTurn();
     }
