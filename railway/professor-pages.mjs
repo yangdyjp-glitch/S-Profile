@@ -53,7 +53,20 @@ async function reportCoverage(db, keys) {
   const profiles = coverage(Array.from(keys.values(), p => p.original), Array.from(keys.values(), p => p.school));
   const evidence = {pending:0,universitySite:0,sourceSchool:0};
   for (const p of keys.values()) if (p.proof) evidence[p.proof]++;
-  console.info("school-coverage professors", JSON.stringify({...profiles,evidence}));
+  const scienceTokyo = schoolLabel("東京科学大学");
+  const names = ["东京工业大学","東京工業大学","東京科学大学","Tokyo Tech"];
+  const united = names.every(name=>schoolLabel(name)===scienceTokyo);
+  const medical = schoolLabel("東京医科歯科大学");
+  const separate = medical !== scienceTokyo && medical === schoolLabel("TMDU");
+  let tokyoProfiles = 0, medicalProfiles = 0, mismatches = 0;
+  for (const p of keys.values()) {
+    const scienceHit = p.text.includes(compact(scienceTokyo));
+    const medicalHit = p.text.includes(compact(medical));
+    if (p.school === scienceTokyo) tokyoProfiles++;
+    if (p.school === medical) medicalProfiles++;
+    if (scienceHit !== (p.school === scienceTokyo) || medicalHit !== (p.school === medical)) mismatches++;
+  }
+  console.info("school-coverage professors", JSON.stringify({...profiles,evidence,united,separate,tokyoProfiles,medicalProfiles,mismatches}));
   try {
     const rows = await db.prepare("SELECT data FROM catalogs WHERE kind='school'").all();
     const schools = rows.results.map(r => JSON.parse(r.data)).filter(c => !c.deleted);

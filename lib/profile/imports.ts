@@ -1,6 +1,6 @@
 import { schoolMatches } from "./universities.mjs";
 import {
-  catalogs,
+  catalogs, schoolChoices,
   closureKinds,
   emptyApplication,
   emptyService,
@@ -294,7 +294,8 @@ export async function resolve(
     if (!name) return "";
     const matches = (c: Catalog) => c.kind === kind &&
       (c.id === name || (kind === "school" ? schoolMatches(c, name) : c.name === name || c.aliases.includes(name)));
-    const candidates = list.filter(c => !c.deleted && matches(c));
+    const matching = list.filter(c => !c.deleted && matches(c));
+    const candidates = kind === "school" ? schoolChoices(matching) : matching;
     const exact = candidates.find(c => c.id === name || c.name === name);
     if (kind === "school" && candidates.length > 1 && !exact)
       fail(kind, "校名匹配到多条记录，请核对学校名册");

@@ -1,3 +1,4 @@
+import { schoolChoices, similarSchool } from "../lib/profile/model.ts";
 import { placeholderSchool } from "../railway/professor-store.mjs";
 import { universityRows, schoolLabel, schoolMatches, schoolContains, university } from "../lib/profile/universities.mjs";
 import { legacyPage, coverage } from "../railway/professor-pages.mjs";
@@ -38,7 +39,7 @@ const rows = ["早稻田大学","早稲田大学","早稻田大学（早稲田�
     ({id:String(i),school,name:"同名",status:i%2?"可联系":"暂停联系"}));
 const copy = JSON.stringify(rows);
 const list = legacyPage(rows, {schools:"1"}).schools;
-check(list.length===16 && list.includes("京都大学（京都大学）"), "unique filters");
+check(list.length===13 && list.includes("京都大学（京都大学）"), "unique filters");
 for (const school of ["早大","早稻田大学","早稲田大学","早稻田大学（早稲田大学）"]) {
   check(legacyPage(rows,{school,page:0}).count===6, school);
   check(legacyPage(rows,{q:school,page:0}).count===6, "query "+school);
@@ -52,5 +53,37 @@ check(schoolMatches({name:"東京大学"},"东京大学") && !schoolMatches({nam
 check(schoolContains({name:"早稻田大学"},"稲田"),"partial");
 check(JSON.stringify(rows)===copy, "originals");
 const report = coverage(rows.map(r=>r.school));
-check(report.groups===16 && report.variants===2 && report.empty===1 && report.unresolved===1,"coverage");
+check(report.groups===13 && report.variants===4 && report.empty===1 && report.unresolved===1,"coverage");
+const merged = ["東京工業大学","東京科学大学","Tokyo Tech","东工大","TiTech",
+  "東京科学大学（旧東京工業大学）","东京工业大学（東京工業大学）","东京科学大学（東京科学大学）",
+  "国立大学法人東京工業大学大学院","原东京工业大学","Science Tokyo"];
+const schools = ["東京工業大学","東京医科歯科大学","東京科学大学","東京理科大学","東京医科大学","東京工科大学","東京大学"];
+const records = schools.map((school,i)=>({school,name:"同名",id:String(i)}));
+for (const alias of merged) {
+  check(schoolLabel(alias)==="东京科学大学（東京科学大学）",alias);
+  for (const key of ["school","q"]) {
+    const result = legacyPage(records,{page:0,[key]:alias});
+    check(result.people.map(p=>p.id).join() === "0,2",key+" "+alias);
+  }
+}
+for (const alias of ["東京医科歯科大学","东京医科齿科大学","TMDU","东京医科牙科大学","東京科学大学（旧東京医科歯科大学）","东京医科齿科大学（现东京科学大学）","国立大学法人東京医科歯科大学大学院","Tokyo Medical and Dental University"]) {
+  check(schoolLabel(alias)==="东京医科齿科大学（東京医科歯科大学）",alias);
+  for (const key of ["school","q"]) {
+    const result = legacyPage(records,{page:0,[key]:alias});
+    check(result.people.map(p=>p.id).join() === "1",key+" "+alias);
+  }
+}
+check(legacyPage(rows,{school:"大阪府立大学",page:0}).count===3,"Osaka merger");
+check(schoolLabel("学習院女子大学")===schoolLabel("学習院大学"),"Gakushuin");
+check(schoolLabel("九州芸術工科大学")===schoolLabel("九州大学"),"Kyushu");
+check(schoolLabel("大阪大学")!==schoolLabel("大阪公立大学"),"separate universities");
+check(schoolLabel("岐阜大学")!==schoolLabel("名古屋大学"),"separate schools with one operator");
+check(!university("東京工業大学（東京医科歯科大学）"), "conflicting former affiliations");
+const catalog = records.map(p=>({...p,name:p.school,active:true,kind:"school",aliases:[]}));
+const grouped = schoolChoices(catalog);
+check(grouped.length===6 && grouped[0].id==="2" && schoolContains(grouped[0],"东京工业"), "picker");
+check(schoolChoices(catalog,"0")[0].id==="0","preserve existing link");
+check(!schoolContains(grouped[0],"TMDU") && !similarSchool({school:"0"},{school:"1"},catalog),"independent medical school");
+check(similarSchool({school:"0"},{school:"2"},catalog) &&
+  !similarSchool({school:"0",faculty:"医学"},{school:"2",faculty:"工学"},catalog),"applications");
 console.log("school checks passed", universityRows.length);

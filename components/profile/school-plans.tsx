@@ -6,7 +6,7 @@ import {
   labelOf,
   preparation,
   serviceIdentity,
-  similarSchool,
+  similarSchool, schoolChoices,
   tokyoDay,
   validFormal,
   type Application,
@@ -53,14 +53,14 @@ const titles = {
   restore: "恢复计划",
 };
 function prefill(c: ProfessorSnapshot, catalogs: Catalog[]) {
-  const schools = catalogs.filter(
+  const schools = schoolChoices(catalogs.filter(
     (v) =>
       v.kind === "school" &&
       v.active &&
       !v.deleted &&
       c.school &&
       schoolMatches(v, c.school),
-  );
+  ));
   return {
     professorId: c.id,
     school: schools.length === 1 ? schools[0].id : "",
@@ -233,7 +233,7 @@ export function PlanEditor({ s, mode, plan, app, contact, outcome, onDismiss }: 
         (k) => b.v[k] !== (old[k as keyof typeof old] || ""),
       )) &&
     [...(w.plans || []).filter((p) => p.state === "active"), ...w.applications.filter(validFormal)].find(
-      (v) => v.serviceId === s.id && v.id !== old?.id && similarSchool(v, b.v),
+      (v) => v.serviceId === s.id && v.id !== old?.id && similarSchool(v, b.v, w.catalogs),
     );
   const keys =
     mode === "confirm"

@@ -2,7 +2,7 @@ import { schoolMatches } from "./universities.mjs";
 import {
   emptyApplication,
   preparation,
-  similarSchool,
+  similarSchool, schoolChoices,
   tokyoDay,
   validFormal,
   type Account,
@@ -61,14 +61,14 @@ function prepare(
       : scope.contacts(s).find((c) => c.id === row.professorId);
   if (row.professorId && !professor) fail("professorId", "只能选择本学生本服务的教授联系记录");
   if (professor && !same) {
-    const matches = list.filter(
+    const matches = schoolChoices(list.filter(
       (c) =>
         c.kind === "school" &&
         c.active &&
         !c.deleted &&
         professor.school &&
         schoolMatches(c, professor.school),
-    );
+    ));
     if (!row.school && matches.length === 1) row.school = matches[0].id;
     if (!("faculty" in input)) row.faculty = professor.faculty;
     if (!("majorField" in input)) row.majorField = professor.major;
@@ -77,10 +77,10 @@ function prepare(
   validatePreparation(row, list, prior);
   return { ...row, professor };
 }
-function distinct(row: Partial<Application>, plans: ApplicationPlan[], apps: Application[], skip = "") {
-  if (plans.some((p) => p.id !== skip && p.state === "active" && similarSchool(p, row)))
+function distinct(list: Catalog[], row: Partial<Application>, plans: ApplicationPlan[], apps: Application[], skip = "") {
+  if (plans.some((p) => p.id !== skip && p.state === "active" && similarSchool(p, row, list)))
     conflict("已有相似拟出愿，请在原计划确认递交，或补齐不同项目、批次信息");
-  if (apps.some((a) => a.id !== skip && validFormal(a) && similarSchool(a, row)))
+  if (apps.some((a) => a.id !== skip && validFormal(a) && similarSchool(a, row, list)))
     conflict("已有相似正式记录，请打开原申请或核对具体项目和批次");
 }
 export function formal(
@@ -120,12 +120,12 @@ export function newSchoolRows(scope: PlanScope, s: Service, raw: Input[], planne
     plans: ApplicationPlan[] = [];
   for (const input of raw) {
     const a = formal(scope, s, input, list);
-    distinct(a, plans, apps);
+    distinct(list, a, plans, apps);
     apps.push(a);
   }
   for (const input of planned) {
     const p = makePlan(scope, s, input, list);
-    distinct(p, plans, apps);
+    distinct(list, p, plans, apps);
     plans.push(p);
   }
   return { apps, plans };
@@ -193,17 +193,17 @@ export async function schoolChange(
   const links: D1PreparedStatement[] = [];
   if ((section === "services" && op === "plans") || (prior && !op)) {
     plan = makePlan(scope, s, input, list, prior);
-    distinct(plan, plans, apps, plan.id);
+    distinct(list, plan, plans, apps, plan.id);
     action = prior ? "修改拟出愿" : "新增拟出愿";
   } else if (prior && (op === "cancel" || op === "restore")) {
-    if (op === "restore") distinct(prior, plans, apps, prior.id);
+    if (op === "restore") distinct(list, prior, plans, apps, prior.id);
     plan = { ...bump(prior), state: op === "cancel" ? "cancelled" : "active" };
     action = op === "cancel" ? "取消拟出愿" : "恢复拟出愿";
   } else if (prior && op === "confirm") {
     noResults(input);
     if (s.status === "未开始" || s.phase === "paused") fail("status", "请先核实服务进度，恢复服务或调整学生状况");
     application = { ...formal(scope, s, input, list, prior), planId: prior.id };
-    distinct(application, plans, apps, prior.id);
+    distinct(list, application, plans, apps, prior.id);
     plan = { ...bump(prior), state: "converted", applicationId: application.id };
     links.push(
       db
@@ -231,7 +231,7 @@ export async function schoolChange(
         (p) => p.id === oldApp.planId && p.applicationId === oldApp.id && p.state === "converted",
       );
       if (!previous) throw new Problem(409, "原计划关联不一致，请管理员复核");
-      distinct(previous, plans, apps, oldApp.id);
+      distinct(list, previous, plans, apps, oldApp.id);
       plan = { ...bump(previous), state: "active", applicationId: undefined };
       links.push(
         guard(
@@ -262,7 +262,7 @@ export async function schoolChange(
         (k) => k in input && input[k] !== oldApp[k as keyof Application],
       )
     )
-      distinct(application, plans, apps, application.id);
+      distinct(list, application, plans, apps, application.id);
     action = oldApp ? "修改已出愿" : "补录已出愿";
   } else throw new Problem(404, "未知学校操作");
   const sql = record(db, "services", old, s, actor, action, s.studentId, s.id);

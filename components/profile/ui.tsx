@@ -1,5 +1,5 @@
 "use client";
-import { schoolContains, schoolLabel } from "../../lib/profile/universities.mjs";
+import { schoolContains } from "../../lib/profile/universities.mjs";
 import {
   createContext,
   useContext,
@@ -13,7 +13,7 @@ import {
 import { Check, ClipboardList, LoaderCircle, Plus, X } from "lucide-react";
 import { projectLevel, ProjectNames } from "./project-names";
 import {
-  catalogOptionLabel,
+  catalogOptionLabel, schoolChoices,
   catalogs,
   intakeLabel,
   labelOf,
@@ -541,11 +541,7 @@ export function CatalogField({
     );
   const [query, setQuery] = useState(""),
     [search, setSearch] = useState(false);
-  const counts = new Map<string, number>();
-  if (search && kind === "school") for (const c of items) {
-    const label = schoolLabel(c.name);
-    counts.set(label, (counts.get(label) || 0) + 1);
-  }
+  const options = search && kind === "school" ? schoolChoices(items, b.v[k]) : items;
   const add = async () => {
     if (!name.trim()) return;
     setBusy(true);
@@ -617,10 +613,8 @@ export function CatalogField({
           />
           {search && (
             <div className="suggest">
-              {items
-                .filter((c) =>
-                  schoolContains(c, query),
-                )
+              {options
+                .filter((c) => schoolContains(c, query))
                 .slice(0, 40)
                 .map((c) => (
                   <button
@@ -632,8 +626,6 @@ export function CatalogField({
                     }}
                   >
                     {catalogOptionLabel(c)}
-                    {(counts.get(schoolLabel(c.name)) || 0) > 1 &&
-                      <small> · 原名册 {c.name}</small>}
                   </button>
                 ))}
               <button

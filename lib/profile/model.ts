@@ -1,4 +1,4 @@
-import { schoolLabel } from "./universities.mjs";
+import { schoolLabel, university } from "./universities.mjs";
 import type { ManualTailState } from "./tail-payment.ts";
 
 export const phases = {
@@ -529,8 +529,32 @@ export function schoolCounts(plans: ApplicationPlan[], applications: Application
   return counts;
 }
 
-export function similarSchool(a: Partial<Application>, b: Partial<Application>) {
+// Use one picker option per verified university. Keep the stored ID for existing
+// applications, and let new applications prefer the active current name.
+export function schoolChoices(items: Catalog[], selected?: string): Catalog[] {
+  const groups = new Map<string, Catalog>();
+  for (const c of items) {
+    const entry = university(c.name);
+    const key = entry ? "school:" + entry.ja : "id:" + c.id;
+    const prior = groups.get(key);
+    if (!prior || !entry) { groups.set(key,c); continue; }
+    const priority = (v: Catalog) => v.id === selected ? 4 : !v.active ? 0 :
+      v.name === entry.ja || v.name === entry.zh || v.name === entry.label ? 2 : 1;
+    const diff = priority(c) - priority(prior);
+    const winner = diff > 0 || (!diff && c.id < prior.id) ? c : prior;
+    const aliases = [...new Set([prior.name,c.name,...(prior.aliases || []),...(c.aliases || [])])].filter(n => n !== winner.name);
+    groups.set(key,{...winner,aliases});
+  }
+  return [...groups.values()];
+}
+
+export function similarSchool(a: Partial<Application>, b: Partial<Application>, list: Catalog[] = []) {
+  if (a.school !== b.school) {
+    const resolve = (id?: string) => university(list.find(c=>c.kind==="school" && c.id===id)?.name);
+    const school = resolve(a.school);
+    if (!school || resolve(b.school) !== school) return false;
+  }
   const norm=(v?:string)=>v?.normalize("NFKC").toLowerCase().replace(/\s/g,"");
-  return a.school===b.school && (["faculty","project","program","majorField","intake"] as const)
+  return (["faculty","project","program","majorField","intake"] as const)
     .every(k=>!norm(a[k]) || !norm(b[k]) || norm(a[k])===norm(b[k]));
 }
