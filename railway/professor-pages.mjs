@@ -31,27 +31,47 @@ export function sortCatalog(state) {
   return state;
 }
 
-// A read-only coverage check on a cold build. No person, source, email or ID is logged.
-export function coverage(names) {
-  const seen = new Set(), groups = new Map(), missing = new Set();
+// Only report institutional tokens and public academic domains for unresolved groups.
+// Treat arbitrary text, contact details, identifiers and URLs as opaque.
+function institutionHint(value) {
+  const s = value.normalize("NFKC").trim();
+  if (/[@:<>#\d]/.test(s) || s.length>65) return "other";
+  if (/^(?:[A-Z]{2,8}|[a-zA-Z .-]*(?:university|institute|college)[a-zA-Z .-]*)$/i.test(s)) return s;
+  const parts = s.split(/[()|/、,·\s]+/).filter(Boolean);
+  return parts.map(part => {
+    if (university(part)) return university(part).ja;
+    if (/^[\p{Script=Han}ぁ-ヿa-zA-Z]{1,18}(?:大[学學]?院?|学院|研究所|学校|大学校|専門学校|学園|学园|研究院|研究科)$/u.test(part)) return part;
+    const base = part.match(/^(.{1,18}?大[学學](?:院大学)?)/u);
+    if (base) return base[1]+"…";
+    if (/^[\p{Script=Han}ぁ-ヿ]{2,14}$/u.test(part) && university(part+"大学")) return part+"[+大学]";
+    if (/^[\p{Script=Han}ぁ-ヿ]{2,14}$/u.test(part) && /(?:先端|国立|市立|公立|理工|工業|工业|技術|技术|学部|美術|美术|大学|艺术|学院|教育|科学)/.test(part)) return part;
+    return "other("+[...part].length+")";
+  }).join("/");
+}
+export function coverage(names, domains = []) {
+  const seen = new Set(), groups = new Map(), missing = new Map();
   let empty = 0, known = 0;
-  for (const name of names) {
+  for (const [i, name] of names.entries()) {
     if (!name) { empty++; continue; }
     seen.add(name);
     const entry = university(name);
     if (entry) known++;
-    else missing.add(name);
+    else {
+      if (!missing.has(name)) missing.set(name, {n:0, domains:new Set()});
+      const group = missing.get(name);
+      group.n++;
+      if (domains[i]) group.domains.add(domains[i]);
+    }
     const key = entry?.label || name.trim();
     if (!groups.has(key)) groups.set(key, new Set());
     groups.get(key).add(name);
   }
   const variants = [...groups.values()].filter(group => group.size > 1).length;
-  // Limit exception diagnostics to isolated institution names. Never echo arbitrary free text.
-  const exceptions = [...missing].filter(s => /^[\p{Script=Han}ぁ-ヿ]{1,16}大[学學](?:院)?$/u.test(s)).slice(0,60);
+  const exceptions = [...missing].slice(0,35).map(([n,g])=>[institutionHint(n),g.n,...[...g.domains].slice(0,3)]);
   return { known, empty, original:seen.size, groups:groups.size, variants, unresolved:missing.size, exceptions };
 }
 async function reportCoverage(db, keys) {
-  const profiles = coverage(Array.from(keys.values(), p => p.original));
+  const profiles = coverage(Array.from(keys.values(), p => p.original), Array.from(keys.values(), p => p.campus));
   console.info("school-coverage professors", JSON.stringify(profiles));
   try {
     const rows = await db.prepare("SELECT data FROM catalogs WHERE kind='school'").all();
@@ -124,7 +144,7 @@ export function catalogPages(db, store) {
       for (const s of state.sources.values()) if (!s.historical) live.add(s.professor);
       for (const id of chunk) keys.delete(id);
       for (const {profile:p} of directory(state,store)) {
-        keys.set(p.id,{school:schoolLabel(p.school),original:p.school,status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
+        keys.set(p.id,{school:schoolLabel(p.school),original:p.school,campus:p.email?.match(/(?:@|\.)([\w-]+\.ac\.jp|waseda\.jp|keio\.jp)$/i)?.[1],status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
       }
       await yieldTurn();
     }
