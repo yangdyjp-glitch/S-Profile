@@ -7,7 +7,7 @@ import { useSite } from "./ui";
 import { type Professor, getDirectory, postDirectory } from "./professor-recommend";
 import { Report } from "./professor-report";
 
-type List = { total?: number; count?: number; preparing?: boolean; people: Professor[]; seq: number; manager: boolean; ai: boolean };
+type List = { pending?: boolean; catalog?: boolean; total?: number; count?: number; preparing?: boolean; people: Professor[]; seq: number; manager: boolean; ai: boolean };
 type Source = {
   manual?: boolean;
   id: string;
@@ -106,10 +106,10 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
     [from, choose] = useState(""),
     [text, excerpt] = useState("");
   useEffect(() => {
-    getDirectory<Detail>("detail", { id: p.id })
+    getDirectory<Detail>("detail", { id: p.id, pool:list.pending ? "pending" : "official" })
       .then(setInfo)
       .catch((e) => setError(e.message));
-  }, [p.id]);
+  }, [p.id,list.pending]);
   const current = info?.profile || p;
   async function run(action: string, data: object) {
     setError("");
@@ -134,7 +134,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
     <div className="prof prof-dialog">
       <div className="pf-bar">
         <h3>
-          {schoolLabel(current.schoolDisplay || current.school, current.email)}　{current.name}
+          {schoolLabel(current.schoolDisplay || current.school, current.email)}　{current.name || "姓名待核对"}
         </h3>
         <Badge text={current.status} />
         {current.schoolProof && <small>{current.schoolProof === "pending" ? "原表缺少有效校名，待核实" :
@@ -322,7 +322,9 @@ export default function Professors() {
   const [schoolError, setSchoolError] = useState(false);
   const [revision, bump] = useState(0);
   const [settled, settle] = useState("");
-  const pageKey = JSON.stringify([page,query,school,stage,revision]);
+  const [pending,setPending] = useState(false);
+  const pool = pending ? "pending" : "official";
+  const pageKey = JSON.stringify([pool,page,query,school,stage,revision]);
   const [term, search] = useState("");
   const reload = useCallback(()=>bump(n=>n+1),[]);
   useEffect(()=>{
@@ -334,7 +336,7 @@ export default function Professors() {
     const controller = new AbortController();
     let live=true;
     const read = async () => {
-      const args = {page:String(page), q:term, school, status:stage};
+      const args = {pool, page:String(page), q:term, school, status:stage};
       try {
         return await getDirectory<List>("list",args,AbortSignal.any([controller.signal,AbortSignal.timeout(6000)]));
       } catch (e) {
@@ -352,17 +354,17 @@ export default function Professors() {
       .catch(e=>{if(live)setError(e.message);})
       .finally(()=>{if(live)settle(pageKey);});
     return ()=>{live=false;controller.abort();};
-  },[term,query,page,school,stage,pageKey]);
+  },[term,query,page,school,stage,pageKey,pool]);
   const preparing = !!list?.preparing;
   useEffect(()=>{
     if(preparing) return;
     let live=true;
     const controller = new AbortController();
-    getDirectory<{schools:string[]}>("list",{schools:"1"},controller.signal).then(r=>{
+    getDirectory<{schools:string[]}>("list",{schools:"1",pool},controller.signal).then(r=>{
       if(live){setSchools(r.schools || []);setSchoolError(false);}
     }).catch(()=>{if(live)setSchoolError(true);});
     return ()=>{live=false;controller.abort();};
-  },[preparing,revision]);
+  },[preparing,revision,pool]);
   useEffect(() => {
     if (!list?.preparing) return;
     const timer = window.setTimeout(reload, 15000);
@@ -373,19 +375,27 @@ export default function Professors() {
   const count = list?.count ?? people.length;
   const waiting = settled!==pageKey || term!==query;
   const openProfile = (p: Professor) =>
-    list && open("教授档案", <Profile key={p.id} p={p} list={list} reload={reload} />, true);
+    list && open(pending ? "待核实档案（只读）" : "教授档案", <Profile key={p.id} p={p} list={pending ? {...list,manager:false,pending:true} : list} reload={reload} />, true);
   return (
     <>
       <PageHead
-        title="教授库"
+        title={pending ? "待核实池" : "教授库"}
         count={list ? total.toLocaleString("zh-CN") + " 份档案" : "加载中…"}
         actions={
-          list?.manager && (
+          <>
+          {(pending || (list?.manager && list.catalog && !report)) && (
+            <button className="btn" onClick={()=>{
+              setList(undefined);setSchools([]);setSchoolError(false);setError("");showReport(false);
+              setQuery("");search("");setSchool("");setStage("");turn(0);setPending(!pending);
+            }}>{pending ? "返回正式教授库" : "待核实池"}</button>
+          )}
+          {list?.manager && !pending && (
             <button className="btn primary" onClick={() => showReport(!report)}>
               {report ? <BookOpenCheck size={16} /> : <CloudDownload size={16} />}
               {report ? "返回教授列表" : "Drive 扫描与核对"}
             </button>
-          )
+          )}
+          </>
         }
       />
       <div className="prof panel">
@@ -405,7 +415,7 @@ export default function Professors() {
         ) : (
           list && (
             <>
-              <small>资料来自申请校信息库、历史资料和学管补录。点击教授姓名可查看完整资料和申请条件。</small>
+              <small>{pending ? "仅管理员可见。待核实档案保留历史关联，不参与正式库搜索和推荐。" : "点击教授姓名可查看完整资料和申请条件。"}</small>
               <div className="pf-bar">
                 <label className="pf-search">
                   <Search size={16} />
@@ -528,9 +538,10 @@ export function ProfessorTable({people, openProfile, action}: {people: Professor
             {action && <td onClick={e=>e.stopPropagation()}>{action(p)}</td>}
             <td>
               <button className="pf-link">
-                {p.name}
+                {p.name || "姓名待核对"}
                 <ArrowUpRight size={14} />
               </button>
+              {p.name && (p as Professor & {needsNameReview?:boolean}).needsNameReview && <small>姓与名待核对</small>}
               <small>{p.title}</small>
               {p.mailSource && <small>联系 {p.contacts} 人 · 发 {p.sentCount||0} / 回 {p.replyCount||0}</small>}
               {p.reviewDate && <small>资料复核 {p.reviewDate}</small>}

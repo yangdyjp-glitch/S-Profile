@@ -7,6 +7,8 @@ const {parse}=createRequire(import.meta.url)("next/dist/compiled/node-html-parse
 
 export const quotas=Object.freeze({candidate:26,profile:20,mail:20,sameName:17,difficult:17});
 export const duration=30*60*1000;
+export const review500=Object.freeze({candidate:130,profile:100,mail:100,sameName:85,difficult:85});
+export const reviewDuration=2*60*60*1000;
 const hash=id=>createHash("sha256").update("faculty-pilot-v3-100-v1:"+id).digest("hex");
 function group(p) {
   if(!p.unique||p.reason==="sameName")return "sameName";
@@ -16,8 +18,9 @@ function group(p) {
   return p.home?"profile":"mail";
 }
 // Assign each ID exactly once, then sample across schools. Never replenish from a sixth pool.
-export function sample(rows){
-  const pools=new Map(Object.keys(quotas).map(k=>[k,[]])),seen=new Set();
+export function sample(rows,plan=quotas){
+  if(plan!==quotas&&plan!==review500)throw Error("scope");
+  const pools=new Map(Object.keys(plan).map(k=>[k,[]])),seen=new Set();
   for(const p of rows){
     if(!p.id||seen.has(p.id)||p.verified||p.manual||p.merged||p.reason==="changed")continue;
     seen.add(p.id);
@@ -25,6 +28,7 @@ export function sample(rows){
     pools.get(stratum).push({...p,stratum,rank:hash(p.id)});
   }
   const batches=[];
+
   for(const [k,pool] of pools){
     const counts=new Map();
     pool.sort((a,b)=>a.rank.localeCompare(b.rank));
@@ -34,10 +38,26 @@ export function sample(rows){
       counts.set(key,p.schoolOrder+1);
     }
     pool.sort((a,b)=>a.schoolOrder-b.schoolOrder||a.rank.localeCompare(b.rank));
-    if(pool.length<quotas[k])throw Error("insufficient-"+k);
-    batches.push(pool.slice(0,quotas[k]));
+    if(plan===review500){
+      pool.splice(0,quotas[k]);
+    }
+    if(plan!==review500&&pool.length<plan[k])throw Error("insufficient-"+k);
+    batches.push(pool.slice(0,plan[k]));
   }
-  return Array.from({length:Math.max(...Object.values(quotas))},(_,i)=>batches.map(g=>g[i]).filter(Boolean)).flat();
+  if(plan===review500){
+    // Fill any shortage from the same five disjoint, prior-pilot-excluded pools.
+    let missing=500-batches.reduce((n,b)=>n+b.length,0);
+    const groups=[...pools.values()];
+    while(missing){
+      const before=missing;
+      for(let i=0;i<groups.length&&missing;i++){
+        if(batches[i].length>=groups[i].length)continue;
+        batches[i].push(groups[i][batches[i].length]);missing--;
+      }
+      if(before===missing)throw Error("insufficient-total");
+    }
+  }
+  return Array.from({length:Math.max(...batches.map(b=>b.length))},(_,i)=>batches.map(g=>g[i]).filter(Boolean)).flat();
 }
 
 const clear=s=>String(s||"").normalize("NFKC").replace(/\s+/gu," ").trim();
@@ -105,9 +125,11 @@ export function extract(p,page){
   return {evidence,next:unique(next).slice(0,4),sources:unique(sources).slice(0,2)};
 }
 
+const weights=Object.freeze({name:20,university:20,email:40,department:10,home:10,directory:10});
 // Scores route cases to a reviewer. Even a high score never authorizes a write.
 export function classify(p,hits){
-  let best=0,hasPair=false;
+  let best=0,hasPair=false,coreProfile=false;
+  const university=!!p.domain&&!p.inferred;
   const distinct=unique(hits.map(x=>x.role));
   const conflict=hits.some(x=>x.mailConflict||x.ambiguous)||distinct.length>1;
   const strongMail=hits.some(x=>x.exactMail&&x.role)&&p.mailUnique===true;
@@ -115,8 +137,12 @@ export function classify(p,hits){
     const pair=h.kind==="profile"&&h.role&&hits.some(d=>d.kind==="directory"&&d.ref===h.url&&d.url!==h.url&&d.role===h.role);
     const tied=h.kind==="profile"&&p.home===h.url&&p.homeUnique===true;
     hasPair||=!!pair;
-    // One document contributes at most one match per feature, including cached pages.
-    const score=15+(!p.inferred?15:0)+(h.exactMail&&p.mailUnique?40:0)+(h.department?10:0)+(tied?15:0)+(pair?15:0);
+    // extract only creates hits on an exact name match. Score each person's fragment separately.
+    const email=h.exactMail&&p.mailUnique===true;
+    const core=weights.name+(university?weights.university:0)+(email?weights.email:0)+(h.department?weights.department:0);
+    const score=core+(tied?weights.home:0)+(pair?weights.directory:0);
+    // Bonus evidence cannot replace a core match or join fragments from different pages.
+    if(h.kind==="profile"&&h.role&&university&&email&&h.department)coreProfile=true;
     best=Math.max(best,Math.min(100,score));
   }
   const flags=[];
@@ -126,8 +152,9 @@ export function classify(p,hits){
   if(!distinct.length)flags.push("roleMissing");
   if(!strongMail)flags.push("mailUnproven");
   if(!hits.length)flags.push("noHit");
-  const strong=best>=90&&strongMail&&distinct.length===1&&!conflict&&!p.inferred&&p.unique&&hits.some(h=>h.kind==="profile"&&h.exactMail&&h.role);
-  const grade=strong?"S":best>=75&&!conflict&&!p.inferred&&distinct.length===1&&p.unique?"A":best>=55?"B":best>=30?"C":"D";
+  const eligible=university&&p.unique&&distinct.length===1&&!conflict;
+  const strong=best>=90&&eligible&&coreProfile;
+  const grade=strong?"S":best>=75&&eligible?"A":best>=55?"B":best>=30?"C":"D";
   const reason=conflict?"conflict":!p.unique?"sameName":!p.domain||p.inferred?"noSchool":!hits.length?"noHit":!distinct.length?"roleMissing":strong?"strong":grade==="A"?"review":hasPair?"linkedEvidence":!strongMail?"mailUnproven":"partial";
   return {grade,best,reason,flags};
 }
@@ -151,10 +178,12 @@ export function summarizePilot(result){
 }
 
 // A single clock governs all workers. Never assign a fresh time budget to a retry.
-export async function runPilot({people,started,read,entries=[],now=Date.now,closed=()=>false,progress=()=>{}}){
-  if(!Number.isSafeInteger(started)||started>now()||people.length!==100||new Set(people.map(p=>p.id)).size!==100||
-    Object.entries(quotas).some(([k,n])=>people.filter(p=>p.stratum===k).length!==n))throw Error("scope");
-  const until=started+duration;
+export async function runPilot({people,started,read,entries=[],now=Date.now,closed=()=>false,progress=()=>{},plan=quotas}){
+  if(plan!==quotas&&plan!==review500)throw Error('scope');
+  const target=plan===review500?500:100;
+  if(!Number.isSafeInteger(started)||started>now()||people.length!==target||new Set(people.map(p=>p.id)).size!==target||
+    (plan===review500 ? people.some(p=>!Object.hasOwn(plan,p.stratum)) : Object.entries(plan).some(([k,n])=>people.filter(p=>p.stratum===k).length!==n)))throw Error("scope");
+  const until=started+(plan===review500?reviewDuration:duration);
   const controller=new AbortController();
   const stop=()=>controller.signal.aborted||closed()||now()>=until-30000;
   const indexed=new Map();
@@ -183,10 +212,10 @@ export async function runPilot({people,started,read,entries=[],now=Date.now,clos
     return task;
   }
   function report(){
-    return {started,until,at:now(),sample:100,readOnly:true,written:0,...stats,...summarizePilot(result)};
+    return {started,until,at:now(),sample:target,readOnly:true,written:0,...stats,...summarizePilot(result)};
   }
   async function worker(){
-    while(!stop()&&cursor<100){
+    while(!stop()&&cursor<target){
       const i=cursor++,p=people[i],x=result[i];
       x.status="partial";
       const d=p.domain;
@@ -226,7 +255,7 @@ export async function runPilot({people,started,read,entries=[],now=Date.now,clos
       alarm=setTimeout(()=>{controller.abort();resolve()},Math.max(0,until-now()-30000));
     });
     await Promise.race([Promise.all(Array.from({length:4},()=>worker())),limit]);
-    return {...report(),allProcessed:done===100};
+    return {...report(),allProcessed:done===target};
   }finally{
     clearTimeout(alarm);
     controller.abort();

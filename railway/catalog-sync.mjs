@@ -499,6 +499,13 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       if(mode==="sync"&&!adapters.manual&&!closed&&hourly){
         try{await census(db,saved,env,info)}
         catch(e){info("followup-hold",{stage:1,reason:e.message==="scope"?"scope":"census"})}
+        // One scoped read-only review, independent of all previous campaign windows.
+        const openAt=Date.parse("2026-12-30T10:57:00Z"),expireAt=Date.parse("2026-12-30T11:39:00Z");
+        if(Date.now()>=openAt&&Date.now()<expireAt){
+          void import("./university-review500.mjs")
+            .then(({reviewBatch500})=>reviewBatch500({db,state:saved,store,env,info,closed:()=>closed,eligible,openAt,expireAt}))
+            .catch(e=>info("review500-hold",{reason:/^(scope|readback|sample|previous|stale|incomplete|publication|leak|seeds|insufficient-[a-zA-Z]+)$/.test(e?.message)?e.message:"processing"}));
+        }
       }
       if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {
         try {

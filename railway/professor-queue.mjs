@@ -3,7 +3,8 @@ import { testSubject } from "./sync-checks.mjs";
 import { randomUUID } from "node:crypto";
 import { keywordLimit } from "./professor-keywords.mjs";
 import { compact } from "./professor-ai.mjs";
-import { change, directory, snapshot, requireValue as check } from "./professor-store.mjs";
+import { formalList } from "./professor-publication.mjs";
+import { change, snapshot, requireValue as check } from "./professor-store.mjs";
 import { emailOf, rank, shared, web } from "./professor-records.mjs";
 import { readProfiles, sortCatalog } from "./professor-pages.mjs";
 
@@ -46,12 +47,12 @@ async function selected(db, service, requested) {
   return {state, ids};
 }
 
-function sorted(state, store, catalog) {
+function sorted(state, store, catalog, formal=false) {
   if (catalog) sortCatalog(state);
-  return directory(state,store);
+  return formalList(state,store,formal);
 }
 
-export async function queueRequest({db, store, scan, page, actorId, input, get, service}) {
+export async function queueRequest({db, store, scan, page, formal=false, actorId, input, get, service}) {
   const {action} = input;
   const reading = action === "queue-count" || action === "queue";
   check(get === (reading || action === "queue-find"), "请求方式无效", 405);
@@ -89,7 +90,7 @@ export async function queueRequest({db, store, scan, page, actorId, input, get, 
   const saved = state.choices.get(service.id) || {student:service.student, ids:[], words:""};
   check(saved.student === service.student, "学生信息有变，请刷新核对",409);
   const ids = new Set(saved.ids);
-  const list = cached || sorted(state,store,scan.catalog);
+  const list = cached || sorted(state,store,scan.catalog,formal && (bySelection || action==="queue-find"));
   if (action === "queue-find") {
     const q = compact(schoolLabel(input.q)).slice(0,100);
     const profiles = q ? list.map(x=>x.profile).filter(p =>

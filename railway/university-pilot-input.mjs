@@ -7,7 +7,7 @@ import {reader,publicURL} from "./university-http.mjs";
 import {directories} from "./university-public-index.mjs";
 import {duration,sample,runPilot} from "./university-pilot.mjs";
 
-export function selectPilot(ids,manual,index,sources,verified){
+export function selectPilot(ids,manual,index,sources,verified,planSize=undefined){
   if(ids.size!==manual.length+verified.size)throw Error("incomplete");
   const unverified=new Map(),mails=new Map(),refs=new Map(),links=new Map();
   for(const id of verified)if(!ids.has(id))throw Error("scope");
@@ -46,7 +46,7 @@ export function selectPilot(ids,manual,index,sources,verified){
     const homeUnique=!!home&&refs.get(home)===p.id;
     rows.push({...routed,...unverified.get(p.id),home,mailUnique,homeUnique});
   }
-  return sample(rows);
+  return sample(rows,planSize);
 }
 
 // Caller must supply a successful final proof receipt and a current read-only snapshot.

@@ -1,7 +1,8 @@
 import { schoolLabel, schoolTerms, university } from "../lib/profile/universities.mjs";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { compact } from "./professor-ai.mjs";
-import { affected, changedPeople, directory, requireValue as check } from "./professor-store.mjs";
+import { formalList } from "./professor-publication.mjs";
+import { affected, changedPeople, requireValue as check } from "./professor-store.mjs";
 
 const pageSize = 40;
 const revision = "SELECT max(seq) AS seq FROM professor_events";
@@ -95,7 +96,7 @@ const today = () => new Date().toISOString().slice(0,10);
 
 // The catalog has historical and manual sources. Their list summaries are
 // independent of the viewer. Never cache source rows or student mail evidence.
-export function catalogPages(db, store) {
+export function catalogPages(db, store, formal=false) {
   let cache, building, closed = false, timer;
   async function changed(seq, end) {
     if (end === seq) return [];
@@ -137,7 +138,7 @@ export function catalogPages(db, store) {
       const live = new Set();
       for (const s of state.sources.values()) if (!s.historical) live.add(s.professor);
       for (const id of chunk) keys.delete(id);
-      for (const {profile:p} of directory(state,store)) {
+      for (const {profile:p} of formalList(state,store,formal)) {
         keys.set(p.id,{school:schoolLabel(p.schoolDisplay || p.school,p.email),original:p.school,proof:p.schoolProof,status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
       }
       await yieldTurn();
@@ -147,7 +148,7 @@ export function catalogPages(db, store) {
     if (!cache) void reportCoverage(db, keys).catch(() => console.warn("school-coverage unavailable"));
     const ms = Date.now()-started;
     if (!updates || ms>=500) console.info("professor-catalog search-index",JSON.stringify({
-      profiles:keys.size, refreshed:ids.length, full:!updates, ms
+      pool:formal==="pending"?"pending":formal?"official":"all", profiles:keys.size, refreshed:ids.length, full:!updates, ms
     }));
     return cache = {keys, ordered, schools, seq, day};
   }
@@ -168,7 +169,7 @@ export function catalogPages(db, store) {
     const q = compact(university(input.q)?.label || input.q), school = schoolLabel(input.school), status = input.status || "";
     const start = pageStart(input);
     let ids, total, count;
-    if (!q && !school && !status) {
+    if (!formal && !q && !school && !status) {
       // The first page must be available even before the index is warm.
       const active = ` FROM professor_people WHERE data NOT LIKE '%"merged":%'`;
       const [size, rows] = await db.batch([
@@ -192,7 +193,7 @@ export function catalogPages(db, store) {
       if (people.every(Boolean)) return {people,total,count,seq};
     }
     const state = sortCatalog(await readProfiles(db,ids));
-    const profiles = new Map(directory(state,store).map(({profile:p})=>[p.id,p]));
+    const profiles = new Map(formalList(state,store,formal).map(({profile:p})=>[p.id,p]));
     const people = ids.map(id=>profiles.get(id)).filter(Boolean);
     return {people, total, count, seq:state.seq ?? ((await db.prepare(revision).first()).seq || 0)};
   }

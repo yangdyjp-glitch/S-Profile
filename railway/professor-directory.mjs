@@ -1,3 +1,4 @@
+import { formalList } from "./professor-publication.mjs";
 import { compact, model } from "./professor-ai.mjs";
 import { keywordLimit, keywordsOf } from "./professor-keywords.mjs";
 import { mailCredential } from "./professor-credential.mjs";
@@ -6,7 +7,6 @@ import { queueRequest } from "./professor-queue.mjs";
 import { catalogPages, legacyPage, readProfiles, sortCatalog } from "./professor-pages.mjs";
 import {
   change,
-  directory,
   merge,
   requireValue as check,
   rollback,
@@ -72,7 +72,9 @@ export async function extractResearch(text, name, school, key, http = fetch) {
 
 export function createDirectory(db, store, scope, env = process.env, adapters = {}) {
   const scan = (adapters.scanner || catalogScanner)(db, store, env, adapters);
-  const page = catalogPages(db,store);
+  const formal=!!scan.catalog && !adapters.manual;
+  const page = catalogPages(db,store,formal);
+  const waitingPage = catalogPages(db,store,"pending");
   if (scan.catalog && scan.hourly && !adapters.manual) page.start(scan.baseline);
   const recommend = env.PROFESSOR_RECOMMEND === "1",
     ai = env.PROFESSOR_RESEARCH_AI === "1";
@@ -81,6 +83,11 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
     const action = input.action || "list",
       actorId = actor.id;
     const admin = () => check(manager, "需要系统管理员权限", 403);
+    const pending = input.pool==="pending";
+    if (pending) {
+      admin();
+      check(formal && get && ["list","detail"].includes(action),"待核实池仅支持只读查看",403);
+    }
     if (["queue-count","queue","queue-find","queue-add","queue-remove"].includes(action)) {
       const student = input.student, id = input.service;
       check(typeof student === "string" && student && typeof id === "string" && id, "请选择申请服务");
@@ -88,7 +95,7 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
         : (await scope(actor,student)).list.find(s => s.id === id);
       if (get && action === "queue-count" && !service) return {allowed:false};
       check(service?.student === student && service.id === id && service.serviceType !== "teaching", "无权操作这份申请服务", 403);
-      const result = await queueRequest({db, store, scan, page, actorId, input, get, service});
+      const result = await queueRequest({db, store, scan, page, formal, actorId, input, get, service});
       if (action === "queue-count" && manager && recommend) result.recommend = true;
       return result;
     }
@@ -143,11 +150,11 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
       check(false,"申请校信息库正在核对，暂不可操作",409);
     }
     if (scan.catalog && get && action === "list" && (input.page != null || input.schools === "1"))
-      return {manager, catalog:true, ai:manager && ai, recommend:manager && recommend, ...await page(input)};
+      return {manager, catalog:true, ai:manager && ai, recommend:manager && recommend, ...await (pending ? waitingPage : page)(input)};
     if (get && action === "detail") check(typeof input.id==="string" && input.id, "请选择教授档案");
     const state = scan.catalog && get && action === "detail" ? await readProfiles(db,[input.id]) : await snapshot(db);
     if (scan.catalog) sortCatalog(state);
-    const list = directory(state, store);
+    const list = formalList(state, store, pending ? "pending" : formal);
     const item = list.find((p) => p.profile.id === input.id);
     if (get && action === "list")
       return { manager, catalog: !!scan.catalog, ai: manager && ai, recommend: manager && recommend, seq: state.seq, ...legacyPage(list.map((p) => p.profile),input) };
@@ -247,7 +254,10 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
     check(item, "档案不存在", 404);
     const id = item.profile.id;
     await change(db, state, { actor: actorId, action, reason }, (s) => {
-      if (action === "merge") return merge(s, id, input.from);
+      if (action === "merge") {
+        check(!formal || list.some(p=>p.profile.id===input.from),"只能合并正式库中的档案",403);
+        return merge(s, id, input.from);
+      }
       if (action === "split") return split(s, id, input.source);
       if (action === "promise") {
         const src = s.sources.get(input.source);
@@ -297,5 +307,5 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
     });
     return { ok: true };
   }
-  return { handle, scan, close: () => { page.close(); scan.close(); } };
+  return { handle, scan, close: () => { page.close(); waitingPage.close(); scan.close(); } };
 }
