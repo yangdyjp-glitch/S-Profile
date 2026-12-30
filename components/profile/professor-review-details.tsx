@@ -2,6 +2,7 @@
 import {useState,useEffect} from "react";
 import {getDirectory} from "./professor-recommend";
 type Row={number:number;name:string;school:string;faculty?:string;mail?:string;home?:string;lab?:string;
+ previousGrade?:string;previousScore?:number;legacyGrade?:string;legacyScore?:number;titleNote?:string;titleEffect?:boolean;
  grade:string;best:number;reason:string;flags:string[];read:number;points:number[];bestURL?:string;
  major?:string;majorURL?:string;field?:string;labName?:string;labURL?:string;attempts:{url:string;state:string}[]};
 type Result={report?:{detailRows:number;sample:number;final:boolean;pages:number;at:number};total:number;rows:Row[]};
@@ -13,23 +14,29 @@ function Source({href,label}:{href?:string;label:string}){
   return href?.startsWith("https://")?<a href={href} target="_blank" rel="noreferrer noopener" className="pf-link">{label} ↗ </a>:null;
 }
 export function ReviewDetails(){
+  const [run,setRun]=useState("current"),[delta,setDelta]=useState("");
   const [data,setData]=useState<Result>(),[q,query]=useState(""),[grade,filter]=useState(""),[page,turn]=useState(0);
   const [error,setError]=useState(false),[version,bump]=useState(0);
   useEffect(()=>{
     const controller=new AbortController();
     setError(false);setData(undefined);
     const timer=setTimeout(()=>{
-      getDirectory<Result>("check500",{q,grade,page:String(page)},controller.signal).then(r=>{
+      getDirectory<Result>("check500",{q,grade,page:String(page),run,delta},controller.signal).then(r=>{
         if(!controller.signal.aborted)setData(r);
       }).catch(()=>{if(!controller.signal.aborted)setError(true)});
     },q?250:0);
     return ()=>{clearTimeout(timer);controller.abort()};
-  },[page,q,grade,version]);
+  },[page,q,grade,version,run,delta]);
   const info=data?.report;
   return <>
     <h3>500 人核查明细</h3>
     <small>仅管理员可见 · 只读评分，未写入教授档案。分项取同一条最高分证据，总分上限 100 分。</small>
     <div className="pf-bar">
+      <select aria-label="核查轮次" value={run} onChange={e=>{setRun(e.target.value);setDelta("");turn(0)}}>
+        <option value="current">本轮 · 职称仅备注</option>
+        <option value="previous">上轮 · 原始明细</option>
+      </select>
+      {run==="current"&&<label><input type="checkbox" checked={delta==="title"} onChange={e=>{setDelta(e.target.checked?"title":"");turn(0)}}/> 仅看职称规则影响评级的样本</label>}
       <input aria-label="检索核查明细" placeholder="姓名、学校、研究科或邮箱" value={q}
         onChange={e=>{query(e.target.value);turn(0)}}/>
       <select aria-label="按评级筛选" value={grade} onChange={e=>{filter(e.target.value);turn(0)}}>
@@ -45,8 +52,11 @@ export function ReviewDetails(){
           <td>#{r.number}　{r.name}<small>{r.mail||"无独立邮箱"}</small></td>
           <td>{r.school}<small>{r.faculty||"研究科待补"}</small></td>
           <td><b>{r.grade} · {r.best} 分</b>
+            {r.previousGrade&&<small>上轮 {r.previousGrade} · {r.previousScore} 分</small>}
+            {r.legacyGrade&&<small>本次证据按原职称规则 {r.legacyGrade} · {r.legacyScore} 分</small>}
             <small>{["姓名","大学","邮箱","研究科","主页","名录互证"].map((s,i)=>s+" "+r.points[i]).join(" / ")}</small></td>
           <td>{labels[r.reason]||r.reason}<small>{r.flags.filter(f=>f!==r.reason).map(f=>labels[f]||f).join(" · ")}</small>
+            {r.titleNote&&<small>{r.titleNote==="varies"?"职称表述不一":"未见明确职称"}，仅备注</small>}
             {r.major&&<small><Source href={r.majorURL} label={"专攻建议 "+r.major}/></small>}
             {r.field&&<small><Source href={r.labURL} label={r.labName+" · "+r.field}/></small>}
           </td>

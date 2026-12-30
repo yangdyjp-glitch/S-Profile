@@ -500,17 +500,13 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       if(mode==="sync"&&!adapters.manual&&!closed&&hourly){
         try{await census(db,saved,env,info)}
         catch(e){info("followup-hold",{stage:1,reason:e.message==="scope"?"scope":"census"})}
-        if(Date.now()>=Date.parse("2026-12-30T15:27:00Z")&&Date.now()<Date.parse("2026-12-30T16:00:00Z")){
-          void import("./university-sample-audit.mjs").then(({auditSample})=>auditSample(env,info,()=>closed))
-            .catch(e=>info("sample-audit-hold",{reason:e.message==="scope"?"scope":"processing"}));
-        }
-        // One scoped read-only review, independent of all previous campaign windows.
-        const openAt=Date.parse("2026-12-30T11:46:00Z"),expireAt=Date.parse("2026-12-30T12:32:00Z");
+        // Only the paired review can start here. Old sample and pilot triggers are retired.
+        const openAt=Date.parse("2026-12-30T15:56:00Z"),expireAt=Date.parse("2026-12-30T16:40:00Z");
         if(!reviewAttempted&&Date.now()>=openAt&&Date.now()<expireAt+7200000){
           reviewAttempted=true;
           void import("./university-review500.mjs")
             .then(({reviewBatch500})=>reviewBatch500({db,state:saved,store,env,info,closed:()=>closed,eligible,openAt,expireAt}))
-            .catch(e=>info("check500-hold",{reason:/^(scope|journal|shutdown|lease|checkpoint|readback|sample|previous|stale|incomplete|publication|leak|seeds|insufficient-[a-zA-Z]+)$/.test(e?.message)?e.message:"processing"}));
+            .catch(e=>info("compare500-hold",{reason:/^(scope|baseline|journal|shutdown|lease|checkpoint|readback|sample|previous|stale|incomplete|publication|leak|seeds|insufficient-[a-zA-Z]+)$/.test(e?.message)?e.message:"processing"}));
         }
       }
       if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {

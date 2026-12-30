@@ -6,25 +6,26 @@ import {publicURL,mapProfile} from "./university-http.mjs";
 import {discover,supplement,enrichment} from "./university-review-links.mjs";
 import {extract,classify,summarizePilot,reviewDuration} from "./university-pilot.mjs";
 
-const file=".faculty-check-v2-20261230.json";
+const baselineFile=".faculty-check-v2-20261230.json";
+const file=".faculty-check-v3-20261231.json";
 export async function saveDetails(dir,snapshot){
   const path=join(dir,file),data=JSON.stringify(snapshot);
   await writeFile(path+".tmp",data,{mode:0o600});
   await rename(path+".tmp",path);
   if(await readFile(path,"utf8")!==data)throw Error("journal");
 }
-export async function readDetails(dir){
-  try{return JSON.parse(await readFile(join(dir,file),"utf8"))}
+export async function readDetails(dir,previous=false){
+  try{return JSON.parse(await readFile(join(dir,previous?baselineFile:file),"utf8"))}
   catch(e){if(e.code==="ENOENT")return null;throw Error("journal")}
 }
 export async function reviewPage(env,input){
   const root=env.RAILWAY_VOLUME_MOUNT_PATH;
   if(!root)return {total:0,rows:[]};
   let snapshot;
-  try{snapshot=JSON.parse(await readFile(join(root,"s-profile",file),"utf8"))}
+  try{snapshot=JSON.parse(await readFile(join(root,"s-profile",input.run==="previous"?baselineFile:file),"utf8"))}
   catch(e){if(e.code==="ENOENT")return {total:0,rows:[]};throw Error("journal")}
   const term=nkey(String(input.q||"").slice(0,100));
-  const rows=snapshot.rows.filter(r=>(!input.grade||r.grade===input.grade)&&
+  const rows=snapshot.rows.filter(r=>(input.delta!=="title"||r.titleEffect)&&(!input.grade||r.grade===input.grade)&&
     (!term||[r.name,r.school,r.faculty,r.mail].some(s=>nkey(s||"").includes(term))));
   rows.sort((a,b)=>b.best-a.best||a.number-b.number);
   const start=Math.max(0,Math.min(500,Math.trunc(+input.page||0)*20));
@@ -73,9 +74,37 @@ export async function checkDetails({people,started,read,entries,closed,save,prog
     if(cache.size>36)cache.delete(cache.keys().next().value);
     return work;
   }
+  function comparison(){
+    const delta={paired:0,up:0,down:0,same:0,byTitle:0,titleUp:0,titleDown:0,
+      titleMissing:0,titleVaries:0,mailMatched:0,departmentMatched:0,byTitleGrades:{},previousGrades:{}};
+    const grades="SABCD";
+    for(const r of rows){
+      if(r.titleNote==="absent")delta.titleMissing++;
+      if(r.titleNote==="varies")delta.titleVaries++;
+      if(r.points[2])delta.mailMatched++;
+      if(r.points[3])delta.departmentMatched++;
+      if(!r.previousGrade)continue;
+      delta.paired++;
+      const move=grades.indexOf(r.previousGrade)-grades.indexOf(r.grade);
+      delta[move>0?"up":move<0?"down":"same"]++;
+      const titleMove=grades.indexOf(r.legacyGrade)-grades.indexOf(r.grade);
+      if(titleMove){
+        delta.byTitle++;
+        delta[titleMove>0?"titleUp":"titleDown"]++;
+        const k=r.legacyGrade+"_"+r.grade;
+        delta.byTitleGrades[k]=(delta.byTitleGrades[k]||0)+1;
+      }
+      const key=r.previousGrade+"_"+r.grade;
+      delta.previousGrades[key]=(delta.previousGrades[key]||0)+1;
+    }
+    return delta;
+  }
   function snapshot(final){
     const report={started,until,at:now(),sample:500,readOnly:true,written:0,...stats,...summarizePilot(result),
-      detailRows:rows.length,allProcessed:rows.length===500,final,
+      comparison:comparison(),detailRows:rows.length,allProcessed:rows.length===500,final,
+      mapAttempted:rows.filter(r=>r.attempts.some(a=>mapProfile(a.url))).length,
+      mapRestricted:rows.filter(r=>r.attempts.some(a=>mapProfile(a.url)&&a.state==="denied")).length,
+      mapMatched:rows.filter(r=>r.attempts.some(a=>a.state==="supplement")).length,
       majors:rows.filter(r=>r.major).length,fields:rows.filter(r=>r.field).length};
     if((report.counts.done||0)!==rows.length)throw Error("journal");
     const s={report,rows:rows.slice()};
@@ -99,6 +128,9 @@ export async function checkDetails({people,started,read,entries,closed,save,prog
           if(first)queue.unshift(url);else queue.push(url);
         }
       };
+      // Use an exact, single-owner public profile URL as a supplement only.
+      const hint=p.unique&&!p.inferred&&p.faculty?mapProfile(p.mapHint):"";
+      if(hint){maps.add(hint);queue.splice(Math.min(2,queue.length),0,hint)}
       let parseError=false;
       while(!stop()&&queue.length&&seen.size<18){
         const u=queue.shift();if(seen.has(u))continue;seen.add(u);
@@ -136,6 +168,9 @@ export async function checkDetails({people,started,read,entries,closed,save,prog
       if(stop())return;
       const details={points:[0,0,0,0,0,0]};
       Object.assign(x,classify(p,hits,details));
+      const legacy=classify(p,hits,null,true);
+      Object.assign(details,{previousGrade:p.previousGrade,previousScore:p.previousScore,
+        legacyGrade:legacy.grade,legacyScore:legacy.best,titleEffect:x.grade!==legacy.grade});
       if(!x.hits&&p.unique&&!p.inferred){
         if(parseError)x.reason="parseError";
         else if(!x.read)x.reason=attempts.some(a=>a.state==="denied")?"restricted":attempts.length?"unreachable":"noLink";

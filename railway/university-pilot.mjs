@@ -11,7 +11,7 @@ export const duration=30*60*1000;
 export const review500=Object.freeze({candidate:130,profile:100,mail:100,sameName:85,difficult:85});
 export const reviewDuration=2*60*60*1000;
 const hash=id=>createHash("sha256").update("faculty-pilot-v3-100-v1:"+id).digest("hex");
-function group(p) {
+export function group(p) {
   if(!p.unique||p.reason==="sameName")return "sameName";
   if(p.reason==="insufficient")return "candidate";
   if(["changed","conflict","noAnchor","restricted","unreachable"].includes(p.reason)||
@@ -64,6 +64,7 @@ export function sample(rows,plan=quotas){
 const clear=s=>String(s||"").normalize("NFKC").replace(/\s+/gu," ").trim();
 const roles=/(?:特任|特命|客員|専任|特別|特定|招聘|卓越)?(?:准教授|助教|教授|講師)|\b(?:(?:associate|assistant|visiting|full|adjunct)\s+professor|professor|lecturer)\b/giu;
 const exclude=/退官|名誉|前任|歴代|元教授|退職|卒業生|訃報|過去の|兼任終了|追悼|(?:emeritus|former|retired|alumni|obituary|past members)\b|20(?:0\d|1\d|2[0-5])年度/i;
+const canonicalRole=s=>({professor:"教授",fullprofessor:"教授",associateprofessor:"准教授",lecturer:"講師"})[nkey(s)]||nkey(s);
 const nameKey=s=>nkey(clear(s).replace(roles,"").replace(/(?:先生|博士)$|^Dr\.\s*/giu,"").replace(/[（）(][ァ-ヶーA-Za-z .-]+[）)]$/u,"").replace(/^[・■●:：]|[,、:：]$/g,""));
 const emailText=s=>clear(s).toLowerCase().replace(/\s*(?:\[at\]|\(at\)|【at】|\[アットマーク\]|\(アットマーク\)|@)\s*/gi,"@").replace(/\s*(?:\[dot\]|\(dot\)|【dot】)\s*/gi,".");
 const cleanLink=(s,p,base)=>publicURL(s,p.domain,base);
@@ -96,7 +97,7 @@ export function extract(p,page){
   function capture(s,kind,ref){
     const str=clear(s);
     if(!str||str.length>850||exclude.test(str))return;
-    const titles=unique((str.match(roles)||[]).map(nkey));
+    const titles=unique((str.match(roles)||[]).map(canonicalRole));
     const mails=unique(emailText(str).match(/[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}/g)||[]);
     const exactMail=!!p.mail&&mails.length===1&&mails[0]===p.mail&&campus(p.mail)===p.domain;
     const faculty=nkey(p.faculty).replace(/^大学院/,"");
@@ -114,7 +115,7 @@ export function extract(p,page){
       const current=block.slice(0,stop<0?undefined:stop);
       capture(current.join(" "),"profile",page.url);
       const hit=evidence.at(-1);
-      if(hit?.role&&!hit.ambiguous&&!hit.mailConflict&&p.unique&&p.faculty&&!p.inferred){
+      if(hit&&!hit.mailConflict&&p.unique&&p.faculty&&!p.inferred){
         const affiliation=profileAffiliation(current,{...p,school:p.rawSchool||p.school});
         if(affiliation)hit.affiliationCandidate=affiliation;
       }
@@ -134,14 +135,21 @@ export function extract(p,page){
 
 const weights=Object.freeze({name:20,university:20,email:40,department:10,home:10,directory:10});
 // Scores route cases to a reviewer. Even a high score never authorizes a write.
-export function classify(p,hits,detail=null){
+// The legacy switch is used solely for paired comparisons on identical page hits.
+export function classify(p,hits,detail=null,legacy=false){
   let best=0,hasPair=false,coreProfile=false;
   const university=!!p.domain&&!p.inferred;
   const distinct=unique(hits.map(x=>x.role));
-  const conflict=hits.some(x=>x.mailConflict||x.ambiguous)||distinct.length>1;
-  const strongMail=hits.some(x=>x.exactMail&&x.role)&&p.mailUnique===true;
+  const titleDifference=hits.some(x=>x.ambiguous)||distinct.length>1;
+  const conflict=hits.some(x=>x.mailConflict)||(legacy&&titleDifference);
+  if(detail){
+    detail.conflictTypes=[];
+    if(hits.some(x=>x.mailConflict))detail.conflictTypes.push("mail");
+    if(hits.length)detail.titleNote=titleDifference?"varies":!distinct.length?"absent":"";
+  }
+  const strongMail=hits.some(x=>x.exactMail&&(!legacy||x.role))&&p.mailUnique===true;
   for(const h of hits){
-    const pair=h.kind==="profile"&&h.role&&hits.some(d=>d.kind==="directory"&&d.ref===h.url&&d.url!==h.url&&d.role===h.role);
+    const pair=h.kind==="profile"&&(!legacy||h.role)&&hits.some(d=>d.kind==="directory"&&d.ref===h.url&&d.url!==h.url&&(!legacy||d.role===h.role));
     const tied=h.kind==="profile"&&p.home===h.url&&p.homeUnique===true;
     hasPair||=!!pair;
     // extract only creates hits on an exact name match. Score each person's fragment separately.
@@ -149,7 +157,7 @@ export function classify(p,hits,detail=null){
     const core=weights.name+(university?weights.university:0)+(email?weights.email:0)+(h.department?weights.department:0);
     const score=core+(tied?weights.home:0)+(pair?weights.directory:0);
     // Bonus evidence cannot replace a core match or join fragments from different pages.
-    if(h.kind==="profile"&&h.role&&university&&email&&h.department)coreProfile=true;
+    if(h.kind==="profile"&&(!legacy||h.role)&&university&&email&&h.department)coreProfile=true;
     if(detail&&score>best && best<100){
       detail.points=[weights.name,university?weights.university:0,email?weights.email:0,h.department?weights.department:0,tied?weights.home:0,pair?weights.directory:0];
       detail.bestURL=h.url;
@@ -160,13 +168,13 @@ export function classify(p,hits,detail=null){
   if(conflict)flags.push("conflict");
   if(!p.unique)flags.push("sameName");
   if(!p.domain||p.inferred)flags.push("noSchool");
-  if(!distinct.length)flags.push("roleMissing");
+  if(legacy&&!distinct.length)flags.push("roleMissing");
   if(!strongMail)flags.push("mailUnproven");
   if(!hits.length)flags.push("noHit");
-  const eligible=university&&p.unique&&distinct.length===1&&!conflict;
+  const eligible=university&&p.unique&&(!legacy||distinct.length===1)&&!conflict;
   const strong=best>=90&&eligible&&coreProfile;
   const grade=strong?"S":best>=75&&eligible?"A":best>=55?"B":best>=30?"C":"D";
-  const reason=conflict?"conflict":!p.unique?"sameName":!p.domain||p.inferred?"noSchool":!hits.length?"noHit":!distinct.length?"roleMissing":strong?"strong":grade==="A"?"review":hasPair?"linkedEvidence":!strongMail?"mailUnproven":"partial";
+  const reason=conflict?"conflict":!p.unique?"sameName":!p.domain||p.inferred?"noSchool":!hits.length?"noHit":legacy&&!distinct.length?"roleMissing":strong?"strong":grade==="A"?"review":hasPair?"linkedEvidence":!strongMail?"mailUnproven":"partial";
   return {grade,best,reason,flags};
 }
 

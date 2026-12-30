@@ -13,7 +13,7 @@ function documentOf(page){
   for(const node of doc.querySelectorAll("script,style,noscript,nav,footer,template,iframe,[hidden],svg"))node.remove();
   return doc;
 }
-// Only follow a researchmap profile linked by this person's own university page.
+// Supplemental links may be uniquely bound in the source or on a university profile.
 // It supplies department suggestions and never enters the identity score.
 export function supplement(p,page){
   if(!p.unique||p.inferred||!p.faculty||!mapProfile(page.url))return null;
@@ -30,7 +30,19 @@ export function discover(p,page,evidence){
   if(!publicURL(page.url,p.domain)||/\/(?:news|old|archives?|past|alumni|former|events?|20\d\d)(?:[./_-]|$)/i.test(page.url))return out;
   const doc=documentOf(page),title=clean(doc.querySelector("title")?.text);
   if(bad.test(title))return out;
-  const profile=p.unique&&!p.inferred&&evidence.some(h=>h.kind==="profile"&&h.role&&!h.ambiguous&&!h.mailConflict);
+  const profile=p.unique&&!p.inferred&&evidence.some(h=>h.kind==="profile"&&!h.mailConflict);
+  // A link must share the exact person's directory row, never a neighboring row.
+  if(p.unique&&!p.inferred&&p.faculty){
+    for(const row of doc.querySelectorAll("tr,.staff-item,.member-item,.researcher,.person").slice(0,1500)){
+      if(row.text.length>550||bad.test(row.text)||row.querySelectorAll(".name,.name-gng").length>1)continue;
+      if(!row.querySelectorAll("td,th,.name,.name-gng,.researcher-name,a").some(n=>nameKey(n.text)===nkey(p.name)))continue;
+      if(!nkey(row.text).includes(nkey(p.faculty).replace(/^大学院/,"")))continue;
+      for(const el of row.querySelectorAll("a[href]")){
+        const url=mapProfile(el.getAttribute("href"));
+        if(url)out.maps.push(url);
+      }
+    }
+  }
   const links=doc.querySelectorAll("a[href]").slice(0,2400);
   for(const a of links){
     const label=clean(a.text),raw=a.getAttribute("href");
@@ -53,7 +65,8 @@ export function discover(p,page,evidence){
 }
 export function enrichment(p,hits,extra,flags){
   if(!p.unique||p.inferred||flags.includes("conflict"))return {};
-  const suggestions=hits.filter(h=>h.affiliationCandidate).map(h=>({major:h.affiliationCandidate.major,url:h.url})).concat(extra.majors);
+  const anchored=hits.some(h=>!h.mailConflict&&(h.department||h.exactMail));
+  const suggestions=hits.filter(h=>h.affiliationCandidate).map(h=>({major:h.affiliationCandidate.major,url:h.url})).concat(anchored?extra.majors:[]);
   const result={};
   if(!p.major&&unique(suggestions.map(x=>x.major)).length===1){
     result.major=suggestions[0].major;result.majorURL=suggestions[0].url;

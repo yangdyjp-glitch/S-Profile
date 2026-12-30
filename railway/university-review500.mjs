@@ -20,11 +20,9 @@ export async function reviewBatch500({db,state,env,info,closed,eligible,store,op
     !env.RAILWAY_VOLUME_MOUNT_PATH||!Number.isSafeInteger(openAt)||!Number.isSafeInteger(expireAt)||
     Date.now()<openAt||Date.now()>=expireAt+reviewDuration)return;
   const dir=join(env.RAILWAY_VOLUME_MOUNT_PATH,"s-profile");
-  const path=join(dir,".faculty-check-v2-20261230.once");
-  const previous=Number(await readFile(join(dir,".faculty-500-20261230.once"),"utf8"));
-  if(previous!==1798628411794||previous>=Date.now())throw Error("previous");
-  const original=Number(await readFile(join(dir,".faculty-proof-20261230-v1.done"),"utf8"));
-  if(!(original>0&&original<previous))throw Error("previous");
+  const path=join(dir,".faculty-check-v3-20261231.once");
+  const baseline=await readDetails(dir,true);
+  if(!baseline?.report?.final||baseline.report.started!==1798631626247||baseline.report.detailRows!==500)throw Error("baseline");
   let start;
   try{start=Number(await readFile(path,"utf8"))}
   catch(e){
@@ -51,7 +49,7 @@ export async function reviewBatch500({db,state,env,info,closed,eligible,store,op
   if(published.verified!==audit.verifiedInLibrary)throw Error("publication");
   info("formal-readback",{...published,keywords:audit.keywords,invalidSources:audit.invalidSources});
   const manual=(await groups(db,campaign+":manual-20261230:")).flat();
-  const people=selectPilot(ids,manual,cohort(state).index,state.sources.values(),proof.done,review500);
+  const people=selectPilot(ids,manual,cohort(state).index,state.sources.values(),proof.done,review500,baseline);
   if(people.length!==500||people.some(p=>state.people.get(p.id)?.academicReview?.url))throw Error("sample");
   const entries=[...new Set([...directories,...entryPages(env.PROFESSOR_TEN_HOUR_SEEDS)])];
   if(stop())return;
@@ -63,15 +61,15 @@ export async function reviewBatch500({db,state,env,info,closed,eligible,store,op
   await renew();
   const timer=setInterval(()=>void renew().catch(()=>{finished=true}),30000);
   const client=reader(stop,3000,true);
-  info(restored?"check500-resume":"check500-start",{started:start,until,sample:500,readOnly:true,
+  info(restored?"compare500-resume":"compare500-start",{started:start,until,sample:500,readOnly:true,pairedIDs:people.length,sourceStarted:baseline.report.started,roleRequired:false,
     restored:restored?.rows.length||0,groups:Object.fromEntries(Object.keys(review500).map(k=>[k,people.filter(p=>p.stratum===k).length]))});
   try{
     const report=await checkDetails({people,started:start,read:client.read,entries,closed:halted,restored,
       save:data=>{if(halted())throw Error("lease");return saveDetails(dir,data)},
-      progress:x=>info("check500-progress",x)});
+      progress:x=>info("compare500-progress",x)});
     clearInterval(timer);await heartbeat;
     await lease.finish();
-    info("check500-finish",report);
+    info("compare500-finish",report);
     return report;
   }finally{clearInterval(timer);finished=true}
 }
