@@ -9,6 +9,8 @@ import {
   emptyStudent,
   entryKinds,
   phases,
+  planStage,
+  schoolStages,
   tokyoDay,
 } from "./model";
 import type {
@@ -345,9 +347,9 @@ export async function business(
         s.id,
       ),
     );
-    if (plans.length && s.phase==="completed") fail("phase","结案时不能新增拟出愿");
+    if (plans.length && s.phase==="completed") fail("phase","结案时不能新增拟出愿或出愿中记录");
     for (const plan of plans)
-      sql.push(...record(db,"application_plans",null,plan,actor,"建立服务 · 新增拟出愿",st.id,s.id));
+      sql.push(...record(db,"application_plans",null,plan,actor,"建立服务 · 新增" + schoolStages[planStage(plan)],st.id,s.id));
     for (const a of apps)
       sql.push(
         ...record(
@@ -383,7 +385,7 @@ export async function business(
     }
     if ((section === "services" && child === "applications") || oldApp) {
       if (rollout && (await all<import("./model").ApplicationPlan>(db,"application_plans","WHERE service_id=?",[s.id])).some(p=>p.state==="active"))
-        throw new Problem(403,"该服务已有拟出愿，请由试用教务核对后登记");
+        throw new Problem(403,"该服务已有拟出愿或出愿中记录，请由试用教务核对后登记");
       if (oldApp) {
         if (oldApp.planId || oldApp.submittedOn || oldApp.withdrawnOn) throw new Problem(403,"该申请需从新版出愿入口更正");
         expect(oldApp, input.expectedVersion);

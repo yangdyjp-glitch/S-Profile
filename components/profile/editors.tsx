@@ -1,7 +1,7 @@
 "use client";
 import { schoolLabel } from "../../lib/profile/universities.mjs";
 import { managesAcademics } from "../../lib/profile/account-access.mjs";
-import { PlanEditor, PreparationFields } from "./school-plans";
+import { PlanEditor, PreparationFields, SchoolStagePicker } from "./school-plans";
 import { Fragment, useId } from "react";
 import { Plus } from "lucide-react";
 import { orderChannel, studentNameKey, type CrmOrder } from "../../lib/profile/crm-orders";
@@ -285,7 +285,7 @@ export function ServiceEditor({
   } } : school;
   const addingSchool = w.planAccess?.manager && !old && mode.v.phase !== "completed" && mode.v.addSchool;
   const canSubmit = mode.v.phase !== "paused" && b.v.status !== "未开始";
-  const newFormal = addingSchool && canSubmit && mode.v.submitted;
+  const newFormal = addingSchool && canSubmit && mode.v.schoolStage === "submitted";
   const newPlan = addingSchool && !newFormal;
   const editedField = progressChange ? "progress" : field;
   const keys = serviceFormKeys(b.v, editedField).filter(k => k !== "teacher" || canAssign);
@@ -335,7 +335,8 @@ export function ServiceEditor({
           const student = changed(undefined, st.v, studentFormKeys(user));
           const payload = { phase: mode.v.phase, reason: mode.v.reason, closure: cl.v,
             applications: needApp ? [app.v] : newFormal ? [changed(undefined, app.v, [...Object.keys(preparation), "submittedOn"])] : [],
-            ...(newPlan && { plans: [changed(undefined, app.v, Object.keys(preparation))] }) };
+            ...(newPlan && { plans: [{ ...changed(undefined, app.v, Object.keys(preparation)),
+              stage: mode.v.schoolStage === "processing" ? "processing" : "planned" }] }) };
           if (crm.active) {
             if (!crm.order || !crm.ready) throw new Error("请选择申请订单并核对学生档案");
             return write("crm-orders/" + encodeURIComponent(crm.order.order_no) + "/application-service", "POST", {
@@ -399,8 +400,8 @@ export function ServiceEditor({
                   {w.planAccess?.manager && mode.v.phase!=="completed" && <>
                     <Toggle b={mode} k="addSchool" title="同时新增学校" />
                     {addingSchool && <>
+                      <SchoolStagePicker b={mode} canSubmit={canSubmit} />
                       <PreparationFields b={app} formal={newFormal} />
-                      {canSubmit && <Toggle b={mode} k="submitted" title="已递交" />}
                     </>}
                   </>}
                   {needApp && (

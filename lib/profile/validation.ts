@@ -222,7 +222,7 @@ export function updateExceptions<T extends { missing?: string[] }>(
 }
 
 export function submittedDate(value: string) {
-  if (!day(value) || value > tokyoDay()) fail("submittedOn","请填写实际递交日，不能晚于东京今天");
+  if (!day(value) || value > tokyoDay()) fail("submittedOn","请填写出愿完成时间，不能晚于东京今天");
 }
 export function validatePreparation(row: typeof preparation, list: Catalog[], old?: Partial<typeof preparation>) {
   required(row, ["school","materials"]);

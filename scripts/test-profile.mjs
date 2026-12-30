@@ -919,8 +919,14 @@ async function run() {
       return book;
     }
     const output = await renderReport(exp);
-    const withPlans=await renderReport({...exp,plans:[{id:"PL-qa",serviceId:vid,state:"active",school:S.id,materials:"未开始"}]});
+    const withPlans=await renderReport({...exp,plans:[
+      {id:"PL-qa",serviceId:vid,state:"active",school:S.id,materials:"未开始"},
+      {id:"PL-qa2",serviceId:vid,state:"active",school:S.id,stage:"processing"},
+    ]});
     assert.equal(withPlans.getWorksheet("拟出愿").getCell("A2").text,"PL-qa");
+    assert.equal(withPlans.getWorksheet("拟出愿").getCell("S2").text, "拟出愿");
+    assert.equal(withPlans.getWorksheet("拟出愿").getCell("S3").text, "出愿中");
+    assert.equal(withPlans.getWorksheet("学校申请").getCell("P1").text, "出愿完成时间");
     assert.ok(!withPlans.getWorksheet("学校申请").getSheetValues().some(r=>r?.[1]==="PL-qa"));
     assert.equal(withPlans.getWorksheet("学校申请").getSheetValues().find(r=>r?.[1]===a1.id)[16],"日期未知");
     const courseSheet = output.getWorksheet("授课服务").getSheetValues(), lessonSheet = output.getWorksheet("授课总结").getSheetValues();

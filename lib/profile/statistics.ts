@@ -1,5 +1,5 @@
 import {
-  validFormal, preparing, type Application, catalogOptionLabel, currentClosure, phases, roles,
+  validFormal, preparing, schoolCounts, type Application, catalogOptionLabel, currentClosure, phases, roles,
   type Catalog, type Phase, type Service, type Student, type Workspace,
 } from "./model.ts";
 import { compareStudentNames } from "./student-list.ts";
@@ -12,7 +12,7 @@ const statusLabels = ["当期申请", "延期", "暂停中", "未开始", "状�
 export type StudentMatches = { student: Student; services: Service[] };
 export type Metric = { key: string; title: string; members: Map<string, StudentMatches> };
 type AxisItem = { id: string; name: string };
-type TargetGroup = { label: string; total: Metric; applying: Metric; submitted: Metric; formal:number; planned:number };
+type TargetGroup = { label: string; total: Metric; applying: Metric; submitted: Metric; formal:number; planned:number; processing:number };
 
 export function targetCombination(targets: string[]) {
   return [...new Set(targets.map((month) => month.trim()).filter(Boolean))].sort().join(" / ");
@@ -39,14 +39,13 @@ export function studentStatistics(
 ) {
   const students = new Map(data.students.map((s) => [s.id, s]));
   const catalogs = new Map(data.catalogs.map((c) => [c.id, c]));
-  const byService = new Map<string, Application[]>(), planCounts=new Map<string,number>();
+  const byService = new Map<string, Application[]>(), planCounts=schoolCounts(data.plans || [], []);
   for(const a of data.applications.filter(validFormal)){
     const rows=byService.get(a.serviceId)||[];
     rows.push(a); byService.set(a.serviceId,rows);
   }
-  for(const p of data.plans||[]) if(p.state==="active") planCounts.set(p.serviceId,(planCounts.get(p.serviceId)||0)+1);
   const months=new Map<string,number>();
-  let planned=0,formal=0;
+  let planned=0,processing=0,formal=0;
   const usedStaff = new Set<string>(), usedProjects = new Set<string>();
   const records = data.services.flatMap((service) => {
     if (service.serviceType === "teaching") return [];
@@ -101,8 +100,8 @@ export function studentStatistics(
     if (!target) {
       const label = key || "目标待补";
       target = {
-        label, formal:0, planned:0, total: metric(label + " · 目标学生", "target", key, "total"),
-        applying: metric(label + " · 当前出愿中", "target", key, "applying"),
+        label, formal:0, planned:0, processing:0, total: metric(label + " · 目标学生", "target", key, "total"),
+        applying: metric(label + " · 出愿中阶段人数", "target", key, "applying"),
         submitted: metric(label + " · 已正式递交", "target", key, "submitted"),
       };
       targets.set(key, target);
@@ -110,8 +109,13 @@ export function studentStatistics(
     add(target.total);
     if (service.phase === "applying") add(target.applying);
     const rows=byService.get(service.id)||[];
-    const count=preparing(service) ? planCounts.get(service.id)||0 : 0;
-    target.planned+=count; planned+=count;
+    const counts = preparing(service) && planCounts.get(service.id);
+    if (counts) {
+      target.planned += counts.planned;
+      planned += counts.planned;
+      target.processing += counts.processing;
+      processing += counts.processing;
+    }
     target.formal+=rows.length; formal+=rows.length;
     if (rows.length) { add(target.submitted); add(submitted); }
     for (const a of rows) {
@@ -128,5 +132,5 @@ export function studentStatistics(
     }
   }
   const orderedTargets = [...targets].sort(([a], [b]) => Number(!a) - Number(!b) || a.localeCompare(b));
-  return { planned, formal, submitted, months, byService, total, statuses, targets: orderedTargets.map(([, group]) => group), staff, projects, phaseColumns, metrics };
+  return { planned, processing, formal, submitted, months, byService, total, statuses, targets: orderedTargets.map(([, group]) => group), staff, projects, phaseColumns, metrics };
 }

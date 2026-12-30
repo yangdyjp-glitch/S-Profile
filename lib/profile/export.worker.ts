@@ -4,7 +4,7 @@ import { schoolLabel } from "./universities.mjs";
 import { filterColumns, isColumnFilter, latestEntries, missingFilterValue, serviceSortLabels, workbenchEntry, workbenchGroups, workbenchUpdatedAt } from "./list";
 import { performanceText } from "./performance";
 import {
-  validFormal, preparing, closureKinds,
+  validFormal, preparing, closureKinds, planStage, schoolStages,
   courseUnits,
   currentClosure,
   entryKinds,
@@ -488,7 +488,7 @@ function workbook(data: ExportData) {
         "内诺年月",
         "作废",
         "待补字段",
-        "递交日期","研究科","专攻","教授联系编号","教授","截止要求","材料状态","募集要项链接","备注","计划编号","撤回日期","撤回原因","作废原因","已核实内诺年月","正式计数",
+        "出愿完成时间","研究科","专攻","教授联系编号","教授","截止要求","材料状态","募集要项链接","备注","计划编号","撤回日期","撤回原因","作废原因","已核实内诺年月","正式计数",
       ],
       data.applications.map((a) => [
         a.id,
@@ -516,7 +516,7 @@ function workbook(data: ExportData) {
       data.plans.map(p=>{
         const service=services.get(p.serviceId)!;
         return [p.id,p.serviceId,studentName(service.studentId),cat(p.school),p.faculty,p.majorField,cat(p.project),p.program,p.intake,p.deadline,p.deadlineRule,p.materials,p.workMonth,p.guide,p.remarks,p.professorId,p.professor?.name,p.verifiedOffer,
-          {active:"准备中",cancelled:"已取消",converted:"已递交"}[p.state],p.state==="active" && preparing(service)?1:0,p.applicationId];
+          {active:schoolStages[planStage(p)],cancelled:"已取消",converted:"已出愿"}[p.state],p.state==="active" && preparing(service)?1:0,p.applicationId];
       }),2);
   }
   table("工作表索引", ["工作表", "资料", "首个数据列"], [...contents]);

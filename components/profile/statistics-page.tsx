@@ -166,16 +166,18 @@ export default function StatisticsPage({ route }: { route: string }) {
         <Section title="各目标时间的出愿情况">
           {report.targets.length ? (
             <div className="table-scroll"><table className="data-table stats-table stats-targets" aria-label="各目标时间的出愿情况">
-              <thead><tr><th scope="col">目标时间</th><th scope="col">目标学生</th><th scope="col">当前出愿中</th>{plans && <th scope="col">拟出愿条数</th>}<th scope="col">递交人数</th><th scope="col">正式条数</th></tr></thead>
+              <thead><tr><th scope="col">目标时间</th><th scope="col">目标学生</th><th scope="col">出愿中阶段人数</th>
+                {plans && <><th scope="col">拟出愿条数</th><th scope="col">出愿中条数</th></>}
+                <th scope="col">递交人数</th><th scope="col">已出愿条数</th></tr></thead>
               <tbody>{report.targets.map((row) => <tr key={row.total.key}><th scope="row">{row.label}</th>
-                <td>{count(row.total)}</td><td>{count(row.applying)}</td>{plans && <td>{row.planned}</td>}<td>{count(row.submitted)}</td><td>{row.formal}</td></tr>)}</tbody>
-              <tfoot><tr><th scope="row">跨组去重</th><td>{count(report.total)}</td><td>—</td>{plans && <td>{report.planned}</td>}
+                <td>{count(row.total)}</td><td>{count(row.applying)}</td>{plans && <><td>{row.planned}</td><td>{row.processing}</td></>}<td>{count(row.submitted)}</td><td>{row.formal}</td></tr>)}</tbody>
+              <tfoot><tr><th scope="row">跨组去重</th><td>{count(report.total)}</td><td>—</td>{plans && <><td>{report.planned}</td><td>{report.processing}</td></>}
                 <td>{count(report.submitted)}</td><td>{report.formal}</td></tr></tfoot>
             </table></div>
           ) : <Empty title="当前范围暂无服务" />}
           {plans && report.months.size>0 && <details className="plan-months"><summary>按实际递交月查看</summary>
               {[...report.months].sort(([a],[b])=>a.localeCompare(b)).map(([month,n])=><span key={month}>{month} · {n} 条</span>)}</details>}
-            <p className="stats-note">同一份服务的多个目标月份合为一组。已正式递交按有效学校申请统计，同一学生递交多校计一人。</p>
+            <p className="stats-note">「出愿中阶段人数」按服务阶段统计。{plans && "「出愿中条数」按正在办理的学校记录统计。"}同一学生递交多校计一人，实际撤回仍保留递交历史。</p>
         </Section>
         <Section title="老师负责人数" action={<StaffSwitch label="负责人数的老师类型" role={role} change={changeRole} />}>
           <div className="table-scroll"><table className="data-table stats-table stats-staff" aria-label={roles[role] + "负责人数"}>

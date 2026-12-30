@@ -74,6 +74,7 @@ try {
   });
   const { id: first } = await post(admin, "catalogs/school", { name: "甲大学" });
   await post(admin, "catalogs/school", { name: "乙大学" });
+  await post(admin, "catalogs/school", { name: "丙大学" });
   const errors = [];
   const page = await teacher.newPage();
   page.setDefaultTimeout(5000);
@@ -100,7 +101,7 @@ try {
     await container.waitFor({ state: "hidden" });
   };
   const read = async () => (await teacher.request.get("/api/workspace")).json();
-  const board = async (phase, planned, submitted) => {
+  const board = async (phase, planned, processing, submitted) => {
     await page.goto("/#services");
     const tab = page.locator(".phase-card." + phase);
     await tab.click();
@@ -112,11 +113,10 @@ try {
     assert.equal(await link.count(), 1);
     assert.equal(await page.locator('select[name="teacher"], select[name="manager"]').count(), 0);
     assert.equal(await button(page, "同步监控").count(), 0);
-    assert.equal(await link.innerText(), planned + "/" + submitted);
-    assert.equal(await link.getAttribute("title"), "出愿中 " + planned + " / 已出愿 " + submitted + " · 查看学校");
-    const colors = await link.locator("span").evaluateAll(nodes => nodes.map(n => getComputedStyle(n).color));
-    assert.equal(colors[0], planned ? "rgb(180, 83, 9)" : colors[1]);
-    assert.equal(colors[2], submitted ? "rgb(22, 115, 72)" : colors[1]);
+    assert.equal(await link.innerText(), [planned, processing, submitted].join("/"));
+    assert.equal(await link.getAttribute("title"), "拟出愿 " + planned + " / 出愿中 " + processing + " / 已出愿 " + submitted + " · 查看学校");
+    const colors = await link.locator("[data-stage]").evaluateAll(nodes => nodes.map(n => getComputedStyle(n).color));
+    assert.deepEqual(colors, ["rgb(189, 46, 54)", "rgb(22, 115, 72)", "rgb(23, 93, 176)"]);
     const major = page.locator(".services-table .major-text");
     assert.equal(await major.locator("..").getAttribute("title"), "计算机科学与技术及人工智能");
     assert.ok(await major.evaluate(n => n.scrollWidth > n.clientWidth && getComputedStyle(n).textOverflow === "ellipsis"));
@@ -143,8 +143,8 @@ try {
         aligned: cell.parentElement.cells.length === headers.length,
       };
     });
-    assert.equal(column.heading, "出愿进度");
-    assert.equal(await page.locator("th.school-count-col").getAttribute("title"), "出愿中 / 已出愿");
+    assert.equal(column.heading, "出愿状态");
+    assert.equal(await page.locator("th.school-count-col").getAttribute("title"), "拟出愿 / 出愿中 / 已出愿");
     if (phase === "progress") assert.equal(column.before, "潜在风险");
     assert.equal(column.after, "最新跟进");
     assert.ok(column.followUpWidth >= 100, "Keep the follow-up column readable");
@@ -156,6 +156,7 @@ try {
     assert.equal(await page.locator('.service-overview [title="请联系教务主管或管理员改派"]').count(), 2);
     assert.ok(page.url().endsWith("/#student/" + studentId + "/service/" + applicationId + "/school/list"));
     assert.equal(await list.locator("header .school-stage").first().innerText(), "拟出愿 " + planned);
+    assert.equal(await list.locator("header .school-stage").nth(1).innerText(), "出愿中 " + processing);
     assert.equal(await list.locator("header .school-stage").last().innerText(), "已出愿 " + submitted);
   };
   const switchStage = async (label) => {
@@ -188,9 +189,9 @@ try {
     await button(dialog, "关闭").click();
   };
   await creationPermissions(false);
-  await board("progress", 0, 0);
+  await board("progress", 0, 0, 0);
   await switchStage("出愿中");
-  await board("applying", 0, 0);
+  await board("applying", 0, 0, 0);
   await switchStage("进行中");
   await add("甲大学");
   await dialog.locator('[name="guide"]').fill(guide);
@@ -199,15 +200,29 @@ try {
   await save(dialog, "保存拟出愿");
   await list.getByLabel("甲大学出愿状态").waitFor();
   assert.equal((await read()).plans[0].school, first);
-  await board("progress", 1, 0);
+  await board("progress", 1, 0, 0);
+  const status = list.getByLabel("甲大学出愿状态");
+  const dateCell = list.locator('tr:has-text("甲大学") [data-label="出愿完成时间"]');
+  assert.equal(await dateCell.innerText(), "—");
+  await status.selectOption({ label: "出愿中" });
+  await list.getByText("出愿中 1", { exact: true }).waitFor();
+  await page.reload();
+  await board("progress", 0, 1, 0);
+  assert.equal(await status.inputValue(), "processing");
+  assert.equal((await read()).applications.length, 0);
+  assert.equal(await dateCell.innerText(), "—");
   assert.equal(await page.getByText(/截止提醒/).count(), 0);
   assert.equal((await read()).services[0].phase, "progress");
   assert.equal(await list.getByRole("link").getAttribute("href"), guide);
   await list.getByLabel("甲大学出愿状态").selectOption({ label: "已出愿" });
+  const completed = await inline.locator('[name="submittedOn"]').inputValue();
   assert.match(await inline.locator('[name="submittedOn"]').inputValue(), /^\d{4}-\d{2}-\d{2}$/);
   assert.equal(await inline.locator("input:visible, select:visible").count(), 1);
   await screenshot("simple-confirm");
   await save(inline, "确认已出愿");
+  assert.equal(await dateCell.innerText(), completed);
+  assert.equal(await list.locator('td[data-label="出愿状态"]').innerText(), "已出愿");
+  assert.deepEqual((await list.locator("thead th").allTextContents()).slice(4, 7), ["出愿状态", "出愿完成时间", "结果"]);
   await list.getByLabel("甲大学结果").selectOption({ label: "不合格" });
   await save(inline, "保存");
   assert.equal((await read()).applications[0].rejected, true);
@@ -221,13 +236,17 @@ try {
   await inline.locator('[name="guide"]').fill(guide + "#second");
   await save(inline, "保存");
   await list.getByLabel("打开乙大学募集要项").waitFor();
+  await add("丙大学");
+  await button(dialog, "出愿中").click();
+  await save(dialog, "保存出愿中");
+  await list.getByText("出愿中 1", { exact: true }).waitFor();
   await screenshot("simple-schools");
-  await board("progress", 1, 1);
+  await board("progress", 1, 1, 1);
   await screenshot("manual-stage-current", page.locator(".detail-summary"));
   await switchStage("出愿中");
   await page.reload();
   await button(page, "转为进行中").waitFor();
-  await board("applying", 1, 1);
+  await board("applying", 1, 1, 1);
   await button(list, "编辑乙大学").click();
   await inline.locator('[name="deadline"]').fill("2027-03-08");
   await save(inline, "保存");
@@ -235,18 +254,23 @@ try {
   await inline.locator('[name="guide"]').fill(guide + "#updated");
   await save(inline, "保存");
   await switchStage("进行中");
-  await board("progress", 1, 1);
+  await board("progress", 1, 1, 1);
   assert.equal(await list.getByLabel("打开甲大学募集要项").getAttribute("href"), guide + "#updated");
   await list.getByText("2027-03-08", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 850 });
   await screenshot("manual-stage-mobile");
+  assert.equal(await dateCell.innerText(), completed);
+  await list.getByLabel("丙大学出愿状态").selectOption({ label: "拟出愿" });
+  await list.getByText("拟出愿 2", { exact: true }).waitFor();
+  await button(list.locator('tr:has-text("丙大学")'), "取消计划").click();
+  await save(dialog, "取消计划");
   await switchStage("出愿中");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
   await button(list, "取消计划").click();
   await save(dialog, "取消计划");
   await list.getByText(/已取消和已撤回/).waitFor();
   await add("乙大学");
-  await dialog.getByLabel("已递交", { exact: true }).check();
+  await button(dialog, "已出愿").click();
   await save(dialog, "保存已出愿");
   await list.getByLabel("乙大学结果").waitFor();
   await list.getByLabel("甲大学结果").selectOption({ label: "合格" });
@@ -259,7 +283,7 @@ try {
   assert.equal(state.plans.filter((p) => p.state === "active").length, 0);
   assert.equal(state.services[0].phase, "applying");
   await switchStage("进行中");
-  await board("progress", 0, 2);
+  await board("progress", 0, 0, 2);
   assert.equal(await page.locator('select[name="teacher"]').count(), 0);
   await post(admin,"admin/users/"+member.id,{action:"academicSupervisor",enabled:true},{}, "PATCH");
   await page.goto("/#services");
@@ -269,7 +293,7 @@ try {
   await button(page, "打开导航").click();
   await button(page, "同步监控").click();
   await page.setViewportSize({ width: 1440, height: 950 });
-  await page.getByRole("heading", {name:"邮件与 Drive 同步监控"}).waitFor();
+  await page.getByRole("heading", {name:"异常监控 V2.0"}).waitFor();
   assert.equal(await button(page,"教授库扫描报告").count(),0);
   assert.equal(await button(page,"邮件准备看板").count(),0);
   assert.equal(await button(page,"管理后台").count(),0);
@@ -285,7 +309,7 @@ try {
   await creationPermissions(true);
   assert.deepEqual(errors, []);
   console.log(
-    "School UI passed: assigned teacher, manual stages, both school counts, edits, reload, mobile and admissions.",
+    "School UI passed: assigned teacher, manual stages, three school counts, completion date, edits, reload, mobile and admissions.",
   );
 } finally {
   await browser?.close();

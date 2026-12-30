@@ -4,7 +4,9 @@ import { Fragment, useEffect, useState } from "react";
 import {
   emptyApplication,
   labelOf,
+  planStage,
   preparation,
+  schoolStages,
   serviceIdentity,
   similarSchool, schoolChoices,
   tokyoDay,
@@ -43,7 +45,7 @@ type Mode =
 const titles = {
   add: "新增学校",
   outcome: "登记结果",
-  edit: "编辑拟出愿",
+  edit: "编辑出愿信息",
   confirm: "确认已出愿",
   direct: "补录已出愿",
   result: "编辑已出愿",
@@ -114,6 +116,18 @@ function ProfessorPicker({ s, b, snapshot }: { s: Service; b: Binder; snapshot?:
 }
 function ProjectField({ b, required = false }: { b: Binder; required?: boolean }) {
   return <CatalogField b={b} k="project" title="申请项目" kind="project" required={required} editable />;
+}
+export function SchoolStagePicker({ b, canSubmit }: { b: Binder; canSubmit: boolean }) {
+  const selected = b.v.schoolStage === "submitted" && !canSubmit ? "planned" : b.v.schoolStage || "planned";
+  return (
+    <div className="school-stage-picker" role="group" aria-label="出愿状态">
+      {Object.entries(schoolStages).map(([value, label]) => (
+        <button key={value} type="button" data-stage={value} aria-pressed={value === selected}
+          disabled={value === "submitted" && !canSubmit}
+          onClick={() => b.set("schoolStage", value)}>{label}</button>
+      ))}
+    </div>
+  );
 }
 function SubmissionDate({ b, old }: { b: Binder; old?: Application }) {
   return (
@@ -219,7 +233,7 @@ export function PlanEditor({ s, mode, plan, app, contact, outcome, onDismiss }: 
       final: false,
     }),
   });
-  const formal = !!app || mode === "confirm" || mode === "direct" || (mode === "add" && !!b.v.submitted);
+  const formal = !!app || mode === "confirm" || mode === "direct" || (mode === "add" && b.v.schoolStage === "submitted");
   const cat = (id: string) => labelOf(w.catalogs, id, "待定");
   const patch = mode === "result" || mode === "edit" || mode === "outcome";
   const path = old
@@ -250,7 +264,7 @@ export function PlanEditor({ s, mode, plan, app, contact, outcome, onDismiss }: 
   const values = editing || quick ? changed(old, b.v, keys) : { reason: b.v.reason, withdrawnOn: b.v.withdrawnOn };
   return (
     <FormShell
-      submit={mode === "add" ? (formal ? "保存已出愿" : "保存拟出愿") : patch ? "保存" : titles[mode]}
+      submit={mode === "add" ? (formal ? "保存已出愿" : b.v.schoolStage === "processing" ? "保存出愿中" : "保存拟出愿") : patch ? "保存" : titles[mode]}
       unchanged={!!duplicate || (patch && !Object.keys(values).length)}
       onDismiss={onDismiss}
       save={(_, key, write) =>
@@ -261,6 +275,7 @@ export function PlanEditor({ s, mode, plan, app, contact, outcome, onDismiss }: 
             expectedVersion: old?.version ?? s.version,
             serviceVersion: s.version,
             studentId: s.studentId,
+            ...(mode === "add" && !formal && { stage: b.v.schoolStage || "planned" }),
             ...values,
           },
           key,
@@ -275,6 +290,7 @@ export function PlanEditor({ s, mode, plan, app, contact, outcome, onDismiss }: 
       )}
       {editing ? (
         <>
+          {mode === "add" && <SchoolStagePicker b={b} canSubmit={canSubmit(s)} />}
           <PreparationFields
             b={b}
             formal={formal}
@@ -283,10 +299,9 @@ export function PlanEditor({ s, mode, plan, app, contact, outcome, onDismiss }: 
             snapshot={old?.professor || contact}
             results={!!app?.admitted}
           />
-          {mode === "add" && canSubmit(s) && <Toggle b={b} k="submitted" title="已递交" />}
           {duplicate && (
             <p role="alert" className="context-note">
-              {cat(duplicate.school)}已有{"state" in duplicate ? "拟出愿" : "已出愿"}
+              {cat(duplicate.school)}已有{"state" in duplicate ? schoolStages[planStage(duplicate)] : "已出愿"}
               记录。请在原记录上修改，或在更多信息中区分项目和批次。
             </p>
           )}
@@ -339,9 +354,10 @@ export function AddContactPlan({ contact, service }: { contact: ProfessorSnapsho
   ) : null;
 }
 export function SchoolPlans({ s }: { s: Service }) {
-  const { w, open } = useSite();
+  const { w, open, write, notice, refresh } = useSite();
   const focus = location.hash.split("/")[5];
   const [draft, setEditing] = useState<EditorProps>();
+  const [pending, setPending] = useState<{ id: string; stage: "planned" | "processing" }>();
   useEffect(() => {
     if (!focus) return;
     const frame = requestAnimationFrame(() => {
@@ -355,6 +371,7 @@ export function SchoolPlans({ s }: { s: Service }) {
     return <p className="context-note">学校申请仅本服务负责教务、教务主管和管理员可见。</p>;
   const plans = (w.plans || []).filter((p) => p.serviceId === s.id);
   const active = plans.filter((p) => p.state === "active");
+  const processing = active.filter((p) => planStage(p) === "processing").length;
   const cancelled = plans.filter((p) => p.state === "cancelled");
   const apps = w.applications.filter((a) => a.serviceId === s.id && !a.voided);
   const current = apps.filter((a) => !a.withdrawnOn);
@@ -371,15 +388,35 @@ export function SchoolPlans({ s }: { s: Service }) {
   };
   const editId = draft?.plan?.id || draft?.app?.id;
   const editing = editId && rows.some((row) => row.id === editId) ? draft : undefined;
+  const busy = !!editing || !!pending;
+  async function changeStage(plan: ApplicationPlan, stage: string) {
+    if (busy || stage === planStage(plan)) return;
+    if (stage === "submitted") return show("confirm", plan);
+    if (stage !== "planned" && stage !== "processing") return;
+    setPending({ id: plan.id, stage });
+    try {
+      await write("plans/" + plan.id, "PATCH", {
+        expectedVersion: plan.version, serviceVersion: s.version, studentId: s.studentId, stage,
+      });
+      notice(cat(plan.school) + "已转为" + schoolStages[stage]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "保存失败，请刷新后核对出愿状态";
+      notice(message);
+      await refresh().catch(() => notice(message));
+    } finally {
+      setPending(undefined);
+    }
+  }
   return (
     <div id="school-list" tabIndex={-1} className="school-list">
       <header>
         <div>
-          <span className="school-stage">拟出愿 {active.length}</span>
-          <span className="school-stage submitted">已出愿 {current.filter(validFormal).length}</span>
+          <span className="school-stage" data-stage="planned">拟出愿 {active.length - processing}</span>
+          <span className="school-stage" data-stage="processing">出愿中 {processing}</span>
+          <span className="school-stage" data-stage="submitted">已出愿 {current.filter(validFormal).length}</span>
         </div>
         {!done && (
-          <button className="btn primary" disabled={!!editing} onClick={() => show("add")}>
+          <button className="btn primary" disabled={busy} onClick={() => show("add")}>
             新增学校
           </button>
         )}
@@ -395,7 +432,7 @@ export function SchoolPlans({ s }: { s: Service }) {
         <table className="school-table" aria-label="出愿学校">
           <thead>
             <tr>
-              {["学校", "申请项目", "出愿截止日", "募集要项", "出愿状态", "结果", "操作"].map((t) => (
+              {["学校", "申请项目", "出愿截止日", "募集要项", "出愿状态", "出愿完成时间", "结果", "操作"].map((t) => (
                 <th key={t} scope="col">
                   {t}
                 </th>
@@ -408,6 +445,8 @@ export function SchoolPlans({ s }: { s: Service }) {
               const app = "voided" in row ? row : undefined;
               const name = cat(row.school);
               const selected = editId === row.id;
+              const stage = !plan || (selected && editing?.mode === "confirm") ? "submitted"
+                : pending?.id === row.id ? pending.stage : planStage(plan);
               const edit = () => show(plan ? "edit" : "result", plan, app);
               const editable = !plan || !done;
               const guide =
@@ -443,7 +482,7 @@ export function SchoolPlans({ s }: { s: Service }) {
                       ) : editable ? (
                         <button
                           className="link"
-                          disabled={!!editing}
+                          disabled={busy}
                           onClick={edit}
                           aria-label={"补充" + name + "募集要项链接"}
                         >
@@ -454,24 +493,25 @@ export function SchoolPlans({ s }: { s: Service }) {
                       )}
                     </td>
                     <td data-label="出愿状态">
-                      {plan && canSubmit(s) ? (
+                      {plan && !done && s.phase !== "paused" ? (
                         <select
                           aria-label={name + "出愿状态"}
-                          disabled={!!editing}
+                          aria-busy={pending?.id === row.id}
+                          disabled={busy}
                           className="school-stage"
-                          value={selected && editing?.mode === "confirm" ? "已出愿" : "拟出愿"}
-                          onChange={() => show("confirm", plan)}
+                          data-stage={stage}
+                          value={stage}
+                          onChange={(e) => void changeStage(plan, e.currentTarget.value)}
                         >
-                          <option>拟出愿</option>
-                          <option>已出愿</option>
+                          {Object.entries(schoolStages).map(([value, label]) =>
+                            <option key={value} value={value} disabled={value === "submitted" && !canSubmit(s)}>{label}</option>
+                          )}
                         </select>
                       ) : (
-                        <span className={"school-stage" + (app ? " submitted" : "")}>
-                          {app ? "已出愿" : "拟出愿"}
-                        </span>
+                        <span className="school-stage" data-stage={stage}>{schoolStages[stage]}</span>
                       )}
-                      {app?.submittedOn && <small>{app.submittedOn}</small>}
                     </td>
+                    <td data-label="出愿完成时间">{app?.submittedOn || "—"}</td>
                     <td data-label="结果">
                       {app ? (
                         <>
@@ -479,7 +519,7 @@ export function SchoolPlans({ s }: { s: Service }) {
                             aria-label={name + "结果"}
                             value={(selected && editing?.outcome) || outcomeOf(app)}
                             data-result={outcomeOf(app)}
-                            disabled={!!editing}
+                            disabled={busy}
                             onChange={(e) => show("outcome", undefined, app, e.currentTarget.value)}
                           >
                             <option>等待结果</option>
@@ -497,11 +537,11 @@ export function SchoolPlans({ s }: { s: Service }) {
                     <td data-label="操作">
                       {editable && (
                         <div className="school-actions">
-                          <button className="link" disabled={!!editing} onClick={edit} aria-label={"编辑" + name}>
+                          <button className="link" disabled={busy} onClick={edit} aria-label={"编辑" + name}>
                             编辑
                           </button>
                           {plan ? (
-                            <button className="link" disabled={!!editing} onClick={() => show("cancel", plan)}>
+                            <button className="link" disabled={busy} onClick={() => show("cancel", plan)}>
                               取消计划
                             </button>
                           ) : (
@@ -509,14 +549,14 @@ export function SchoolPlans({ s }: { s: Service }) {
                               <summary>更多</summary>
                               <button
                                 className="link"
-                                disabled={!!editing}
+                                disabled={busy}
                                 onClick={() => show("withdraw", undefined, app)}
                               >
                                 登记撤回
                               </button>
                               <button
                                 className="link"
-                                disabled={!!editing}
+                                disabled={busy}
                                 onClick={() => show("void", undefined, app)}
                               >
                                 作废误录
@@ -529,7 +569,7 @@ export function SchoolPlans({ s }: { s: Service }) {
                   </tr>
                   {selected && editing && (
                     <tr className="school-inline">
-                      <td colSpan={7}>
+                      <td colSpan={8}>
                         <PlanEditor {...editing} onDismiss={() => setEditing(undefined)} />
                       </td>
                     </tr>
@@ -545,9 +585,9 @@ export function SchoolPlans({ s }: { s: Service }) {
           <summary>已取消和已撤回（{cancelled.length + withdrawn.length}）</summary>
           {cancelled.map((p) => (
             <div key={p.id}>
-              {cat(p.school)} · {cat(p.project)} {p.program} {p.intake} · 已取消
+              {cat(p.school)} · {cat(p.project)} {p.program} {p.intake} · {schoolStages[planStage(p)]}（已取消）
               {!done && (
-                <button className="link" disabled={!!editing} onClick={() => show("restore", p)}>
+                <button className="link" disabled={busy} onClick={() => show("restore", p)}>
                   恢复计划
                 </button>
               )}

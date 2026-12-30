@@ -204,9 +204,13 @@ export const preparation = {
 };
 export type ProfessorSnapshot = { id: string; name: string; school: string; faculty: string; major: string; verifiedOffer?: string };
 type Preparation = typeof preparation;
+export const schoolStages = { planned: "拟出愿", processing: "出愿中", submitted: "已出愿" } as const;
+export type PlanStage = Exclude<keyof typeof schoolStages, "submitted">;
 export interface ApplicationPlan extends Row, Preparation {
   serviceId: string;
   state: "active" | "cancelled" | "converted";
+  // Older plans have no stage. A formal application is created only on confirmation.
+  stage?: PlanStage;
   professor?: ProfessorSnapshot;
   applicationId?: string;
 }
@@ -479,7 +483,8 @@ export const labels: Record<string, string> = {
   project: "实际项目",
   program: "具体项目名称",
   faculty: "研究科", majorField: "专攻", materials: "材料状态", deadlineRule: "截止要求",
-  guide: "募集要项链接", remarks: "备注与缺少材料", submittedOn: "实际递交日", professorId: "关联教授",
+  guide: "募集要项链接", remarks: "备注与缺少材料", submittedOn: "出愿完成时间", professorId: "关联教授",
+  stage: "出愿状态",
   professor: "教授快照", verifiedOffer: "已核实内诺年月", planId: "原计划", state: "计划状态",
   withdrawnOn: "撤回日期", withdrawalReason: "撤回原因", voidReason: "作废原因", applicationId: "正式申请",
   intake: "学校入学时间",
@@ -516,15 +521,17 @@ export const newestEntries = (list: Entry[]) => [...list].sort(compareNewestEntr
 export const validFormal = (a: Application) => !a.voided && Boolean(a.school?.trim());
 export const preparing = (s: Service) => s.serviceType !== "teaching" && (s.phase === "progress" || s.phase === "applying");
 
+export const planStage = (p: ApplicationPlan): PlanStage => p.stage ?? "planned";
+export const emptySchoolCounts = { planned: 0, processing: 0, submitted: 0 };
 // One entry per service. A withdrawal remains a historical submission only.
 export function schoolCounts(plans: ApplicationPlan[], applications: Application[]) {
-  const counts = new Map<string, { planned: number; submitted: number }>();
-  function add(id: string, field: "planned" | "submitted") {
-    const count = counts.get(id) ?? { planned: 0, submitted: 0 };
+  const counts = new Map<string, typeof emptySchoolCounts>();
+  function add(id: string, field: keyof typeof schoolStages) {
+    const count = counts.get(id) ?? { ...emptySchoolCounts };
     count[field]++;
     counts.set(id, count);
   }
-  for (const p of plans) if (p.state === "active") add(p.serviceId, "planned");
+  for (const p of plans) if (p.state === "active") add(p.serviceId, planStage(p));
   for (const a of applications) if (validFormal(a) && !a.withdrawnOn) add(a.serviceId, "submitted");
   return counts;
 }

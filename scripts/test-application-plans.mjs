@@ -77,11 +77,13 @@ export async function checkPlans({
       },
       opts,
     );
-  const counts = async (expected) => {
+  const counts = async (expected, processing = 0) => {
     const w = await get(),
       services = w.services.filter((x) => x.id === id);
     const report = studentStatistics({ ...w, services }, "all", "teacher");
     assert.deepEqual([report.planned, report.formal, report.submitted.members.size], expected);
+    assert.equal(report.processing, processing);
+    assert.equal(report.targets[0].processing, processing);
     console.log("Plan QA", id, expected);
     assert.deepEqual(services[0].rewards, {});
   };
@@ -120,13 +122,21 @@ export async function checkPlans({
   await write("/actions/apply", {}, { status: 422 });
   await write("/plans", { school: a, guide: "javascript:alert(1)" }, { status: 422 });
   await write("/plans", { school: a, rejected: true }, { status: 422 });
-  const temp = (await write("/plans", { school: b })).id;
+  assert.deepEqual(schoolCounts([{ state: "active", serviceId: id }], []).get(id),
+    { planned: 1, processing: 0, submitted: 0 });
+  await write("/plans", { school: b, stage: "submitted" }, { status: 422 });
+  await write("/plans", { school: b, stage: "processing", submittedOn: today }, { status: 422 });
+  const temp = (await write("/plans", { school: b, stage: "processing" })).id;
+  await counts([0, 0, 0], 1);
   await checkGroup("applying");
   await update(temp, "cancel");
   await checkGroup("applying");
   await write("/actions/return");
   await checkGroup("progress");
   await update(temp, "restore");
+  assert.equal((await call("plans/" + temp)).stage, "processing");
+  await update(temp, "", { stage: "planned" });
+  await counts([1, 0, 0]);
   await checkGroup("progress");
   await update(temp, "cancel");
   const p1 = (await write("/plans", { school: a, professorId: "711", deadline: today, guide })).id;
@@ -176,10 +186,19 @@ export async function checkPlans({
   assert.equal((await confirm(key, { program: "另一个项目" })).status, 409);
   assert.equal((await confirm(randomUUID())).status, 409);
   await counts([2, 1, 1]);
+  await update(p2, "", { stage: "processing" });
+  await update(p2, "", { remarks: "正在办理手续" });
+  await update(p2, "", { stage: "submitted" }, { status: 422 });
+  await update(p2, "", { admitted: true }, { status: 422 });
+  await write("/plans", { school: b }, { status: 409 });
+  await counts([1, 1, 1], 1);
+  const three = await get();
+  assert.deepEqual(schoolCounts(three.plans, three.applications).get(id), { planned: 1, processing: 1, submitted: 1 });
   const second = await update(p2, "confirm", actual);
+  assert.equal((await call("applications/" + second.id)).submittedOn, today);
   await counts([1, 2, 1]);
   const mixed = await get();
-  assert.deepEqual(schoolCounts(mixed.plans, mixed.applications).get(id), { planned: 1, submitted: 2 });
+  assert.deepEqual(schoolCounts(mixed.plans, mixed.applications).get(id), { planned: 1, processing: 0, submitted: 2 });
   await checkGroup("progress");
   const progressExport = await call("exports", "POST", { scope: "filtered", filters: { phase: "progress" } });
   assert.equal(progressExport.services.filter((x) => x.id === id).length, 1);
@@ -198,6 +217,9 @@ export async function checkPlans({
   await counts([0, 2, 1]);
   await checkGroup("applying");
   await app(second.id, "void", { reason: "误录" });
+  assert.equal((await call("plans/" + p2)).stage, "processing");
+  await counts([0, 1, 1], 1);
+  await update(p2, "", { stage: "planned" });
   await counts([1, 1, 1]);
   await update(p3, "restore");
   await update(p3, "", { deadline: date(15) });
@@ -281,6 +303,7 @@ export async function checkPlans({
   assert.ok(!(await call("workspace", "GET", undefined, other)).plans.some((p) => p.id === p2));
   await call("applications/" + first.id, "GET", undefined, { ...other, status: 403 });
   await call("plans/" + p2, "GET", undefined, { ...other, status: 403 });
+  await update(p2, "", { stage: "processing" }, { ...other, status: 403 });
   assert.equal((await call(base, "GET", undefined, other)).phase, "applying");
   await write("/actions/return", {}, { ...other, status: 403 });
   const beforeReturn = await get();
@@ -396,8 +419,8 @@ export async function checkPlans({
   const exp = await call("exports", "POST", { scope: "full" });
   assert.ok(exp.plans.some((p) => p.id === p3));
   assert.ok(exp.applications.some((a) => a.id === second.id && a.voided));
-  const added = await call("students/" + studentId + "/services", "POST", { service: s, plans: [{ school: a }] });
-  assert.ok((await get()).plans.some((p) => p.serviceId === added.id));
+  const added = await call("students/" + studentId + "/services", "POST", { service: s, plans: [{ school: a, stage: "processing" }] });
+  assert.ok((await get()).plans.some((p) => p.serviceId === added.id && p.stage === "processing"));
   assert.equal((await call("services/" + added.id)).phase, "progress");
   const directService = (
     await call("students/" + studentId + "/services", "POST", {

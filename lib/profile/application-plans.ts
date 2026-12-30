@@ -1,6 +1,8 @@
 import { schoolMatches } from "./universities.mjs";
 import {
   emptyApplication,
+  planStage,
+  schoolStages,
   preparation,
   similarSchool, schoolChoices,
   tokyoDay,
@@ -79,7 +81,7 @@ function prepare(
 }
 function distinct(list: Catalog[], row: Partial<Application>, plans: ApplicationPlan[], apps: Application[], skip = "") {
   if (plans.some((p) => p.id !== skip && p.state === "active" && similarSchool(p, row, list)))
-    conflict("已有相似拟出愿，请在原计划确认递交，或补齐不同项目、批次信息");
+    conflict("已有相似的拟出愿或出愿中记录，请更新原记录，或补齐不同项目、批次信息");
   if (apps.some((a) => a.id !== skip && validFormal(a) && similarSchool(a, row, list)))
     conflict("已有相似正式记录，请打开原申请或核对具体项目和批次");
 }
@@ -142,7 +144,7 @@ function noResults(input: Input) {
     "withdrawnOn",
     "withdrawalReason",
   ])
-    if (k in input) fail(k, "拟出愿和确认递交不能同时登记结果");
+    if (k in input) fail(k, "请在完成出愿后单独登记结果");
 }
 function makePlan(
   scope: PlanScope,
@@ -152,12 +154,16 @@ function makePlan(
   old?: ApplicationPlan,
 ): ApplicationPlan {
   noResults(input);
-  if ("submittedOn" in input) fail("submittedOn", "请在确认递交时登记递交日");
+  if ("submittedOn" in input) fail("submittedOn", "请在确认已出愿时登记出愿完成时间");
+  const stage = "stage" in input ? input.stage : old?.stage ?? "planned";
+  if (stage !== "planned" && stage !== "processing")
+    fail("stage", "请选择拟出愿或出愿中。手续完成后请确认已出愿");
   return {
     ...(old ? bump(old) : meta(id("PL"))),
     ...prepare(scope, s, input, list, old),
     serviceId: s.id,
     state: "active",
+    stage,
   };
 }
 
@@ -194,11 +200,12 @@ export async function schoolChange(
   if ((section === "services" && op === "plans") || (prior && !op)) {
     plan = makePlan(scope, s, input, list, prior);
     distinct(list, plan, plans, apps, plan.id);
-    action = prior ? "修改拟出愿" : "新增拟出愿";
+    const label = schoolStages[planStage(plan)];
+    action = !prior ? "新增" + label : planStage(prior) === planStage(plan) ? "修改" + label : "转为" + label;
   } else if (prior && (op === "cancel" || op === "restore")) {
     if (op === "restore") distinct(list, prior, plans, apps, prior.id);
     plan = { ...bump(prior), state: op === "cancel" ? "cancelled" : "active" };
-    action = op === "cancel" ? "取消拟出愿" : "恢复拟出愿";
+    action = (op === "cancel" ? "取消" : "恢复") + schoolStages[planStage(prior)];
   } else if (prior && op === "confirm") {
     noResults(input);
     if (s.status === "未开始" || s.phase === "paused") fail("status", "请先核实服务进度，恢复服务或调整学生状况");

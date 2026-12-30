@@ -52,7 +52,7 @@
 .school-table td:nth-child(2) {
   max-width: 15rem;
 }
-.school-table td:nth-child(3) {
+.school-table td:is([data-label="出愿截止日"], [data-label="出愿完成时间"]) {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -88,15 +88,42 @@
   cursor: default;
   opacity: 0.65;
 }
-.school-list .school-stage {
-  color: #80510a;
-  background: #fff2cf;
+:is(.school-stage, .school-stage-picker button, .school-count-link span)[data-stage="planned"] {
+  --school-ink: #bd2e36;
+  --school-tint: #ffebed;
+}
+:is(.school-stage, .school-stage-picker button, .school-count-link span)[data-stage="processing"] {
+  --school-ink: #167348;
+  --school-tint: #e3f6ec;
+}
+:is(.school-stage, .school-stage-picker button, .school-count-link span)[data-stage="submitted"] {
+  --school-ink: #175db0;
+  --school-tint: #e5f1ff;
+}
+.school-list .school-stage[data-stage],
+.school-stage-picker button[aria-pressed="true"] {
+  color: var(--school-ink);
+  background: var(--school-tint);
   font-weight: 600;
 }
-.school-list .submitted {
-  color: #175698;
-  background: #e5f1ff;
+.school-stage-picker {
+  display: flex;
+  gap: 4px;
+  margin: 4px 0 14px;
 }
+.school-stage-picker button {
+  flex: 1;
+  background: transparent;
+  color: var(--muted);
+  padding: 7px 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.school-stage-picker button[aria-pressed="true"],
+.school-stage-picker button:enabled:hover { border-color: var(--school-ink); }
+.school-stage-picker button:disabled { cursor: default; opacity: .55; }
+.school-table select.school-stage option { color: #253247; background: white; }
 .school-table select[data-result="合格"] {
   color: #116942;
   background: #e7f7ef;
@@ -180,15 +207,12 @@
 dialog .context-note + .school-fields {
   margin-top: 14px;
 }
-.school-fields:has(+ .checkbox-line) {
-  margin-bottom: 14px;
-}
 .school-fields input {
   min-width: 0;
   max-width: 100%;
 }
 .services-table .school-count-col {
-  width: 6em;
+  width: 7em;
   text-align: center;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -222,9 +246,8 @@ dialog .context-note + .school-fields {
   padding: 0;
   line-height: 1.5;
 }
-.school-count-link [aria-hidden] { margin-inline: 0.28em; }
-.school-count-link .school-in-progress { color: #b45309; }
-.school-count-link .school-submitted { color: #167348; }
+.school-count-link [aria-hidden] { margin-inline: .13em; }
+.school-count-link [data-stage] { color: var(--school-ink); font-weight: 700; }
 .plan-contact > .mail-line {
   flex: 1 1 310px;
   min-width: 0;
@@ -248,7 +271,7 @@ dialog .context-note + .school-fields {
   font-weight: 600;
   background: #f3f7fc;
 }
-@container (max-width: 820px) {
+@container (max-width: 860px) {
   .school-table,
   .school-table tbody,
   .school-table .school-inline,
@@ -282,12 +305,6 @@ dialog .context-note + .school-fields {
     font-size: 12px;
     margin-bottom: 2px;
   }
-  .school-table td:last-child {
-    grid-column: 1/-1;
-  }
-  .school-table td:last-child::before {
-    display: none;
-  }
   .school-inline .form-grid {
     grid-template-columns: 1fr;
   }
@@ -308,6 +325,8 @@ dialog .context-note + .school-fields {
   .school-list header > div {
     gap: 4px;
   }
+  .school-list header { align-items: flex-start; }
+  .school-list header .school-stage { font-size: 12px; }
   .school-list .school-stage {
     padding: 4px 6px;
   }

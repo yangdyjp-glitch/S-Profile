@@ -25,6 +25,7 @@ import {
 import {
   choices,
   schoolCounts,
+  emptySchoolCounts,
   closureKinds,
   compareNewestEntry,
   currentClosure,
@@ -70,7 +71,6 @@ const fieldNames: Record<ListField, string> = {
   name: "姓名", major: "专业", projects: "合同项目", statusTargets: "学生状况与目标时间",
   targets: "目标时间", entry: "最新跟进",
 };
-const noSchools = { planned: 0, submitted: 0 };
 const phaseIcons = {
   progress: CirclePlay,
   paused: CirclePause,
@@ -353,7 +353,7 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
   student: Student;
   log?: Entry;
   showSchoolCounts: boolean;
-  schools?: { planned: number; submitted: number };
+  schools?: typeof emptySchoolCounts;
   admissions?: Application[];
   staff: Catalog[];
   nameOf: (id: string, blank?: string) => string;
@@ -441,12 +441,14 @@ const ServiceRow = memo(function ServiceRow({ group, service: s, student: st, lo
           <td className="school-count-col">
             {schools ? (
               <button className="link school-count-link" type="button"
-                aria-label={st.name + "的出愿学校，出愿中 " + schools.planned + "，已出愿 " + schools.submitted}
-                title={"出愿中 " + schools.planned + " / 已出愿 " + schools.submitted + " · 查看学校"}
+                aria-label={st.name + "的出愿学校，拟出愿 " + schools.planned + "，出愿中 " + schools.processing + "，已出愿 " + schools.submitted}
+                title={"拟出愿 " + schools.planned + " / 出愿中 " + schools.processing + " / 已出愿 " + schools.submitted + " · 查看学校"}
                 onClick={() => go(studentPath(st.id, s.id) + "/school/list")}>
-                <span className={schools.planned ? "school-in-progress" : undefined}>{schools.planned}</span>
+                <span data-stage="planned">{schools.planned}</span>
                 <span aria-hidden="true">/</span>
-                <span className={schools.submitted ? "school-submitted" : undefined}>{schools.submitted}</span>
+                <span data-stage="processing">{schools.processing}</span>
+                <span aria-hidden="true">/</span>
+                <span data-stage="submitted">{schools.submitted}</span>
               </button>
             ) : <span className="subtle" title="无查看权限">—</span>}
           </td>
@@ -719,7 +721,7 @@ export function Workbench({
                     <th key={key} scope="col" className={"choice-col" + (key === "progress" ? " progress-sort-col" : "")}
                       aria-sort={directionFor(key)}>{columnHeading(key)}</th>
                   ))}
-                  {showSchoolCounts && <th scope="col" className="school-count-col" title="出愿中 / 已出愿">出愿进度</th>}
+                  {showSchoolCounts && <th scope="col" className="school-count-col" title="拟出愿 / 出愿中 / 已出愿">出愿状态</th>}
                   {resultColumn && <th scope="col" className="closure-col">{resultColumn}</th>}
                   {resultColumn && <th scope="col" className="performance-col">工资计入情况</th>}
                   {resultColumn && <th scope="col" className="tail-col">尾款</th>}
@@ -732,7 +734,7 @@ export function Workbench({
                   <ServiceRow key={s.id} highlight={preview.selected(s.id)} group={f.phase} service={s} student={students.get(s.studentId)!}
                     showSchoolCounts={showSchoolCounts}
                     schools={showSchoolCounts && managed.has(s.id)
-                      ? schools?.get(s.id) ?? noSchools : undefined}
+                      ? schools?.get(s.id) ?? emptySchoolCounts : undefined}
                     log={workbenchEntry(s, latest)}
                     admissions={admissions.get(s.id)} staff={staff} nameOf={cat} actions={actions} />
                 )} />
