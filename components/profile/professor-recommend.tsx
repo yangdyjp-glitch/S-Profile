@@ -1,5 +1,5 @@
 "use client";
-import { schoolLabel } from "../../lib/profile/universities.mjs";
+import { schoolTableLabel } from "../../lib/profile/universities.mjs";
 import { useEffect, useState } from "react";
 import { GraduationCap } from "lucide-react";
 import { request, useSite } from "./ui";
@@ -154,7 +154,7 @@ function Recommend({ s }: { s: Service }) {
             />
             <span>
               <b>
-                {p.name}　{schoolLabel(p.schoolDisplay || p.school, p.email)}
+                {p.name}　{schoolTableLabel(p.schoolDisplay || p.school, p.email)}
               </b>
               　{p.faculty}{" "}
               {p.lab && (

@@ -1,4 +1,4 @@
-import { schoolLabel, university } from "./universities.mjs";
+import { schoolTableLabel, university } from "./universities.mjs";
 import type { ManualTailState } from "./tail-payment.ts";
 
 export const phases = {
@@ -421,10 +421,10 @@ export function hasLaterTargets(original: string[], targets: string[]) {
 export const timeLabel = (s: string) => s ? timeFormat.format(new Date(s)) : "时间待核";
 export const currentClosure = (s: Service) =>
   [...s.closures].reverse().find((c) => !c.undone);
-export const catalogName = (c: Catalog) => c.kind === "school" ? schoolLabel(c.name) : c.name;
-export const labelOf = (list: Catalog[], id: string, fallback = "待补") => {
+export const catalogName = (c: Catalog, formatSchool = schoolTableLabel) => c.kind === "school" ? formatSchool(c.name) : c.name;
+export const labelOf = (list: Catalog[], id: string, fallback = "待补", formatSchool = schoolTableLabel) => {
   const item = list.find((c) => c.id === id);
-  return (item && catalogName(item)) || fallback;
+  return (item && catalogName(item, formatSchool)) || fallback;
 };
 export function serviceLabel(service: Service, catalogs: Catalog[]): string {
   const phase = servicePhaseLabel(service);

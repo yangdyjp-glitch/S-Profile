@@ -1,5 +1,5 @@
 "use client";
-import { schoolLabel, university } from "../../lib/profile/universities.mjs";
+import { schoolLabel, schoolTableLabel } from "../../lib/profile/universities.mjs";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowUpRight, BookOpenCheck, CloudDownload, Search } from "lucide-react";
 import { PageHead } from "./workbench";
@@ -80,7 +80,7 @@ function MergeSearch({ profile, value, choose }: {profile:Professor; value:strin
       onChange={e=>{search(e.target.value);changePage(0);}}/>
     <select aria-label="选择待合并教授" value={value} onChange={e=>choose(e.target.value)}>
       <option value="">选择并入当前档案的教授</option>
-      {rows.map(t=><option key={t.id} value={t.id}>{t.name} · {schoolLabel(t.schoolDisplay || t.school, t.email)} · {t.email || t.faculty} · {t.id.slice(0,6)}</option>)}
+      {rows.map(t=><option key={t.id} value={t.id}>{t.name} · {schoolTableLabel(t.schoolDisplay || t.school, t.email)} · {t.email || t.faculty} · {t.id.slice(0,6)}</option>)}
     </select>
     {problem && <p role="alert">{problem}</p>}
     {total>40 && <>
@@ -88,11 +88,6 @@ function MergeSearch({ profile, value, choose }: {profile:Professor; value:strin
       <button className="btn" disabled={(page+1)*40>=total} onClick={()=>changePage(page+1)}>下一页</button>
     </>}
   </>;
-}
-
-function SchoolName({ value, email }: { value: string; email: string }) {
-  const school = university(value, email);
-  return school ? <><span lang="zh-CN">{school.zh}</span><small lang="ja">{school.ja}</small></> : <>{value || "待补充"}</>;
 }
 
 export function Profile({ p, list, reload }: { p: Professor; list: List; reload: () => void }) {
@@ -134,7 +129,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
     <div className="prof prof-dialog">
       <div className="pf-bar">
         <h3>
-          {schoolLabel(current.schoolDisplay || current.school, current.email)}　{current.name || "姓名待核对"}
+          {schoolTableLabel(current.schoolDisplay || current.school, current.email)}　{current.name || "姓名待核对"}
         </h3>
         <Badge text={current.status} />
         {current.schoolProof && <small>{current.schoolProof === "pending" ? "原表缺少有效校名，待核实" :
@@ -439,7 +434,7 @@ export default function Professors() {
                 >
                   <option value="">全部学校</option>
                   {schools.map((t) => (
-                    <option key={t} value={t}>{schoolLabel(t)}</option>
+                    <option key={t} value={t}>{schoolTableLabel(t)}</option>
                   ))}
                 </select>
                 <select
@@ -547,7 +542,7 @@ export function ProfessorTable({people, openProfile, action}: {people: Professor
               {p.reviewDate && <small>资料复核 {p.reviewDate}</small>}
             </td>
             <td>
-              <SchoolName value={p.schoolDisplay || p.school} email={p.email} />
+              <span>{schoolTableLabel(p.schoolDisplay || p.school, p.email) || "待补充"}</span>
               <small>{p.faculty}</small>
             </td>
             <td>{p.major}</td>

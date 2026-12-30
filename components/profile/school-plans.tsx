@@ -1,5 +1,5 @@
 "use client";
-import { schoolLabel, schoolMatches } from "../../lib/profile/universities.mjs";
+import { schoolTableLabel, schoolMatches } from "../../lib/profile/universities.mjs";
 import { Fragment, useEffect, useState } from "react";
 import {
   emptyApplication,
@@ -93,7 +93,7 @@ function ProfessorPicker({ s, b, snapshot }: { s: Service; b: Binder; snapshot?:
       <Select
         k="professorId"
         placeholder="直考或暂不关联"
-        items={items.map((c) => [c.id, [c.name, schoolLabel(c.school), c.faculty].filter(Boolean).join(" · ")] as const)}
+        items={items.map((c) => [c.id, [c.name, schoolTableLabel(c.school), c.faculty].filter(Boolean).join(" · ")] as const)}
         b={{
           v: b.v,
           set: (key, id) => {

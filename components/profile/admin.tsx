@@ -1,5 +1,5 @@
 "use client";
-import { schoolContains, schoolLabel } from "../../lib/profile/universities.mjs";
+import { schoolContains, schoolLabel, schoolTableLabel } from "../../lib/profile/universities.mjs";
 import { managesAcademics } from "../../lib/profile/account-access.mjs";
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Search } from "lucide-react";
@@ -120,9 +120,9 @@ export function CatalogPage() {
               <tbody>
                 {items.map((c) => (
                   <tr key={c.id}>
-                    <td data-project-level={kind === "project" ? projectLevel(c.name) : undefined}>{kind === "school" ? schoolLabel(c.name) : c.name}</td>
+                    <td data-project-level={kind === "project" ? projectLevel(c.name) : undefined}>{kind === "school" ? schoolTableLabel(c.name) : c.name}</td>
                     {kind === "school" && (
-                      <td>{c.aliases.join("、") || "—"}</td>
+                      <td>{c.aliases.length ? c.aliases.length + " 个" : "—"}</td>
                     )}
                     <td>
                       <span className={"tag " + (c.active ? "positive" : "")}>
@@ -141,7 +141,7 @@ export function CatalogPage() {
                         </button>
                         <button
                           className="row-action deactivate"
-                          aria-label={"删除" + catalogs[kind] + "「" + c.name + "」"}
+                          aria-label={"删除" + catalogs[kind] + "「" + (kind === "school" ? schoolTableLabel(c.name) : c.name) + "」"}
                           onClick={() =>
                             open("删除" + catalogs[kind], <DeleteCatalog item={c} />)
                           }

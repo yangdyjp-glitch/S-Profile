@@ -1,5 +1,5 @@
 "use client";
-import { schoolLabel } from "../../lib/profile/universities.mjs";
+import { schoolLabel, schoolTableLabel } from "../../lib/profile/universities.mjs";
 import { useEffect, useState, useCallback, useRef, type FormEvent } from "react";
 import { Mail, ArrowLeft, Paperclip, RefreshCw, ChevronRight, Settings } from "lucide-react";
 import { mailProvider } from "../../lib/profile/mail-provider.mjs";
@@ -285,7 +285,7 @@ function Alerts() {
               </b>
               <small>{time(m.at)}</small>
               <small>
-                {m.people?.map((c) => schoolLabel(c.school, c.address) + " " + c.name).join(" ")} {m.sender} · {kinds[m.kind]}
+                {m.people?.map((c) => schoolTableLabel(c.school, c.address) + " " + c.name).join(" ")} {m.sender} · {kinds[m.kind]}
               </small>
             </button>
           ))}
@@ -682,7 +682,7 @@ function Mailbox({ student, initialTab = "已发教授", initial }: { student: s
                   }}
                 >
                   <b>
-                    {c.name || c.address}　{schoolLabel(c.school, c.address)} {c.faculty}
+                    {c.name || c.address}　{schoolTableLabel(c.school, c.address)} {c.faculty}
                   </b>
                   <strong>
                     发 {c.sent} · 回 {c.replies}

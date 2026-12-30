@@ -1,6 +1,6 @@
-import { schoolChoices, similarSchool } from "../lib/profile/model.ts";
+import { labelOf, catalogOptionLabel, schoolChoices, similarSchool } from "../lib/profile/model.ts";
 import { placeholderSchool } from "../railway/professor-store.mjs";
-import { universityRows, schoolLabel, schoolMatches, schoolContains, university } from "../lib/profile/universities.mjs";
+import { universityRows, schoolLabel, schoolTableLabel, schoolMatches, schoolContains, university } from "../lib/profile/universities.mjs";
 import { legacyPage, coverage } from "../railway/professor-pages.mjs";
 
 function check(ok, description) {
@@ -9,6 +9,7 @@ function check(ok, description) {
 for (const [ja, zh, ...other] of universityRows) {
   check(!/[ぁ-ヿ]/.test(zh), ja);
   for (const alias of [ja, zh, ...other, zh+"（"+ja+"）", ja+" / "+zh]) {
+    check(schoolTableLabel(alias) === zh, "table " + alias);
     check(schoolLabel(alias) === zh+"（"+ja+"）", alias);
   }
 }
@@ -79,7 +80,14 @@ check(schoolLabel("九州芸術工科大学")===schoolLabel("九州大学"),"Kyu
 check(schoolLabel("大阪大学")!==schoolLabel("大阪公立大学"),"separate universities");
 check(schoolLabel("岐阜大学")!==schoolLabel("名古屋大学"),"separate schools with one operator");
 check(!university("東京工業大学（東京医科歯科大学）"), "conflicting former affiliations");
+check(schoolTableLabel("東京工業大学（東京医科歯科大学）") === "東京工業大学（東京医科歯科大学）", "preserve conflicting names");
+check(schoolTableLabel("学校待核实（所属大学未確認）") === "学校待核实", "pending");
+check(schoolTableLabel("GSIS", "example@dept.tohoku.ac.jp") === "东北大学", "verified school");
+check(schoolTableLabel("未核实校名") === "未核实校名" && schoolTableLabel("") === "", "unverified or empty");
 const catalog = records.map(p=>({...p,name:p.school,active:true,kind:"school",aliases:[]}));
+check(labelOf(catalog,"0") === "东京科学大学" && labelOf(catalog,"1") === "东京医科齿科大学", "application table");
+check(labelOf(catalog,"0","",schoolLabel) === "东京科学大学（東京科学大学）", "bilingual export");
+check(catalogOptionLabel(catalog[0]) === "东京科学大学", "picker label");
 const grouped = schoolChoices(catalog);
 check(grouped.length===6 && grouped[0].id==="2" && schoolContains(grouped[0],"东京工业"), "picker");
 check(schoolChoices(catalog,"0")[0].id==="0","preserve existing link");

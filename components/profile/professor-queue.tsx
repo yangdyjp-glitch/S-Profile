@@ -1,5 +1,5 @@
 "use client";
-import { schoolLabel } from "../../lib/profile/universities.mjs";
+import { schoolLabel, schoolTableLabel } from "../../lib/profile/universities.mjs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Copy, FileSpreadsheet, Plus, Search } from "lucide-react";
 import { useSite } from "./ui";
@@ -167,7 +167,7 @@ function ProfessorQueue({target}:{target:Target}) {
     </> : <>
       <p>姓名、学校、研究科、个人邮箱必填。教授介绍和研究室官网至少填一个。仅录入公开资料，新档案标记为待核实。</p>
       {preview ? <div className="pf-scroll"><table><thead><tr><th>教授</th><th>大学 / 研究科</th><th>邮箱</th><th>来源</th></tr></thead>
-        <tbody>{preview.map((p,i)=><tr key={i}><td>{p.name}</td><td>{schoolLabel(p.school)} · {p.faculty}</td><td>{p.email}</td><td>{p.reference||p.lab}</td></tr>)}</tbody></table></div>
+        <tbody>{preview.map((p,i)=><tr key={i}><td>{p.name}</td><td>{schoolTableLabel(p.school, p.email)} · {p.faculty}</td><td>{p.email}</td><td>{p.reference||p.lab}</td></tr>)}</tbody></table></div>
         : <div className="pf-grid">{fields.map(k=><label key={k}><small>{labels[k].replace("（选填）","")}{["name","email","school","faculty"].includes(k)?" *":""}</small>
           <input type={k==="email"?"email":"text"} value={form[k]||""} onChange={e=>fill({...form,[k]:e.target.value})}/>{k==="school" && <small>{schoolLabel(form[k])}</small>}</label>)}</div>}
       <div className="pf-bar">{preview?<><button className="btn" disabled={busy} onClick={()=>{review(undefined);fail("");}}>返回修改</button>

@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs/dist/exceljs.min.js";
 import type { ExportData } from "./exports";
+import { schoolLabel } from "./universities.mjs";
 import { filterColumns, isColumnFilter, latestEntries, missingFilterValue, serviceSortLabels, workbenchEntry, workbenchGroups, workbenchUpdatedAt } from "./list";
 import { performanceText } from "./performance";
 import {
@@ -46,7 +47,7 @@ function workbook(data: ExportData) {
   const book = new ExcelJS.Workbook();
   book.creator = "S-Profile";
   const contents: string[][] = [],
-    cat = (v: string) => labelOf(data.catalogs, v, "");
+    cat = (v: string) => labelOf(data.catalogs, v, "", schoolLabel);
   function table(name: string, heads: string[], rows: unknown[][], ids = 1, numericCells = false) {
     const capacity = 16384 - ids;
     let slice = 0;
