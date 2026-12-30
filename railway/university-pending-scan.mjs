@@ -1,0 +1,128 @@
+// Public campus indexes are parsed once per page. No profile data in search queries.
+import {createRequire} from "node:module";
+import {nkey} from "./university-cohort.mjs";
+import {publicURL,mapProfile} from "./university-http.mjs";
+import {currentAffiliation,profileAffiliation} from "./university-affiliation.mjs";
+import {supplement} from "./university-review-links.mjs";
+import {labFieldCandidate} from "./university-lab-field.mjs";
+import {classify} from "./university-pilot.mjs";
+const {parse}=createRequire(import.meta.url)("next/dist/compiled/node-html-parser");
+const clean=s=>String(s||"").normalize("NFKC").replace(/\s+/gu," ").trim();
+const role=/(?:特任|特定|客員|特命|専任)?(?:准教授|助教|教授|講師)|\b(?:(?:associate|assistant|full) )?(?:professor|lecturer)\b/gi;
+export const nameOf=s=>nkey(clean(s).replace(/^(氏名|教員名|名前|name)\s*:?\s*/i,"").replace(role,"").replace(/^Dr\.\s*|先生$|\s*\([ァ-ヶーA-Za-z .-]+\)$/gi,"").replace(/^[・:■●]+|[,、:]+$/g,""));
+const past=/訃報|退職|退官|前任|元教授|卒業生|修了生|歴代|名誉|旧教員|過去の|20(?:0\d|1\d|2[0-5])年度|former|emeritus|retired|obituary|alumni|past members/i;
+const nav=/研究者(?:検索|情報|総覧|一覧|紹介)|教職員|教員(?:組織|紹介|検索|一覧|情報|名簿)|研究室(?:一覧|紹介)|スタッフ|メンバー|構成員|所属別|研究組織|学部・大学院|研究科一覧|faculty|researchers|^members$|^people$|^staff|^次へ|^次の|^next\b/i;
+const list=/一覧|名簿|名録|スタッフ|教員検索|研究者検索|構成員|メンバー|members|staff list|faculty directory/i;
+const bad=/captcha|access denied|forbidden|not found|認証が必要|ページが見つかり|just a moment/i;
+const uniq=a=>[...new Set(a.filter(Boolean))];
+const faculty=s=>nkey(s).replace(/^大学院/,"");
+const cut=/^(?:研究業績|学歴|経歴|受賞|論文|略歴|職歴|履歴|過去|publications|education|career)/i;
+function evidence(p,page,kind,lines,ref,emails){
+  const text=lines.join(" ");
+  if(text.length>1600||past.test(text))return;
+  const m=clean([text,...emails].join(" ")).toLowerCase()
+    .replace(/\s*(?:\[at\]|\(at\)|【at】|アットマーク|@)\s*/gi,"@")
+    .replace(/\s*(?:\[dot\]|\(dot\)|【dot】)\s*/gi,".");
+  const addresses=uniq(m.match(/[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}/g)||[]);
+  const exactMail=!!p.mail&&addresses.length===1&&addresses[0]===p.mail&&p.campusMail;
+  const dep=faculty(p.faculty);
+  const department=dep.length>=4&&nkey(text).includes(dep);
+  const titles=uniq(text.match(role)||[]);
+  const h={kind,url:page.url,ref,at:page.checkedAt,exactMail,department,
+    role:titles.length===1?titles[0]:"",ambiguous:titles.length>1,
+    mailConflict:!!p.mail&&addresses.length>0&&!exactMail};
+  if(!p.major&&department&&!h.mailConflict){
+    const expected={...p,school:p.rawSchool};
+    const a=profileAffiliation(lines,expected)||lines.map(s=>currentAffiliation(s,expected)).find(Boolean);
+    if(a)h.major=a.major;
+  }
+  return h;
+}
+export function scan(site,page,task,add,record){
+  const {url,html}=page;
+  const root=parse(html,{comment:false,blockTextElements:{script:true,style:true,noscript:true}});
+  for(const el of root.querySelectorAll("script,style,noscript,footer,iframe,template,[hidden],svg,nav"))el.remove();
+  const title=clean(root.querySelector("title")?.text);
+  if(bad.test(title))return "denied";
+  if(past.test(title)||/\/(?:news|past|archive[s]?|old|former|events?|alumni|20(?:0\d|1\d|2[0-5]))(?:[./_-]|$)/i.test(url))return "skipped";
+  const body=root.querySelector("main")||root;
+  const lookup=s=>s&&s.length<=100?site.names.get(nameOf(s)):undefined;
+  const href=a=>publicURL(a.getAttribute("href"),site.domain,url);
+  const mails=node=>node.querySelectorAll("a[href]").map(a=>a.getAttribute("href")||"")
+    .filter(s=>/^mailto:/i.test(s)).map(s=>s.slice(7).split("?")[0]);
+  const links=root.querySelectorAll("a[href]").slice(0,3000);
+  const names=new Set();
+  for(const a of links){
+    const label=clean(a.text);
+    if(!label||label.length>100||past.test(label))continue;
+    const who=lookup(label),u=href(a);
+    if(!u||u===url)continue;
+    if(who){
+      for(const p of who){names.add(p.key);add(u,0,p.id)}
+    }else if(nav.test(label)||(list.test(title)&&/^\d{1,3}$/.test(label))||site.faculties.has(faculty(label)))add(u,3);
+  }
+  const heads=[title,...body.querySelectorAll("h1,h2,.name-gng,.profile-name,.researcher-name,.faculty-name,.researcher_name").slice(0,15).map(e=>clean(e.text))];
+  const subjects=uniq(heads.flatMap(h=>h.split(/[|｜【】\[\]:：／]| - | – /).flatMap(s=>lookup(s)||[])));
+  if(subjects.length&&new Set(subjects.map(p=>p.key)).size===1&&(!names.size||(names.size===1&&names.has(subjects[0].key)))&&!list.test(title)){
+    const lines=body.structuredText.split(/\n/).map(clean).filter(Boolean).slice(0,160);
+    for(const p of subjects){
+      const pos=lines.findIndex(s=>nameOf(s)===p.key);
+      if(pos<0)continue;
+      const block=lines.slice(pos,pos+28);
+      const end=block.findIndex((s,i)=>i>0&&(cut.test(s)||(lookup(s)&&nameOf(s)!==p.key)));
+      const current=block.slice(0,end<0?undefined:end);
+      const local=body.querySelectorAll("a[href]").filter(a=>/^mailto:/i.test(a.getAttribute("href"))&&current.includes(clean(a.text))&&clean(a.text).length>0);
+      const mail=local.map(a=>a.getAttribute("href").slice(7).split("?")[0]);
+      const h=evidence(p,page,"profile",current,url,mail);
+      if(!h)continue;
+      record(p,h);
+      if(!p.unique||p.inferred||h.mailConflict)continue;
+      const profiles=uniq(links.map(a=>mapProfile(a.getAttribute("href"))));
+      if(profiles.length===1)add(profiles[0],1,p.id,"map");
+      for(const a of links){
+        const s=clean(a.text);
+        if(/^(?:.{0,35}研究室(?:ホームページ|サイト|HP|URL)?|laboratory(?: website)?|lab website)$/i.test(s)&&!s.includes("一覧"))add(href(a),1,p.id,"lab");
+        if(/^(?:プロフィール|研究者詳細|個人ホームページ|研究者情報|教員紹介|faculty profile|profile)$/i.test(s))add(href(a),1,p.id);
+      }
+    }
+  }
+  for(const row of body.querySelectorAll("tr,.staff-item,.member-item,.researcher,.person,.teacherList li,.card-body.result,.faculty-item").slice(0,1800)){
+    if(row.text.length>650||past.test(row.text))continue;
+    const labels=row.querySelectorAll("td,th,.name,.researcher-name,.name-gng,a");
+    const ps=uniq(labels.flatMap(n=>lookup(clean(n.text))||[]));
+    if(!ps.length||new Set(ps.map(p=>p.key)).size!==1||row.querySelectorAll(".name,.name-gng").length>1)continue;
+    const lines=row.structuredText.split(/\n/).map(clean).filter(Boolean);
+    const anchors=row.querySelectorAll("a[href]").filter(a=>lookup(clean(a.text)));
+    const ref=anchors.length===1?href(anchors[0]):"";
+    for(const p of ps){
+      const h=evidence(p,page,"directory",lines,ref,mails(row));
+      if(h)record(p,h);
+    }
+  }
+  for(const id of task.labs){
+    const p=site.ids.get(id);
+    if(!p||!p.unique||p.inferred||p.field||p.keywords)continue;
+    const a=labFieldCandidate({...p,lab:url,verifiedLabLink:true},page);
+    if(a)p.labHint=a;
+  }
+  return "read";
+}
+export function checkMap(p,page){
+  const a=supplement(p,page);
+  if(a?.major&&!p.major)p.mapMajor={major:a.major,url:page.url};
+  return !!a;
+}
+export function rating(p){
+  const detail={points:[0,0,0,0,0,0]};
+  const r=classify(p,p.hits,detail);
+  if(!p.hits.length&&p.unique&&!p.inferred&&!p.read){
+    r.reason=p.denied?"restricted":p.failed?"unreachable":"noHit";
+  }
+  if(p.unique&&!p.inferred&&!r.flags.includes("conflict")&&p.hits.some(h=>h.exactMail||h.department)){
+    const choices=p.hits.filter(h=>h.major);
+    if(p.mapMajor)choices.push(p.mapMajor);
+    if(uniq(choices.map(h=>h.major)).length===1)Object.assign(detail,{major:choices[0].major,majorURL:choices[0].url});
+    if(p.labHint)Object.assign(detail,{field:p.labHint.field,labName:p.labHint.labName,labURL:p.labHint.url});
+  }
+  return {...r,...detail};
+}

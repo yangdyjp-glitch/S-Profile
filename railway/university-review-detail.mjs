@@ -22,13 +22,13 @@ export async function reviewPage(env,input){
   const root=env.RAILWAY_VOLUME_MOUNT_PATH;
   if(!root)return {total:0,rows:[]};
   let snapshot;
-  try{snapshot=JSON.parse(await readFile(join(root,"s-profile",input.run==="previous"?baselineFile:file),"utf8"))}
+  try{snapshot=JSON.parse(await readFile(join(root,"s-profile",input.run==="pending8"?".faculty-pending8-20261231.json":input.run==="previous"?baselineFile:file),"utf8"))}
   catch(e){if(e.code==="ENOENT")return {total:0,rows:[]};throw Error("journal")}
   const term=nkey(String(input.q||"").slice(0,100));
-  const rows=snapshot.rows.filter(r=>(input.delta!=="title"||r.titleEffect)&&(!input.grade||r.grade===input.grade)&&
+  const rows=snapshot.rows.filter(r=>(input.run!=="pending8"||!input.scope||r.scope===input.scope)&&(input.delta!=="title"||r.titleEffect)&&(!input.grade||r.grade===input.grade)&&
     (!term||[r.name,r.school,r.faculty,r.mail].some(s=>nkey(s||"").includes(term))));
   rows.sort((a,b)=>b.best-a.best||a.number-b.number);
-  const start=Math.max(0,Math.min(500,Math.trunc(+input.page||0)*20));
+  const start=Math.max(0,Math.min(input.run==="pending8"?rows.length:500,Math.trunc(+input.page||0)*20));
   return {report:snapshot.report,total:rows.length,rows:rows.slice(start,start+20).map(({id,...row})=>row)};
 }
 
