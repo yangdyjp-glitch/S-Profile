@@ -59,12 +59,15 @@ export async function closeAndPilot(db,state,env,info,closed,eligible){
   const dir=join(env.RAILWAY_VOLUME_MOUNT_PATH,"s-profile");
   let stage="followup-proof";
   try{
-    const ids=await targetSet(db);
-    info("followup-proof-closing",{at:Date.now(),readOnlyProfiles:true});
-    const receipt=await sealPrevious({dir,db,state,ids,closed,eligible,info});
+    // Only the preflight which stopped before the first network request may be corrected.
     stage="pilot";
+    const previous=Number(await readFile(join(dir,".faculty-pilot-100-20261230.once"),"utf8"));
+    const sealed=Number(await readFile(join(dir,".faculty-proof-20261230-v1.done"),"utf8"));
+    assertScope(previous>=1798608132200&&previous<=1798608132410&&sealed<=previous&&sealed>=1798608130000);
+    const ids=await targetSet(db);
+    const receipt=await sealPrevious({dir,db,state,ids,closed,eligible,info});
     if(closed()||Date.now()>=cutoff)throw Error("shutdown");
-    try{await writeFile(join(dir,".faculty-pilot-100-20261230.once"),String(Date.now()),{flag:"wx",mode:0o600})}
+    try{await writeFile(join(dir,".faculty-pilot-100-20261230.ready"),String(Date.now()),{flag:"wx",mode:0o600})}
     catch(e){if(e.code==="EEXIST")return;throw e}
     await pilotOnce({db,state,receipt,seeds:env.PROFESSOR_TEN_HOUR_SEEDS,closed,info});
   }catch(e){info(stage+"-hold",{reason:safe(e),at:Date.now()})}

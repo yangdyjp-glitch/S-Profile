@@ -60,7 +60,7 @@ export async function preparePilot(db,state,receipt,started){
   const ids=await targetSet(db);
   const manual=(await groups(db,campaign+":manual-20261230:")).flat();
   const verified=new Set();
-  for(const id of ids){
+  for(const id of ids.keys()){
     const p=state.people.get(id);
     if(!p)throw Error("missing");
     if(p.academicReview?.url&&!p.merged)verified.add(id);
