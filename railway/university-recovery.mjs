@@ -25,6 +25,9 @@ export async function acquireProof(dir,start,cutoff,closed){
   if(!(previous>0&&previous<start))throw Error("missing-receipt");
   return lock(join(dir,".faculty-proof-20261230-v1"),start,cutoff,closed);
 }
+export async function acquireDetails(dir,start,cutoff,closed){
+  return lock(join(dir,".faculty-detail-v2-20261230"),start,cutoff,closed);
+}
 async function lock(base,start,cutoff,closed){
   if(Date.now()<start||Date.now()>=cutoff||closed())return;
   const file=base+".bin";

@@ -123,6 +123,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
     .sort();
   const scope = scopeKey(roots),
     allowImport = env.PROFESSOR_IMPORT === "1";
+  let reviewAttempted=false;
   const hourly = !!(roots.length && allowImport && env.PROFESSOR_SYNC === "1");
   let universityTask;
   let windowTask, recovery;
@@ -500,11 +501,12 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
         try{await census(db,saved,env,info)}
         catch(e){info("followup-hold",{stage:1,reason:e.message==="scope"?"scope":"census"})}
         // One scoped read-only review, independent of all previous campaign windows.
-        const openAt=Date.parse("2026-12-30T10:57:00Z"),expireAt=Date.parse("2026-12-30T11:39:00Z");
-        if(Date.now()>=openAt&&Date.now()<expireAt){
+        const openAt=Date.parse("2026-12-30T11:46:00Z"),expireAt=Date.parse("2026-12-30T12:32:00Z");
+        if(!reviewAttempted&&Date.now()>=openAt&&Date.now()<expireAt+7200000){
+          reviewAttempted=true;
           void import("./university-review500.mjs")
             .then(({reviewBatch500})=>reviewBatch500({db,state:saved,store,env,info,closed:()=>closed,eligible,openAt,expireAt}))
-            .catch(e=>info("review500-hold",{reason:/^(scope|readback|sample|previous|stale|incomplete|publication|leak|seeds|insufficient-[a-zA-Z]+)$/.test(e?.message)?e.message:"processing"}));
+            .catch(e=>info("check500-hold",{reason:/^(scope|journal|shutdown|lease|checkpoint|readback|sample|previous|stale|incomplete|publication|leak|seeds|insufficient-[a-zA-Z]+)$/.test(e?.message)?e.message:"processing"}));
         }
       }
       if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {

@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import {mkdtemp,mkdir,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {createDirectory} from "../railway/professor-directory.mjs";
+import {checkDetails,saveDetails,reviewPage} from "../railway/university-review-detail.mjs";
+import {mapProfile,publicURL} from "../railway/university-http.mjs";
+import {supplement} from "../railway/university-review-links.mjs";
+const base="https://www.example.ac.jp/",map="https://researchmap.jp/example_test";
+const p={name:"Test Person",school:"例大学",faculty:"文学研究科",mail:"test@example.ac.jp",mailUnique:true,
+  domain:"example.ac.jp",unique:true,stratum:"profile",home:base+"profile",homeUnique:true};
+const html="<main><h1>Test Person</h1><div>教授 文学研究科 test [at] example.ac.jp</div><a href='/lab'>研究室</a><a href='"+map+"'>外部資料</a></main>";
+const mapHTML="<h1>Test Person</h1><dl><dt>所属</dt><dd>例大学 大学院文学研究科 言語学専攻 教授</dd></dl>";
+assert.equal(supplement(p,{url:map,html:mapHTML}).major,"言語学専攻");
+assert.equal(supplement({...p,name:"Other"},{url:map,html:mapHTML}),null);
+assert.equal(publicURL(map,p.domain),"");
+for(const link of [map+"?code=x","https://researchmap.jp.evil.test/t","https://researchmap.jp/login","https://researchmap.jp/a/b","https://x@researchmap.jp/ab"])assert.equal(mapProfile(link),"");
+const people=Array.from({length:500},(_,i)=>({...p,id:String(i),unique:i!==1,mail:i===2?"other@example.ac.jp":p.mail}));
+const read=async url=>({url,checkedAt:5000,html:url===map?mapHTML:url===p.home?html:url===base+"lab"?"<h1>言語学研究室</h1>":""});
+let last,checkpoint,count=0;
+const config={people,started:4000,read,entries:[],closed:()=>false,save:async s=>{last=s;if(s.rows.length===490)checkpoint=s;count++},
+  now:()=>5000,progress:r=>assert.ok(!JSON.stringify(r).includes("example.ac.jp"))};
+const report=await checkDetails(config);
+assert.equal(report.detailRows,500);assert.equal(report.written,0);assert.ok(report.allProcessed);assert.equal(count,52);
+assert.equal(new Set(last.rows.map(x=>x.id)).size,500);
+const item=i=>last.rows.find(x=>x.number===i);
+assert.deepEqual(item(1).points,[20,20,40,10,10,0]);assert.equal(item(1).grade,"S");
+assert.equal(item(1).major,"言語学専攻");assert.equal(item(1).field,"语言学");
+assert.equal(item(2).reason,"sameName");assert.equal(item(2).major,undefined);
+assert.equal(item(3).reason,"conflict");assert.equal(item(3).field,undefined);
+const root=await mkdtemp(join(tmpdir(),"review-fixture-"));
+try{
+ const dir=join(root,"s-profile");await mkdir(dir);
+ await saveDetails(dir,last);
+ const env={RAILWAY_VOLUME_MOUNT_PATH:root};
+ const svc=createDirectory({}, {}, null,env,{scanner:()=>({catalog:true,close:()=>{}})});
+ const input={action:"check500",q:"Person"};
+ await assert.rejects(svc.handle({role:"staff"},input,true),/管理员/);
+ await assert.rejects(svc.handle({role:"admin"},input,false),/只读/);
+ const view=await svc.handle({role:"admin"},input,true);
+ assert.equal(view.total,500);assert.equal(view.rows.length,20);assert.ok(!("id" in view.rows[0]));
+ assert.equal((await reviewPage(env,{grade:"S"})).total,498);
+ svc.close();
+}finally{await rm(root,{recursive:true,force:true})}
+const resumed=await checkDetails({...config,restored:checkpoint});
+assert.equal(resumed.started,report.started);assert.equal(resumed.until,report.until);
+assert.equal(resumed.detailRows,500);assert.equal(new Set(last.rows.map(x=>x.id)).size,500);
+assert.deepEqual(resumed.grades,report.grades);
+await assert.rejects(checkDetails({...config,people:[...people].reverse(),restored:checkpoint}),/stale/);
+const expired=await checkDetails({...config,now:()=>7204000,read:async()=>assert.fail()});
+assert.equal(expired.detailRows,0);
+console.log("PASS 500 mock profiles, individual sources and points, ambiguity, private readback, access control, deadline");

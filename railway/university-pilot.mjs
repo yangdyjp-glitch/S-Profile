@@ -1,5 +1,6 @@
 // Read-only pilot. No database handle, production credentials or message body in this module.
 import {createRequire} from "node:module";
+import {profileAffiliation} from "./university-affiliation.mjs";
 import {createHash} from "node:crypto";
 import {nkey,webDomain,campus} from "./university-cohort.mjs";
 import {publicURL} from "./university-http.mjs";
@@ -64,7 +65,7 @@ const clear=s=>String(s||"").normalize("NFKC").replace(/\s+/gu," ").trim();
 const roles=/(?:特任|特命|客員|専任|特別|特定|招聘|卓越)?(?:准教授|助教|教授|講師)|\b(?:(?:associate|assistant|visiting|full|adjunct)\s+professor|professor|lecturer)\b/giu;
 const exclude=/退官|名誉|前任|歴代|元教授|退職|卒業生|訃報|過去の|兼任終了|追悼|(?:emeritus|former|retired|alumni|obituary|past members)\b|20(?:0\d|1\d|2[0-5])年度/i;
 const nameKey=s=>nkey(clear(s).replace(roles,"").replace(/(?:先生|博士)$|^Dr\.\s*/giu,"").replace(/[（）(][ァ-ヶーA-Za-z .-]+[）)]$/u,"").replace(/^[・■●:：]|[,、:：]$/g,""));
-const emailText=s=>clear(s).toLowerCase().replace(/\s*(?:\[at\]|\(at\)|【at】|@)\s*/gi,"@").replace(/\s*(?:\[dot\]|\(dot\)|【dot】)\s*/gi,".");
+const emailText=s=>clear(s).toLowerCase().replace(/\s*(?:\[at\]|\(at\)|【at】|\[アットマーク\]|\(アットマーク\)|@)\s*/gi,"@").replace(/\s*(?:\[dot\]|\(dot\)|【dot】)\s*/gi,".");
 const cleanLink=(s,p,base)=>publicURL(s,p.domain,base);
 const unique=v=>[...new Set(v.filter(Boolean))];
 const noPage=/認証|ログイン|captcha|forbidden|not found|access denied|404|403/i;
@@ -80,7 +81,7 @@ export function extract(p,page){
   const name=nkey(p.name);
   if(name.length<2)return empty;
   const exact=s=>nameKey(s)===name;
-  const headings=root.querySelectorAll("h1,h2,.researcher-name,.name-gng,.profile-name").slice(0,10);
+  const headings=root.querySelectorAll("h1,h2,h3,.researcher-name,.name-gng,.profile-name,.researcher_name,.faculty-name").slice(0,10);
   const identity=[title,...headings.map(e=>e.text)].some(h=>h.split(/[|｜【】\[\]:：／]| - | – | － /).some(exact));
   const links=root.querySelectorAll("a[href]").slice(0,2200);
   for(const a of links){
@@ -98,7 +99,7 @@ export function extract(p,page){
     const titles=unique((str.match(roles)||[]).map(nkey));
     const mails=unique(emailText(str).match(/[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}/g)||[]);
     const exactMail=!!p.mail&&mails.length===1&&mails[0]===p.mail&&campus(p.mail)===p.domain;
-    const faculty=nkey(p.faculty);
+    const faculty=nkey(p.faculty).replace(/^大学院/,"");
     evidence.push({kind,url:page.url,ref,at:page.checkedAt,exactMail,
       mailConflict:!!mails.length&&!!p.mail&&!exactMail,
       role:titles.length===1?titles[0]:"",ambiguous:titles.length>1,
@@ -106,11 +107,17 @@ export function extract(p,page){
   }
   if(identity&&!/一覧|教員検索|研究者検索|名簿|メンバー|スタッフ紹介|members|staff list/i.test(title)){
     const lines=(root.querySelector("main")||root).structuredText.split(/\n/).map(clear).filter(Boolean).slice(0,150);
-    const at=lines.findIndex(exact);
+    const at=lines.findIndex(s=>exact(s)||exact(s.replace(/^(?:氏名|教員名|名前)\s*[:：]\s*/,"")));
     if(at>=0){
-      const block=lines.slice(at,at+14);
+      const block=lines.slice(at,at+22);
       const stop=block.findIndex((v,i)=>i>0&&/経歴|学歴|略歴|研究業績|受賞|publications|career|education/i.test(v));
-      capture(block.slice(0,stop<0?undefined:stop).join(" "),"profile",page.url);
+      const current=block.slice(0,stop<0?undefined:stop);
+      capture(current.join(" "),"profile",page.url);
+      const hit=evidence.at(-1);
+      if(hit?.role&&!hit.ambiguous&&!hit.mailConflict&&p.unique&&p.faculty&&!p.inferred){
+        const affiliation=profileAffiliation(current,{...p,school:p.rawSchool||p.school});
+        if(affiliation)hit.affiliationCandidate=affiliation;
+      }
     }
   }
   for(const row of root.querySelectorAll("tr,.staff-item,.member-item,.researcher,.teacherList li,.card-body.result,.person").slice(0,1800)){
@@ -127,7 +134,7 @@ export function extract(p,page){
 
 const weights=Object.freeze({name:20,university:20,email:40,department:10,home:10,directory:10});
 // Scores route cases to a reviewer. Even a high score never authorizes a write.
-export function classify(p,hits){
+export function classify(p,hits,detail=null){
   let best=0,hasPair=false,coreProfile=false;
   const university=!!p.domain&&!p.inferred;
   const distinct=unique(hits.map(x=>x.role));
@@ -143,6 +150,10 @@ export function classify(p,hits){
     const score=core+(tied?weights.home:0)+(pair?weights.directory:0);
     // Bonus evidence cannot replace a core match or join fragments from different pages.
     if(h.kind==="profile"&&h.role&&university&&email&&h.department)coreProfile=true;
+    if(detail&&score>best && best<100){
+      detail.points=[weights.name,university?weights.university:0,email?weights.email:0,h.department?weights.department:0,tied?weights.home:0,pair?weights.directory:0];
+      detail.bestURL=h.url;
+    }
     best=Math.max(best,Math.min(100,score));
   }
   const flags=[];

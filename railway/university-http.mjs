@@ -73,7 +73,17 @@ async function request(href,robots=false){
    req.on("error",reject);
   });
 }
-export function reader(stopped,minDelay=1600){
+// Optional, profile-only supplemental source. The campus URL validator is unchanged.
+export function mapProfile(raw,base){
+  try{
+    const u=new URL(raw,base);
+    if(u.origin!=="https://researchmap.jp"||u.username||u.password||u.search||
+       !/^\/[a-zA-Z0-9][a-zA-Z0-9_.-]{1,79}\/?$/.test(u.pathname)||
+       /^\/(?:user|login|admin|search|logout|auth|api|account|edit|register|help|contact|download|settings)(?:\/|$)/i.test(u.pathname))return "";
+    u.hash="";return u.href;
+  }catch{return ""}
+}
+export function reader(stopped,minDelay=1600,linkedProfiles=false){
  const times=new Map(),bots=new Map(),paused=new Set();
  const stats={requests:0,html:0,denied:0,failed:0};
  async function pace(u,ms){
@@ -85,7 +95,8 @@ export function reader(stopped,minDelay=1600){
  }
  async function read(h,domain,task){
    try{
-    let url=publicURL(h,domain);
+    const map=linkedProfiles&&domain==="researchmap.jp";
+    let url=map?mapProfile(h):publicURL(h,domain);
     for(let k=0;k<4&&url;k++){
       const u=new URL(url);
       if(!bots.has(u.origin))bots.set(u.origin,(async()=>{
@@ -102,7 +113,7 @@ export function reader(stopped,minDelay=1600){
       const r=await request(url);
       if([429,503].includes(r.status))paused.add(u.host);
       if(task&&[408,500,502,504].includes(r.status))task.transient=true;
-      if([301,302,303,307,308].includes(r.status)){url=publicURL(r.location,domain,url);continue}
+      if([301,302,303,307,308].includes(r.status)){url=map?(mapProfile(r.location,url).replace(/\/$/,"")===url.replace(/\/$/,"")?mapProfile(r.location,url):""):publicURL(r.location,domain,url);continue}
       if(r.text){stats.html++;return {url,html:r.text,checkedAt:Date.now()}}
       break;
     }

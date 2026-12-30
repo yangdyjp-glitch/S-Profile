@@ -5,6 +5,7 @@ import { ArrowUpRight, BookOpenCheck, CloudDownload, Search } from "lucide-react
 import { PageHead } from "./workbench";
 import { useSite } from "./ui";
 import { type Professor, getDirectory, postDirectory } from "./professor-recommend";
+import { ReviewDetails } from "./professor-review-details";
 import { Report } from "./professor-report";
 
 type List = { pending?: boolean; catalog?: boolean; total?: number; count?: number; preparing?: boolean; people: Professor[]; seq: number; manager: boolean; ai: boolean };
@@ -318,6 +319,7 @@ export default function Professors() {
   const [revision, bump] = useState(0);
   const [settled, settle] = useState("");
   const [pending,setPending] = useState(false);
+  const [details,setDetails] = useState(false);
   const pool = pending ? "pending" : "official";
   const pageKey = JSON.stringify([pool,page,query,school,stage,revision]);
   const [term, search] = useState("");
@@ -381,8 +383,13 @@ export default function Professors() {
           {(pending || (list?.manager && list.catalog && !report)) && (
             <button className="btn" onClick={()=>{
               setList(undefined);setSchools([]);setSchoolError(false);setError("");showReport(false);
-              setQuery("");search("");setSchool("");setStage("");turn(0);setPending(!pending);
+              setQuery("");search("");setSchool("");setStage("");turn(0);setDetails(false);setPending(!pending);
             }}>{pending ? "返回正式教授库" : "待核实池"}</button>
+          )}
+          {list?.manager && pending && (
+            <button className="btn primary" onClick={()=>setDetails(!details)}>
+              {details ? "返回待核实列表" : "500 人核查明细"}
+            </button>
           )}
           {list?.manager && !pending && (
             <button className="btn primary" onClick={() => showReport(!report)}>
@@ -405,7 +412,7 @@ export default function Professors() {
             读取教授档案中…
           </div>
         )}
-        {report && list?.manager ? (
+        {details && pending && list?.manager ? <ReviewDetails /> : report && list?.manager ? (
           <Report seq={list.seq} reload={reload} />
         ) : (
           list && (

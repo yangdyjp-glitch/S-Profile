@@ -83,6 +83,12 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
     const action = input.action || "list",
       actorId = actor.id;
     const admin = () => check(manager, "需要系统管理员权限", 403);
+    if(action==="check500"){
+      admin();
+      check(formal&&get,"核查明细仅允许只读查看",403);
+      const {reviewPage}=await import("./university-review-detail.mjs");
+      return reviewPage(env,input);
+    }
     const pending = input.pool==="pending";
     if (pending) {
       admin();

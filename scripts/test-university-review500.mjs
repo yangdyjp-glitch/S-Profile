@@ -19,6 +19,8 @@ assert.equal(displayName("甲乙丙",[{name:"甲乙 丙"}]).value,"甲乙　丙"
 assert.equal(displayName("甲乙丙",[{name:"甲 乙丙"},{name:"甲乙 丙"}]).kind,"review");
 assert.equal(displayName("カタカナ").kind,"unsupported");
 assert.equal(displayName("甲乙丙").kind,"review");
+assert.deepEqual(displayName("三谷太郎"),{value:"三谷\u3000太郎",kind:"split"});
+assert.equal(displayName("三谷太郎",[{name:"三谷 太郎"},{name:"三 谷太郎"}]).kind,"review");
 const state={people:new Map(),sources:new Map(),files:new Map([["f",{catalog:true}]]),choices:new Map([["s",{ids:["b"]}]])};
 for(const id of ["a","b","c","d"]){
   state.people.set(id,{id,merged:id==="c",verified:id==="b",academicReview:["a","c","d"].includes(id)?{url:"https://example.ac.jp/1",values:{},source:{},date:"2026-12-29"}:undefined});
