@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import {inspect,pick,checkOne} from "../railway/university-sample-audit.mjs";
+const url="https://www.example.ac.jp/teacher";
+const r={id:"fixture",number:9,name:"Test Person",mail:"example@example.ac.jp",faculty:"文学研究科",grade:"C",flags:[],reason:"mailUnproven",best:50,points:[20,20,0,10,0,0],bestURL:url,attempts:[{url,state:"hit"},{url:"https://www.example.ac.jp/denied",state:"denied"}]};
+const rows=Array.from({length:500},(_,i)=>({...r,number:i+1,id:String(i),grade:i<2?"B":i<103?"C":"D"}));
+assert.deepEqual(pick(rows).map(x=>x.grade),["B","B","C","C","C","C","C","C"]);
+const page={url,html:'<main><h1>Test Person</h1><p>教授 文学研究科</p><a href="mailto:example@example.ac.jp">Email</a></main>'};
+const s=inspect(r,page);
+assert.ok(s.profile&&s.facultyHit&&s.role&&s.mailto&&!s.mailHit&&!s.mail);
+const a=await checkOne(r,async h=>{assert.equal(h,url);return page},()=>false);
+assert.equal(a.read,1);assert.equal(a.planned,1);
+assert.doesNotMatch(JSON.stringify(a),/Test Person|@|https:|example|文学|fixture/);
+assert.equal((await checkOne(r,async(h,d,t)=>{t.denied=true},()=>false)).denied,1);
+const other=inspect(r,{url,html:"<table><tr><td>Test Person</td><td>教授</td></tr><tr><td>Else</td><td>example@example.ac.jp</td></tr></table>"});
+assert.ok(other.mail&&!other.mailBlock&&!other.mailHit);
+console.log("PASS scoped sampling, privacy, mailto, other row, access restrictions");
