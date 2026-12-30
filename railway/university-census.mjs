@@ -80,10 +80,10 @@ export async function census(db,saved,env,info){
     let closed=false;
     const stop=()=>{closed=true};
     try{
-      const {launchProof}=await import("./university-proof-run.mjs");
+      const {closeAndPilot}=await import("./university-pilot-handoff.mjs");
       if(process.listenerCount("SIGTERM"))process.once("SIGTERM",stop);
       if(process.listenerCount("SIGINT"))process.once("SIGINT",stop);
-      await launchProof(db,saved,env,info,()=>closed,eligible);
+      void closeAndPilot(db,saved,env,info,()=>closed,eligible).catch(()=>info("pilot-hold",{reason:"setup"}));
     }catch(e){
       info("followup-proof-hold",{reason:["query","scope","claim","seeds","missing-receipt","checkpoint","readback"].includes(e.message)?e.message:"setup"});
     }
