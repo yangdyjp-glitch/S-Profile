@@ -528,6 +528,12 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
           }catch(e){info("approved33-hold",{reason:/^(scope|selection|precheck|journal|readback|publication)$/.test(e.message)?e.message:e.publicStatus===409?"revision":"processing"})}
         }
       }
+      if(mode==="sync"&&!adapters.manual&&!closed&&hourly&&Date.now()<Date.parse("2027-01-01T04:00:00Z")){
+        try{
+          const {audit}=await import("./professor-address-audit.mjs");
+          await audit({db,state:saved,store,env,info,closed:()=>closed});
+        }catch(e){info("address-review-hold",{reason:["scope","revision","readback"].includes(e.message)?e.message:"processing"})}
+      }
       if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {
         try {
           await supplement(db,saved,env,info);
