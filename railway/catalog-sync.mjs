@@ -1,3 +1,4 @@
+import { address, groupBox, personKey, institution } from "./professor-address.mjs";
 import { census } from "./university-census.mjs";
 import { supplement } from "./university-supplement.mjs";
 import { launchWindow, issue, windowKey } from "./university-window.mjs";
@@ -50,6 +51,14 @@ export function eligible(s) {
 // Match complete rows by school, name and email. Preserve administrator edits
 // and explicit splits only within the new dataset and a stable identity.
 export function assemble(state, files, rows, bindings) {
+  const variants=new Map();
+  const variant=p=>{
+    const mail=address(p.email);
+    if(!mail||groupBox(mail)||!p.school||!p.name)return;
+    const key=personKey(p.name),school=institution(p);
+    if(key&&school&&!/^x+$/.test(school))return JSON.stringify([mail,school,key]);
+  };
+  const remember=(p,id)=>{const k=variant(p);if(k)add(variants,k,id)};
   const prior = new Map(),
     ids = new Map(),
     names = new Map(),
@@ -57,6 +66,7 @@ export function assemble(state, files, rows, bindings) {
   for (const s of sourceRows(state))
     if (s.catalog) {
       add(ids, identity(s), s.professor);
+      remember({...s,...state.people.get(s.professor)?.edits},s.professor);
       const key = JSON.stringify([s.file, s.sheet, identity(s)]);
       if (!prior.has(key)) prior.set(key, []);
       prior.get(key).push(s);
@@ -64,9 +74,12 @@ export function assemble(state, files, rows, bindings) {
   const groups = new Map();
   const next = { files: new Map(bindings), sources: new Map(), people: new Map(), choices: new Map() };
   for (const [id, person] of state.people) {
+    if(person.merged && person.addressArchive)next.people.set(id,person);
     if (person.merged || (!person.manual && !person.mailFields && !person.mailEvents?.length)) continue;
     next.people.set(id, person);
-    add(ids, identity({...person.mailIdentity,...person.mailFields,...person.manual, ...person.edits}), id);
+    const effective={...person.mailIdentity,...person.mailFields,...person.manual,...person.edits};
+    add(ids, identity(effective), id);
+    remember(effective,id);
   }
   for (const f of files)
     if (!f.error)
@@ -87,9 +100,11 @@ export function assemble(state, files, rows, bindings) {
     const pool = prior.get(JSON.stringify([s.file, s.sheet, key])) || [];
     const idx = pool.findIndex((x) => x.hash === s.hash);
     const prev = idx >= 0 ? pool.splice(idx, 1)[0] : pool.length === 1 ? pool.pop() : undefined;
-    const known = ids.get(key);
+    // Never override an existing binding or collapse a previous manual split.
+    const known = ids.get(key) || variants.get(variant(s));
     const professor = prev?.professor || (known?.size === 1 ? [...known][0] : randomUUID());
     add(ids, key, professor);
+    if(!state.people.has(professor))remember(s,professor);
     const ambiguous =
       names.get(compact(s.name)).size > 1 || addresses.get(compact(s.email)).size > 1 || shared(s.email);
     const id = prev?.id || randomUUID();
@@ -381,7 +396,8 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       const perBook = new Map();
       for (const src of sourceRows(next)) add(perBook, src.file, src.professor);
       for (const f of batch.files) f.people = perBook.get(f.id)?.size || 0;
-      totals.people = next.people.size;
+      const archived = [...next.people.values()].filter(p=>p.merged).length;
+      totals.people = next.people.size-archived;
       info("assembled", { people: totals.people, rows: rows.length, groups: next.sources.size });
       if (selected) {
         const src = batch.files.find((f) => f.id === selected.id);
@@ -459,7 +475,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       }
       const verified =
         restored === expected &&
-        saved.people.size === totals.people &&
+        saved.people.size === totals.people+archived &&
         invalidSources === 0 &&
         batch.files.every((f) => (fileRows.get(f.id) || 0) === f.rows);
       const differentSchools = new Map();
@@ -499,9 +515,9 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       if(mode==="sync"&&!adapters.manual&&env.PROFESSOR_TEN_HOUR_SEEDS)await startWindow(saved);
       if(mode==="sync"&&!adapters.manual&&!closed&&hourly){
         try {
-          const {inspect}=await import("./professor-address.mjs");
-          info("address-audit",inspect(saved,store).stats);
-        }catch{info("address-audit-hold",{})}
+          const {runAddressReview}=await import("./professor-consolidate.mjs");
+          await runAddressReview({db,state:saved,store,info,env,closed:()=>closed});
+        }catch(e){info("address-hold",{reason:/^(scope|count|identity|journal|missing|readback|source|choice|verify)$/.test(e.message)?e.message:e.publicStatus===409?"revision":"processing"})}
         try{await census(db,saved,env,info)}
         catch(e){info("followup-hold",{stage:1,reason:e.message==="scope"?"scope":"census"})}
         if(!reviewAttempted&&Date.now()>=Date.parse("2026-12-31T08:40:00Z")&&Date.now()<Date.parse("2027-01-01T04:00:00Z")){

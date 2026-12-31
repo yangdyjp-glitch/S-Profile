@@ -319,6 +319,9 @@ export function summarize(person, sources, mail, today = new Date().toISOString(
   const active = sources.filter((s) => !s.removed);
   const profile = { id: person.id };
   for (const k of fields) profile[k] = edits[k] ?? active.find((s) => s[k])?.[k] ?? "";
+  const preferred=person.addressName;
+  if(preferred && !Object.hasOwn(edits,"name") && active.some(s=>s.name===preferred.raw))
+    profile.name=preferred.value;
   if (!profile.school) profile.school = active.find(s => s.schoolAnchor)?.schoolAnchor[2] || "";
   // Supplemental data never replaces a newer Drive value or an administrator edit.
   const review = person.academicReview;
