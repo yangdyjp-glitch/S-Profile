@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {serialize,deserialize} from "node:v8";
-import {scopeFor,evaluate} from "../railway/university-four.mjs";
+import {scopeFor,evaluate,discoverMissing} from "../railway/university-four.mjs";
 import {runQueue} from "../railway/university-pending8.mjs";
 import {publicURL} from "../railway/university-http.mjs";
 const root="https://www.example.ac.jp/";
@@ -44,3 +44,12 @@ for(const extra of ["博士課程修了","事務室","退職","学歴"]){
 }
 assert.equal(publicURL(root+"?choice=officehours_r","example.ac.jp"),"");
 console.log("PASS pending-only roster, four checks, false positives, isolated replay, no profile writes");
+const missing={...a,id:"misroute",name:"検証 甲",school:"东京工业大学",email:"sample@example.ac.jp"};
+const roster=scopeFor({...state,people:new Map([[missing.id,{...missing,edits:missing}]])},null,[],[]);
+assert.equal(roster.index.get(missing.id).domain,"");
+assert(discoverMissing(roster).length);
+assert.equal(roster.index.get(missing.id).domain,"isct.ac.jp");
+assert.equal(roster.index.get(missing.id).inferred,true);
+assert.equal(roster.index.get(missing.id).mail,missing.email);
+assert.deepEqual(discoverMissing(roster),[]);
+console.log("PASS campus alias discovery, no forced matches or modified email");

@@ -8,6 +8,9 @@ import {rating,nameOf} from "./university-pending-scan.mjs";
 import {entryPages,schoolDomain} from "./university-route.mjs";
 import {directories} from "./university-public-index.mjs";
 import {reader,publicURL} from "./university-http.mjs";
+import {university} from "../lib/profile/universities.mjs";
+import {schoolKey} from "./professor-names.mjs";
+import {nkey,webDomain} from "./university-cohort.mjs";
 import {shared} from "./professor-records.mjs";
 
 const begin=Date.parse("2026-12-31T13:30:00Z"),deadline=Date.parse("2027-01-03T14:00:00Z");
@@ -56,6 +59,52 @@ export function scopeFor(state,store,entries,previous){
   }
   return ctx;
 }
+// Look up names on campus rosters when the source URL or email cannot route a row.
+// Exact institutional synonyms are for discovery only. Never rewrite a school or email.
+export function discoverMissing(ctx){
+  if(ctx.discovery)return [];
+  const bySchool=new Map(),routes=[];
+  const counts={missing:0,schoolDirectory:0,invalidName:0,noSchool:0,noDomain:0};
+  const canonical=p=>university(p.rawSchool)?.ja;
+  for(const p of ctx.index.values()){
+    if(!p.domain||p.inferred||!p.campusMail)continue;
+    const school=canonical(p);
+    if(!school)continue;
+    if(!bySchool.has(school))bySchool.set(school,new Map());
+    const votes=bySchool.get(school);
+    votes.set(p.domain,(votes.get(p.domain)||0)+1);
+  }
+  for(const p of ctx.index.values()){
+    if(p.domain)continue;
+    counts.missing++;
+    const school=canonical(p);
+    if(!school){counts.noSchool++;continue}
+    if(p.key.length<2||p.key.length>70||/[\d@]|不明|待核|キャンパス|事務|窓口/.test(p.name)){
+      counts.invalidName++;continue;
+    }
+    const votes=bySchool.get(school);
+    let d=schoolDomain(schoolKey(school));
+    if(!d&&votes?.size===1&&[...votes.values()][0]>=4)d=[...votes.keys()][0];
+    if(!d){counts.noDomain++;continue}
+    if(!ctx.sites.has(d))ctx.sites.set(d,{domain:d,ids:new Map(),names:new Map(),faculties:new Set(),read:0,attempted:0,four:true});
+    const site=ctx.sites.get(d);
+    site.ids.set(p.id,p);
+    if(!site.names.has(p.key))site.names.set(p.key,[]);
+    site.names.get(p.key).push(p);
+    p.domain=d;p.inferred=true;p.directoryOnly=true;
+    const dep=nkey(p.faculty).replace(/^大学院/,"");
+    if(dep.length>=4)site.faculties.add(dep);
+    for(const url of p.urls)if(publicURL(url,d))routes.push([d,url,p.id]);
+    counts.schoolDirectory++;
+  }
+  for(const [d,site] of ctx.sites){
+    if(![...site.ids.values()].some(p=>p.directoryOnly))continue;
+    routes.push([d,"https://www."+d+"/"]);
+    for(const url of ctx.entries)if(webDomain(url)===d)routes.push([d,url]);
+  }
+  ctx.discovery=counts;
+  return routes;
+}
 export async function verifyFour({load,store,env,closed,info}){
   if(closed()||Date.now()<begin||Date.now()>=deadline-90000||
     env.RAILWAY_SERVICE_ID!=="6698fe26-d4b6-4535-b3a1-ae908005cf70"||
@@ -74,6 +123,8 @@ export async function verifyFour({load,store,env,closed,info}){
     catch(e){if(e.code!=="ENOENT")throw Error("journal")}
     ctx=scopeFor(await load(),store,[...new Set([...extra,...directories,...seeds])],previous);
   }
+  const routes=discoverMissing(ctx);
+  info("faculty-four-discovery",ctx.discovery);
   const path=join(dir,".faculty-four-v1.json");
   const save=async ({rows,report})=>{
     if(stop()&&Date.now()<deadline-90000)throw Error("lease");
@@ -83,7 +134,7 @@ export async function verifyFour({load,store,env,closed,info}){
       const outcome=r.grade==="S"?"confirmed":r.reason==="conflict"?"conflict":r.scope==="matched"?"partial":"unmatched";
       totals[outcome]++;
     }
-    Object.assign(report,totals);
+    Object.assign(report,totals,{discovery:ctx.discovery});
     const bytes=JSON.stringify({rows,report});
     await writeFile(path+".tmp",bytes,{mode:0o600});
     if(!lease.valid())throw Error("lease");
@@ -94,5 +145,5 @@ export async function verifyFour({load,store,env,closed,info}){
   };
   const journal={...lease,save:data=>lease.save({...data,roster:ctx})};
   const log=(stage,data)=>info(stage.replace("pending8","faculty-four"),data);
-  if(!stop())await runQueue({...ctx,evaluate,deadline},journal,reader(stop,2500,true).read,stop,save,log);
+  if(!stop())await runQueue({...ctx,evaluate,deadline,routes},journal,reader(stop,2500,true).read,stop,save,log);
 }

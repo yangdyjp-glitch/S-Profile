@@ -134,6 +134,9 @@ export async function runQueue(ctx,lease,read,stop,save,info,now=Date.now){
       q.sort((a,b)=>a.rank-b.rank);
     }
   }
+  if(prior&&ctx.routes){
+    for(const [domain,url,id] of ctx.routes)enqueue(sites.get(domain),url,id?1:2,id);
+  }
   let remaining=tasks.size-stats.requests;
   if(remaining<0||!sites.size)throw Error("scope");
   const pending=()=>[...tasks.values()].filter(t=>!t.done);
