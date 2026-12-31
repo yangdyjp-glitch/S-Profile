@@ -500,11 +500,12 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       if(mode==="sync"&&!adapters.manual&&!closed&&hourly){
         try{await census(db,saved,env,info)}
         catch(e){info("followup-hold",{stage:1,reason:e.message==="scope"?"scope":"census"})}
-        if(!reviewAttempted&&Date.now()>=Date.parse("2026-12-31T05:43:00Z")&&Date.now()<Date.parse("2026-12-31T06:45:00Z")){
+        if(!reviewAttempted&&Date.now()>=Date.parse("2026-12-31T06:11:00Z")&&Date.now()<Date.parse("2026-12-31T06:29:00Z")){
           reviewAttempted=true;
-          void import("./university-person100.mjs")
-            .then(({person100})=>person100({state:saved,store,env,info,closed:()=>closed}))
-            .catch(e=>info("person100-hold",{reason:/^(scope|baseline|cohort|stale|lease|journal|checkpoint|seeds|closed)$/.test(e.message)?e.message:"processing",type:e.name}));
+          try{
+            const {sample20}=await import("./university-review20.mjs");
+            await sample20({state:saved,store,env,closed:()=>closed,info});
+          }catch(e){info("review20-hold",{reason:/^(baseline|quota-(B|name|school|difficult))$/.test(e.message)?e.message:"processing"})}
         }
       }
       if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {
