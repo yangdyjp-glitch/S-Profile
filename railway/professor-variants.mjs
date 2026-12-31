@@ -94,7 +94,7 @@ export function verifyVariants(state,store,counts){
   for(const {id,archived,others,name,mail,status,n} of counts.items){
     const p=byId.get(id);
     check(p&&p.name===name&&address(p.email)===mail&&severity.indexOf(p.status)>=severity.indexOf(status)&&
-      archived.every(k=>state.people.get(k)?.merged===id)&&others.every(valid),"第 "+n+" 组回读不符",409);
+      archived.every(k=>state.people.get(k)?.merged===id)&&others.every(k=>valid(k)||(state.people.get(k)?.merged===id&&state.people.get(k)?.cellArchive===true)),"第 "+n+" 组回读不符",409);
   }
 }
 export async function reviewVariants(db,store,actor,input,get){

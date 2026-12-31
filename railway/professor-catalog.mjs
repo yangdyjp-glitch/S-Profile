@@ -482,7 +482,7 @@ function findLayout(sheet) {
     .map(([j]) => j);
   return { head: i, col, keys, groups, mailMode, numbered };
 }
-export async function parseCatalog(bytes) {
+export async function parseCatalog(bytes, inspectRow) {
   if (!bytes?.length || bytes.length >= 16777216) throw Error("size");
   const zip = await JSZip.loadAsync(bytes);
   const entries = Object.values(zip.files);
@@ -528,6 +528,7 @@ export async function parseCatalog(bytes) {
         raw = get(3),
         name = get(4);
       const email = cell(3) ? cellEmail(cell(3)) : "";
+      if(typeof inspectRow==="function")inspectRow(sheet.name,row.number,{name,email,school,faculty});
       if (!school && !faculty && !name && !email && !raw) return;
       if (classify(school) === 0 && classify(faculty) === 1 && classify(name) === 4) return;
       if (email) foundMail++;
