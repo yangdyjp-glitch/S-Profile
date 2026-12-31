@@ -71,9 +71,30 @@ function addKey(map,key,p){
   if(!map.has(key))map.set(key,new Set());
   map.get(key).add(p);
 }
+// Separate observation cohort. Do not alter eligibility for scoring or email lookup.
+export function observeB(index,prior,plan){
+  const buckets=new Map();
+  for(const r of prior.rows){
+    const p=index.get(r.id);
+    if(r.grade!=="B"||!p||!p.domain||p.inferred||plan.manual.get(r.id)!=="ambiguousIdentity"||
+      r.flags.includes("conflict")||!p.name||p.name!==r.name||p.rawSchool!==r.school||p.mail!==r.mail||p.faculty!==r.faculty)continue;
+    const seed=unique([r.bestURL,p.home,p.lab,...p.urls].map(u=>valid(u,p.domain)));
+    if(!seed.length)continue;
+    if(!buckets.has(p.domain))buckets.set(p.domain,[]);
+    buckets.get(p.domain).push({id:p.id,domain:p.domain,key:"B",grade:"B",seed,observe:true});
+  }
+  const out=[];
+  while(out.length<plan.shortage.B){
+    const n=out.length;
+    for(const pool of buckets.values())if(pool.length&&out.length<plan.shortage.B)out.push(pool.shift());
+    if(out.length===n)break;
+  }
+  return out;
+}
 export function buildCampus(domain,people){
   const names=new Map(),mails=new Map(),faculties=new Map();
   for(const p of people){
+    if(p.observe&&domain&&p.domain===domain&&!p.inferred){addKey(names,nameOf(p.name),p);continue}
     if(!domain||p.domain!==domain||p.inferred||!p.unique||!p.mailUnique||!p.campusMail||campus(p.mail)!==domain)continue;
     addKey(names,nameOf(p.name),p);
     addKey(mails,p.mail,p);
@@ -184,6 +205,7 @@ export function inspectCampus(site,page){
   return result;
 }
 export function decideCandidate(p,results){
+  if(p.observe)return {status:"manual",warnings:["observation"]};
   const hits=results.flatMap(x=>x.hits).filter(x=>x.id===p.id).map(x=>x.hit);
   const warnings=unique(results.flatMap(x=>x.warnings).filter(x=>x.id===p.id).map(x=>x.reason));
   if(!p.unique||!p.mailUnique||p.inferred||!p.campusMail||!p.domain||campus(p.mail)!==p.domain||warnings.length)

@@ -6,7 +6,7 @@ type Row={number:number;name:string;school:string;faculty?:string;mail?:string;h
  grade:string;best:number;reason:string;flags:string[];read:number;points:number[];bestURL?:string;
  major?:string;majorURL?:string;field?:string;labName?:string;labURL?:string;attempts:{url:string;state:string}[]};
 type Result={report?:{detailRows:number;sample:number;final:boolean;pages:number;at:number};total:number;rows:Row[]};
-const labels:Record<string,string>={mixedBlock:"多人或多邮箱，需人工复核",unmatched:"未命中姓名",noRoute:"缺少可核查的校方入口",indexOnly:"仅查到校级页面",unreadable:"校方页面未能读取",waiting:"尚未访问",skipped:"排除历史页面",strong:"四项匹配，待复核",review:"优先复核",conflict:"证据冲突",sameName:"同名待区分",
+const labels:Record<string,string>={observation:"B 级观察组 · 身份待核对，不评级",mixedBlock:"多人或多邮箱，需人工复核",unmatched:"未命中姓名",noRoute:"缺少可核查的校方入口",indexOnly:"仅查到校级页面",unreadable:"校方页面未能读取",waiting:"尚未访问",skipped:"排除历史页面",strong:"四项匹配，待复核",review:"优先复核",conflict:"证据冲突",sameName:"同名待区分",
  noSchool:"大学依据不足",noHit:"未找到姓名匹配",roleMissing:"缺少明确职称",mailUnproven:"邮箱未获佐证",
  partial:"仅部分匹配",linkedEvidence:"名录与主页互证",restricted:"网页访问受限",unreachable:"页面读取失败",
  noLink:"没有可读链接",parseError:"页面解析失败",denied:"受限",failed:"读取失败",hit:"姓名命中",read:"已读",supplement:"补充依据"};

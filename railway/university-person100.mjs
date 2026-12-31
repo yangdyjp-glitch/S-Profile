@@ -5,7 +5,7 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {reader,mapProfile} from "./university-http.mjs";
 import {webDomain} from "./university-cohort.mjs";
 import {digest} from "./professor-ai.mjs";
-import {planPilot,buildCampus,inspectCampus,decideCandidate,valid} from "./university-person-search.mjs";
+import {planPilot,observeB,buildCampus,inspectCampus,decideCandidate,valid} from "./university-person-search.mjs";
 import {prepare} from "./university-pending8.mjs";
 import {scan} from "./university-pending-scan.mjs";
 import {classify} from "./university-pilot.mjs";
@@ -33,7 +33,7 @@ function delta(o,a,b){
 export async function compare({people,entries,started,read,lease,closed,save,info,now=Date.now}){
   const until=started+span;
   if(people.length!==100||new Set(people.map(p=>p.id)).size!==100||started>now())throw Error("cohort");
-  const signature=digest(people.map(p=>[p.id,p.mail,p.name,p.faculty,p.domain,p.group,p.previous.grade]));
+  const signature=digest(people.map(p=>[p.id,p.mail,p.name,p.faculty,p.domain,p.group,!!p.observe,p.previous.grade]));
   const previous=lease.state;
   if(previous&&previous.signature!==signature)throw Error("stale");
   const sites=new Map(),groupSize={};
@@ -64,7 +64,7 @@ export async function compare({people,entries,started,read,lease,closed,save,inf
   if(!previous){
     for(const p of people){
       for(const u of p.seed.slice(0,10))add(p.domain,u,"seed",p.id,0,u===p.lab);
-      if(p.hint)add(p.domain,p.hint,"map",p.id);
+      if(!p.observe&&p.hint)add(p.domain,p.hint,"map",p.id);
     }
     for(const u of entries){const d=webDomain(u);if(campus.has(d))add(d,u,"entry")}
     for(const d of sites.keys())add(d,"https://www."+d+"/","entry");
@@ -114,7 +114,7 @@ export async function compare({people,entries,started,read,lease,closed,save,inf
             for(const link of parsed.routes.slice(0,160))add(t.d,link.url,link.type,link.id,t.depth+1,link.lab);
             for(const id of unique([...t.labs,...t.ids])){
               const p=old.ids.get(id);
-              if(!p||p.field||p.keywords||!(p.lab===page.url||t.labs.has(id)))continue;
+              if(!p||p.observe||p.field||p.keywords||!(p.lab===page.url||t.labs.has(id)))continue;
               const lab=labFieldCandidate({...p,lab:page.url,verifiedLabLink:true},page);
               if(lab)obs.get(id).labs.push(lab);
             }
@@ -138,6 +138,7 @@ export async function compare({people,entries,started,read,lease,closed,save,inf
   function snapshot(final){
     const rows=[],baseline=counts(),current=counts(),control=counts(),grades={},priorGrades={},groups={},coverage={},vsPrior={},vsControl={};
     let majors=0,fields=0,newMail=0,lostMail=0,manual=0;
+    const observation={sample:0,linked:0,nameClues:0,conflicts:0,sameName:0,mailRisk:0};
     for(const p of people){
       const prior=p.previous,o=obs.get(p.id),r=decideCandidate(p,[o]);
       const legacy={points:[0,0,0,0,0,0]};
@@ -145,12 +146,20 @@ export async function compare({people,entries,started,read,lease,closed,save,inf
       const read=o.attempts.filter(a=>a.source!=="map"&&["read","hit"].includes(a.state)).length;
       const eligible=r.status==="candidate",warn=r.status==="manual";
       const grade=eligible?r.grade:warn||!read?non:"D";
-      const oldGrade=o.control.length?old.grade:read?"D":non;
+      const oldGrade=p.observe?non:o.control.length?old.grade:read?"D":non;
       const points=eligible?r.points:[0,0,0,0,0,0];
       const scope=o.hits.length?"matched":warn?"manual":read?"linked":schoolReads.has(p.domain)?"indexOnly":o.attempts.length?"unreadable":"waiting";
       inc(coverage,scope);inc(grades,grade);inc(priorGrades,prior.grade);
       const before={matched:prior.scope==="matched",personal:["matched","linked"].includes(prior.scope),points:prior.points,grade:prior.grade};
       const after={matched:!!o.hits.length,personal:!!read,points,grade};
+      if(p.observe){
+        observation.sample++;
+        if(read)observation.linked++;
+        if(o.hits.length)observation.nameClues++;
+        if(o.warnings.length)observation.conflicts++;
+        if(!p.unique)observation.sameName++;
+        if(!p.mailUnique||!p.campusMail)observation.mailRisk++;
+      }else{
       tally(baseline,before);tally(current,after);
       tally(control,{matched:!!o.control.length,personal:!!o.control.length||o.attempts.some(a=>a.source==="seed"&&["read","hit"].includes(a.state)),grade:oldGrade,points:legacy.points});
       const g=groups[p.group]??={before:counts(),after:counts()};
@@ -158,6 +167,7 @@ export async function compare({people,entries,started,read,lease,closed,save,inf
       delta(vsPrior,prior.grade,grade);delta(vsControl,oldGrade,grade);
       if(!before.points[2]&&points[2])newMail++;
       if(before.points[2]&&!points[2])lostMail++;
+      }
       if(warn)manual++;
       const extra={};
       if(eligible&&(points[2]||points[3])){
@@ -170,13 +180,13 @@ export async function compare({people,entries,started,read,lease,closed,save,inf
         }
       }
       rows.push({id:p.id,number:rows.length+1,name:p.name,school:p.rawSchool,faculty:p.faculty,mail:p.mail,home:p.home,lab:p.lab,
-        group:p.group,previousGrade:prior.grade,previousScore:prior.best,legacyGrade:oldGrade,legacyScore:old.best,
+        group:p.group,previousGrade:prior.grade,previousScore:prior.best,legacyGrade:p.observe?undefined:oldGrade,legacyScore:p.observe?undefined:old.best,
         points,grade,best:r.best||0,bestURL:r.bestURL,flags:r.flags||r.warnings||[],read,scope,attempts:o.attempts,
         reason:warn?r.warnings[0]||"conflict":r.reason||(scope==="linked"?"noHit":scope),...extra});
     }
     return {rows,report:{started,until,at:now(),sourceStarted:1798664980843,readOnly:true,written:0,sample:people.length,
       detailRows:rows.length,domains:sites.size,groupSize,...stats,remainingURLs:tasks.size-stats.requests,coverage,
-      baseline,current,control,grades,priorGrades,vsPrior,vsControl,newMail,lostMail,manual,majors,fields,groups,final,
+      baseline,current,control,observation,grades,priorGrades,vsPrior,vsControl,newMail,lostMail,manual,majors,fields,groups,final,
       timedOut:now()>=until-60000}};
   }
   async function checkpoint(){
@@ -209,15 +219,8 @@ export async function person100({env,state,store,closed,info}){
   const dir=join(env.RAILWAY_VOLUME_MOUNT_PATH,"s-profile");
   const marker=join(dir,".person100-20261231-v1.once");
   const path=join(dir,".person100-20261231-v1.json");
-  let started;
-  try{started=Number(await readFile(marker,"utf8"))}
-  catch(e){
-    if(e.code!=="ENOENT")throw e;
-    started=Date.now();if(started>=lastStart)return;
-    try{await writeFile(marker,String(started),{mode:0o600,flag:"wx"})}
-    catch(e){if(e.code==="EEXIST")return;throw e}
-  }
-  if(!Number.isSafeInteger(started)||started<openAt||started>=lastStart)throw Error("scope");
+  const started=Number(await readFile(marker,"utf8"));
+  if(started!==1798696135053)throw Error("scope");
   const until=started+span;
   if(Date.now()>=until-60000)return;
   const lease=await acquirePerson100(dir,started,until,closed);
@@ -225,7 +228,9 @@ export async function person100({env,state,store,closed,info}){
   const prior=JSON.parse(await readFile(join(dir,".faculty-pending8-20261231.json"),"utf8"));
   if(prior.report.sample!==15604||prior.report.written!==0)throw Error("baseline");
   const {index}=prepare(state,store,[]);
-  const {selected,shortage}=planPilot(index,prior);
+  const plan=planPilot(index,prior);
+  const {selected,shortage}=plan;
+  selected.push(...observeB(index,prior,plan));
   if(selected.length!==100){
     info("person100-shortage",{started,until,selected:selected.length,shortage});throw Error("cohort");
   }
@@ -233,7 +238,7 @@ export async function person100({env,state,store,closed,info}){
   const people=selected.map(s=>{
     const previous=refs.get(s.id);
     const seed=unique([...s.seed,...previous.attempts.filter(a=>a.state==="hit"||a.state==="read").map(a=>a.url)]);
-    return {...index.get(s.id),group:s.key,seed,previous};
+    return {...index.get(s.id),group:s.key,observe:!!s.observe,seed,previous};
   });
   const entries=unique([...directories,...entryPages(env.PROFESSOR_TEN_HOUR_SEEDS)]);
   const save=async value=>{
