@@ -96,7 +96,7 @@ export function planRoster(state,store,entries){
     if(archived&&/^(.+?大学)\1+$/u.test(compact(a.school))&&compact(a.school)===compact(archived.profile.school).repeat(3))
       edits.school=archived.profile.school;
     if(n===-211)edits.name=corrected;
-    const e={n,id,from,source:p.id,name:edits.name||a.name,school:a.school,old:p.email,next:mail,status:mergedStatus,
+    const e={n,id,from,source:p.id,name:edits.name||a.name,school:edits.school??a.school,old:p.email,next:mail,status:mergedStatus,
       kind:existing?"沿用原档归并":n<0?(from?"补录并归并":"补录"):(from?"纠正并归并":"纠正"),alias:from?archived.profile.name:""};
     set(id,{edits,rosterReview:{...e,batch}});
     used.add(id);events.push(e);

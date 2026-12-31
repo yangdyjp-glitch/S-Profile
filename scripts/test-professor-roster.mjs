@@ -24,7 +24,10 @@ try{
  gap.people.set("peer",{id:"peer"});
  gap.sources.set("z",{...gap.sources.get("z"),faculty:"国际社会科学府"});
  gap.sources.set("peer",{...gap.sources.get("z"),id:"peer",professor:"peer",email:"example-test@ynu.ac.jp",faculty:"国際社会科学府·研究院"});
+ gap.sources.set("peer",{...gap.sources.get("peer"),school:"九 州 大 学 九 州 大 学 九 州 大 学"});
+ gap.sources.set("z",{...gap.sources.get("z"),school:"九州大学"});
  const linked=planRoster(gap,store,[]);
+ assert.equal(linked.report.events[0].school,"九州大学");
  assert.equal(linked.report.retained,1);assert.equal(linked.work.people.get("z").merged,"peer");
  assert.equal(linked.work.people.get("peer").edits.status,"待核实");
  gap.sources.set("peer",{...gap.sources.get("peer"),faculty:"農学部"});
