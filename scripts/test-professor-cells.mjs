@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import ExcelJS from "exceljs";
+import {cellLabel,parseCatalog,columns} from "../railway/professor-catalog.mjs";
+const rich={richText:[{text:"示例 "},{text:"教师"}]};
+assert.equal(cellLabel({hyperlink:"https://example.invalid",text:rich}),"示例 教师");
+assert.equal(cellLabel({formula:"test",result:{text:rich}}),"示例 教师");
+assert.equal(cellLabel({unknown:true}),"");
+const wb=new ExcelJS.Workbook(), sheet=wb.addWorksheet("Cases");
+sheet.addRow(columns);
+for(const n of ["[object Object]",rich,"老师[object Object]"])sheet.addRow(["示例大学","示例学部","","demo@example.invalid",n]);
+const parsed=await parseCatalog(await wb.xlsx.writeBuffer());
+assert.deepEqual(parsed.records.map(r=>r.name),["示例 教师"]);
+assert.equal(parsed.rejected.length,2);
+console.log("Cell tests passed");

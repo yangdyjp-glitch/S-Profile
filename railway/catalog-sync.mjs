@@ -534,6 +534,12 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
           await audit({db,state:saved,store,env,info,closed:()=>closed});
         }catch(e){info("address-review-hold",{reason:["scope","revision","readback"].includes(e.message)?e.message:"processing"})}
       }
+      if(mode==="sync"&&!adapters.manual&&!closed&&hourly&&Date.now()<Date.parse("2027-01-01T04:00:00Z")){
+        try{
+          const {reviewCells}=await import("./professor-cell-review.mjs");
+          await reviewCells({db,state:saved,store,env,info,books,closed:()=>closed,read:f=>readCatalogBook(f,headers)});
+        }catch(e){info("cell-review-hold",{reason:["scope","revision","readback"].includes(e.message)?e.message:"processing"})}
+      }
       if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {
         try {
           await supplement(db,saved,env,info);

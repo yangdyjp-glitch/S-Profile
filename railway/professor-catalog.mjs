@@ -75,14 +75,17 @@ const missing = (v) =>
   /^(?:[-—–~－/／?？.。×＊*]+|无|暂无|没有|不明|不详|待定|未定|待查|待补充|なし|無し|无链接|无邮箱|N\/A|NULL|#N\/A|#REF!)$/i.test(
     norm(v),
   );
+// ExcelJS can wrap rich text inside the display value of a hyperlink.
+export function cellLabel(v, depth = 0) {
+  if (v == null || depth > 6 || v.error) return "";
+  if (typeof v !== "object" || v instanceof Date) return String(v);
+  if (Array.isArray(v.richText)) return v.richText.map(t => cellLabel(t?.text, depth+1)).join("");
+  return cellLabel(v.text ?? v.result, depth+1);
+}
 function value(cell, col) {
   const v = cell.value;
   if (v == null || v.error || v.result?.error) return "";
-  const raw = text(
-    v.richText
-      ? v.richText.map((t) => t.text).join("")
-      : (v.text ?? (typeof v === "object" && !(v instanceof Date) ? v.result : v)),
-  );
+  const raw = text(cellLabel(v));
   const url = text(v.hyperlink || /^\s*=?HYPERLINK\(\s*"([^"]+)"/i.exec(v.formula || "")?.[1]);
   if (col === 4 && !emailOf(raw) && /^mailto:/i.test(url)) return url.slice(7).split("?")[0];
   if ((col === 8 || col === 9) && !web(raw) && web(url)) return url;
@@ -538,7 +541,7 @@ export async function parseCatalog(bytes) {
           (j === 3 && !email) ||
           (j === 4 &&
             (!/[\p{L}]/u.test(v) ||
-              v.length > 150 ||
+              v.length > 150 || /\[object\s+Object\]/i.test(v) ||
               /[<>@\r\n]|^https?:|^教授姓名$|测试|^test$|^(?:教授|准教授|助教|讲师|講師|副教授|教员|事務局|研究室|招生办|教务处|事务室|办公室|問い合わせ|連絡先|未确认|未知)$/i.test(
                 v,
               ))) ||
