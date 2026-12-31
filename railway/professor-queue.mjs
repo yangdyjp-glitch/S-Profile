@@ -3,7 +3,8 @@ import { testSubject } from "./sync-checks.mjs";
 import { randomUUID } from "node:crypto";
 import { keywordLimit } from "./professor-keywords.mjs";
 import { compact } from "./professor-ai.mjs";
-import { formalList } from "./professor-publication.mjs";
+import { queueMatches, restricted } from "./professor-queue-match.mjs";
+import { official, formalList } from "./professor-publication.mjs";
 import { change, snapshot, requireValue as check } from "./professor-store.mjs";
 import { emailOf, rank, shared, web } from "./professor-records.mjs";
 import { readProfiles, sortCatalog } from "./professor-pages.mjs";
@@ -53,7 +54,7 @@ function sorted(state, store, catalog, formal=false) {
   return formalList(state,store,formal);
 }
 
-export async function queueRequest({db, store, scan, page, formal=false, actorId, input, get, service}) {
+export async function queueRequest({db, store, scan, page, formal=false, manager=false, actorId, input, get, service}) {
   const {action} = input;
   const reading = action === "queue-count" || action === "queue";
   check(get === (reading || action === "queue-find"), "请求方式无效", 405);
@@ -80,9 +81,12 @@ export async function queueRequest({db, store, scan, page, formal=false, actorId
   if (bySelection) check(Array.isArray(input.ids) && input.ids.length>0 && input.ids.length<=60 &&
     input.ids.every(id=>typeof id==="string" && id.length<=128), "请勾选教授");
   if (preview || (action === "queue-add" && !bySelection)) {
-    if (preview) check(input.workbookService === service.id, "文件与当前申请服务不符",409);
+    if (preview || input.choices !== undefined) check(input.workbookService === service.id, "文件与当前申请服务不符",409);
     const workbook = input.workbookService !== undefined;
     if (workbook) check(input.workbookService === service.id, "文件与当前申请服务不符",409);
+    if (input.choices !== undefined) check(!preview && Array.isArray(input.choices) &&
+      input.choices.length === input.rows?.length && input.choices.every(x => x === null ||
+        (typeof x?.id === "string" && typeof x.version === "string")), "核对结果无效，请重新选择文件");
     const limit = workbook ? 300 : 50;
     check(Array.isArray(input.rows) && input.rows.length && input.rows.length<=limit, "每批可录入 1–"+limit+" 位教授");
   }
@@ -111,36 +115,46 @@ export async function queueRequest({db, store, scan, page, formal=false, actorId
     ids.delete(input.id);
   } else {
     const byId = new Map(list.map(({profile:p})=>[p.id,p]));
+    const addresses = new Set([...ids].map(id=>compact(byId.get(id)?.email)).filter(Boolean));
     const pick = (p, line="") => {
-      check(p && !["暂停联系","停止联系"].includes(p.status),line+"档案不存在或已限制联系",409);
-      if (ids.has(p.id) || contacted(p)) { skipped++; return; }
+      check(p && !restricted(p),line+"档案不存在或已限制联系",409);
+      if (ids.has(p.id) || contacted(p) || addresses.has(compact(p.email))) { skipped++; return; }
+      if (p.email) addresses.add(compact(p.email));
       ids.add(p.id);
       added++;
     };
     if (input.rows !== undefined) {
-      const byAddress = new Map(), byIdentity = new Map();
-      const key = p => JSON.stringify([compact(schoolLabel(p.school, p.email)),compact(p.name)]);
-      for (const p of byId.values()) {
-        const address = compact(p.email);
-        if (address) byAddress.set(address,byAddress.has(address) ? null : p);
-        byIdentity.set(key(p),true);
-      }
+      const matcher = queueMatches(byId.values(), p => byId.has(p.id) &&
+        (!formal || manager || official(state.people.get(p.id))));
       const consider = (row, i) => {
         const p = publicRecord(row, i);
-        const address = compact(p.email);
-        if (byAddress.has(address)) {
-          const prior = byAddress.get(address);
-          check(prior && key(prior)===key(p),"第 "+(i+1)+" 条邮箱关联不同或多份档案，请核对后从教授库选择",409);
-          pick(prior,"第 "+(i+1)+" 条");
+        const line = "第 "+(i+1)+" 条";
+        const match = matcher.find(p);
+        const choice = input.choices?.[i];
+        if (choice) {
+          // Recompute eligibility on the current snapshot, including the actor's access.
+          const selected = match.candidates?.find(c => c.id === choice.id && c.version === choice.version);
+          check(selected, line+"所选档案已变化或不可用，请重新预览",409);
+          pick(byId.get(selected.id),line);
           return;
         }
-        check(!byIdentity.has(key(p)), "第 "+(i+1)+" 条同校同名但邮箱不同，请先核实教授档案",409);
+        if (match.reuse) {
+          pick(match.reuse,line);
+          return;
+        }
+        if (match.reason) {
+          if (!preview) check(false,line+match.reason+"，请重新预览",409);
+          const candidates = match.candidates?.filter(c=>!contacted(c) && !addresses.has(compact(c.email)));
+          if (match.candidates?.length && !candidates.length) { skipped++; return; }
+          const reason = candidates && !candidates.length ? match.reason+"，暂无可选档案，请联系管理员核对" : match.reason;
+          issues.push({index:i,reason,...(candidates?.length ? {candidates} : {})});
+          return;
+        }
         if (contacted(p)) { skipped++; return; }
         const id = randomUUID();
         additions.push({id,manual:p});
         const profile = {...p,id};
-        byAddress.set(address,profile);
-        byIdentity.set(key(p),true);
+        matcher.register(profile);
         pick(profile);
       };
       for (const [i,row] of input.rows.entries()) {

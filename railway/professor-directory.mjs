@@ -101,7 +101,7 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
         : (await scope(actor,student)).list.find(s => s.id === id);
       if (get && action === "queue-count" && !service) return {allowed:false};
       check(service?.student === student && service.id === id && service.serviceType !== "teaching", "无权操作这份申请服务", 403);
-      const result = await queueRequest({db, store, scan, page, formal, actorId, input, get, service});
+      const result = await queueRequest({db, store, scan, page, formal, manager, actorId, input, get, service});
       if (action === "queue-count" && manager && recommend) result.recommend = true;
       return result;
     }

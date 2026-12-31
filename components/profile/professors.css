@@ -316,3 +316,13 @@
   box-shadow: inset 0 0 0 1px var(--primary);
 }
 .pf-queue .pf-file-drop:disabled { cursor: progress; opacity: .7; }
+
+.pf-match-list { max-height: min(43vh, 440px); overflow: auto; margin-block: 10px; }
+.pf-queue .pf-match { min-width: 0; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line, #dde1e5); border-radius: 8px; }
+.pf-match legend { font-weight: 600; padding-inline: 4px; color: var(--primary); }
+.pf-match-columns { display: grid; grid-template-columns: 1fr 1.2fr; gap: 14px; overflow-wrap: anywhere; }
+.pf-match-data { display: grid; gap: 3px; }
+.pf-queue .pf-match-option { display: flex; align-items: flex-start; gap: 8px; margin-block: 4px; padding: 7px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
+.pf-match-option:has(:checked) { background: var(--tint); border-color: var(--primary); }
+.pf-queue .pf-match-option input[type="radio"] { flex: 0 0 16px; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--primary); }
+@media (max-width: 640px) { .pf-match-columns { grid-template-columns: 1fr; gap: 8px; } }

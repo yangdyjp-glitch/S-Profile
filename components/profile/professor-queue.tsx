@@ -51,9 +51,19 @@ export function PendingCount({target, pending, standalone=false}: {target:Target
     <div className="student-mail-counts">{button}</div></section> : button;
 }
 
+type ImportRow = Record<string,string>;
+type Candidate = {id:string;version:string;name:string;school:string;faculty:string;email:string;title:string;labName:string};
+type ReviewRow = WorkbookIssue & {row?:ImportRow;candidates?:Candidate[];choice?:Candidate};
+function Comparison({profile}:{profile:ImportRow | Candidate}) {
+  return <span className="pf-match-data">
+    <strong>{profile.name || "姓名待核实"} {profile.title}</strong>
+    <span>{[profile.school,profile.faculty,profile.labName].filter(Boolean).join(" · ")}</span>
+    <span>{profile.email}</span>
+  </span>;
+}
 type ImportCheck = {
   student:string; service:string; filename:string; sheet:string; count:number; skipped:number;
-  rows:Record<string,string>[]; rowNumbers:number[]; issues:WorkbookIssue[];
+  rows:Record<string,string>[]; rowNumbers:number[]; issues:ReviewRow[];
 };
 
 function ProfessorQueue({target}:{target:Target}) {
@@ -108,11 +118,29 @@ function ProfessorQueue({target}:{target:Target}) {
     }
     finally{setBusy(false);}
   }
+  const resolved = check?.issues.filter(item=>item.choice).length ?? 0;
+  const total = (check?.rows.length ?? 0) + resolved;
+  function resolveRow(line:number,choice?:Candidate) {
+    if(choice && check?.issues.some(i=>i.line!==line && i.choice?.email.toLowerCase()===choice.email.toLowerCase())){
+      fail("其他行已选择这个邮箱，请先取消重复选择");return;
+    }
+    fail("");
+    setCheck(plan=>plan && {...plan,issues:plan.issues.map(item=>item.line===line?{...item,choice}:item)});
+  }
   async function confirmImport(plan:ImportCheck) {
     if(plan.service!==service || plan.student!==student) {
       fail("学生或申请服务已切换，请重新选择文件");return;
     }
-    if(plan.rows.length) await save({workbookService:service,rows:plan.rows},false,plan.rowNumbers,plan.skipped,plan.issues.length);
+    const rows=[...plan.rows], numbers=[...plan.rowNumbers];
+    const choices:({id:string;version:string}|null)[]=rows.map(()=>null);
+    for(const {choice,row,line} of plan.issues) {
+      if(!choice || !row) continue;
+      rows.push(row);
+      numbers.push(line);
+      choices.push({id:choice.id,version:choice.version});
+    }
+    if(rows.length) await save({workbookService:service,rows,choices},false,numbers,
+      plan.skipped,plan.issues.length-(rows.length-plan.rows.length));
   }
   async function importFile(files: FileList | null) {
     drag(false);
@@ -123,11 +151,11 @@ function ProfessorQueue({target}:{target:Target}) {
     try {
       const parsed=await parseProfessorWorkbook(files[0],service);
       const {rows,rowNumbers,workbookService,sheet,count}=parsed;
-      const result:{ready:number[];skipped:number;issues:{index:number;reason:string}[]} = rows.length
+      const result:{ready:number[];skipped:number;issues:{index:number;reason:string;candidates?:Candidate[]}[]} = rows.length
         ? await postDirectory("queue-preview",{student,service,rows,workbookService})
         : {ready:[],skipped:0,issues:[]};
-      const issues=[...parsed.issues,...result.issues.map(({index,reason})=>({
-        line:rowNumbers[index],name:rows[index].name,reason
+      const issues=[...parsed.issues,...result.issues.map(({index,reason,candidates})=>({
+        line:rowNumbers[index],name:rows[index].name,reason,row:rows[index],candidates
       }))].sort((a,b)=>a.line-b.line);
       const plan={student,service,filename:files[0].name,sheet,count,issues,skipped:result.skipped,
         rows:result.ready.map(i=>rows[i]),rowNumbers:result.ready.map(i=>rowNumbers[i])};
@@ -177,27 +205,44 @@ function ProfessorQueue({target}:{target:Target}) {
       {check ? <>
         <div className="pf-note" role="status" style={{overflowWrap:"anywhere"}}>
           <b>{check.filename} · {check.sheet}</b>
-          <div>识别 {check.count} 条，可导入 {check.rows.length} 位，重复或已发 {check.skipped} 位，待核对 {check.issues.length} 位。</div>
+          <div>识别 {check.count} 条，可导入 {total} 位，重复或已发 {check.skipped} 位，待核对 {check.issues.length-resolved} 位。</div>
           <div>请核对目标学生 <b>{target.name}</b>，申请服务 {service}。当前尚未写入。</div>
         </div>
         {check.issues.length>0 && <details open>
-          <summary>待核对 · 本次不导入（{check.issues.length}）</summary>
-          <div className="pf-scroll" style={{maxHeight:210,overflow:"auto"}}><table>
-            <thead><tr><th>Excel 行号</th><th>教授</th><th>原因</th></tr></thead>
-            <tbody>{check.issues.map(item=><tr key={item.line}><td>{item.line}</td><td>{item.name||"—"}</td><td>{item.reason}</td></tr>)}</tbody>
-          </table></div>
+          <summary>逐条核对（已选 {resolved} 位，跳过 {check.issues.length-resolved} 位）</summary>
+          {check.issues.some(i=>i.candidates?.length) && <p>确认是同一人后，选择教授库档案。将使用所选档案的邮箱，不覆盖原资料。不确定时保留跳过。</p>}
+          <div className="pf-match-list">
+            {check.issues.map(item=><fieldset key={item.line} disabled={busy} className="pf-match">
+              <legend>第 {item.line} 行 · {item.reason}</legend>
+              {item.row && item.candidates?.length ? <div className="pf-match-columns">
+                <div><small>Excel 原表</small><Comparison profile={item.row}/></div>
+                <div><small>教授库</small>
+                  {item.candidates.map(c=><label key={c.id} className="pf-match-option">
+                    <input type="radio" name={"match-"+item.line} checked={item.choice?.id===c.id}
+                      onChange={()=>resolveRow(item.line,c)}/>
+                    <span><Comparison profile={c}/><small>档案 #{c.id.slice(-8)}</small></span>
+                  </label>)}
+                  <label className="pf-match-option">
+                    <input type="radio" name={"match-"+item.line} checked={!item.choice} onChange={()=>resolveRow(item.line)}/>
+                    本次跳过
+                  </label>
+                </div>
+              </div> : <div>{item.name || "未填写姓名"} · 本次跳过</div>}
+            </fieldset>)}
+          </div>
         </details>}
-        {!!check.rows.length && <details>
-          <summary>查看可导入的教授（{check.rows.length}）</summary>
+        {!!total && <details>
+          <summary>查看可导入的教授（{total}）</summary>
           <div className="pf-scroll" style={{maxHeight:245,overflow:"auto"}}><table>
             <thead><tr><th>Excel 行号</th><th>教授</th><th>学校</th><th>邮箱</th></tr></thead>
-            <tbody>{check.rows.map((p,i)=><tr key={check.rowNumbers[i]}><td>{check.rowNumbers[i]}</td><td>{p.name}</td><td>{schoolTableLabel(p.school,p.email)}</td><td>{p.email}</td></tr>)}</tbody>
+            <tbody>{check.rows.map((p,i)=><tr key={check.rowNumbers[i]}><td>{check.rowNumbers[i]}</td><td>{p.name}</td><td>{schoolTableLabel(p.school,p.email)}</td><td>{p.email}</td></tr>)}
+            {check.issues.map(({line,choice:c})=>c && <tr key={line}><td>{line}</td><td>{c.name}</td><td>{schoolTableLabel(c.school,c.email)}</td><td>{c.email}</td></tr>)}</tbody>
           </table></div>
         </details>}
         <div className="pf-bar">
           <button className="btn" disabled={busy} onClick={()=>reset("批量导入")}>重新选文件</button>
-          {!!check.rows.length && <button className="btn primary" disabled={busy} onClick={()=>confirmImport(check)}>
-            {busy?"正在导入…":"确认加入"+target.name+"的待发名单（"+check.rows.length+" 位）"}
+          {!!total && <button className="btn primary" disabled={busy} onClick={()=>confirmImport(check)}>
+            {busy?"正在导入…":"确认加入"+target.name+"的待发名单（"+total+" 位）"}
           </button>}
         </div>
       </> : <>

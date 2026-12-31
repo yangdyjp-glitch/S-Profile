@@ -256,6 +256,54 @@ try {
   assert.equal((await parseProfessorWorkbook(await excel(),"file")).rows.length,300);
   sheet.getCell("A700").value="file";
   await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/301 条非空记录，第 700 行.*300/);
+  // Same address, different names. Only a unique school + name match is automatic.
+  const original={...row,name:"澤田 広志",email:"sawada@example.org",school:"東京大学"};
+  const imported={...original,name:"泽田 广志 教授",school:"东京大学"};
+  const ambiguous={...original,name:"佐藤 剛",email:"sato@example.org"};
+  const off={...original,name:"田中 宏",email:"tanaka@example.org"};
+  const addFixture = (id,manual,edits={})=>({id,manual,edits,academicReview:{url:row.lab,values:{}}});
+  await change(db,await snapshot(db),{actor:"A",action:"test",reason:"overlaps"},s=>{
+    for(const person of [
+      addFixture("match",original),addFixture("another",{...original,name:"青木 一郎"}),
+      addFixture("dup1",ambiguous),addFixture("dup2",{...ambiguous,faculty:"情報研究科"}),
+      addFixture("restricted",off,{status:"停止联系"}),
+      {id:"unpublished",manual:{...original,name:"工藤 詩",email:"kudo@example.org"}}
+    ]) s.people.set(person.id,person);
+  });
+  const checkFile={service:"b",workbookService:"b",rows:[
+    imported,ambiguous,off,{...original,name:"Unknown Professor"},
+    {...original,email:"second@example.org"},{...original,name:"工藤 司",email:"kudo@example.org"}
+  ]};
+  const plan=await api(manager,"queue-preview",checkFile);
+  assert.deepEqual(plan.ready,[0]);
+  assert.deepEqual(plan.issues.map(v=>v.index),[1,2,5]);
+  assert.equal(plan.skipped,2);
+  const [multiple,stopped,hidden]=plan.issues;
+  const {issues:[unknown,newAddress]}=await api(manager,"queue-preview",{...checkFile,rows:checkFile.rows.slice(3,5)});
+  assert.deepEqual(multiple.candidates.map(p=>p.id).sort(),["dup1","dup2"]);
+  assert(!stopped.candidates && !hidden.candidates);
+  assert.equal(unknown.candidates.length,2);
+  assert.equal(newAddress.candidates[0].id,"match");
+  assert.equal(newAddress.candidates[0].email,original.email);
+  assert(!("note" in multiple.candidates[0]));
+  const chosen=multiple.candidates.find(c=>c.id==="dup2");
+  const approved={...checkFile,rows:[imported,ambiguous],choices:[null,{id:chosen.id,version:chosen.version}]};
+  await api(manager,"queue-add",{...approved,choices:[null,{...chosen,id:"restricted"}]},409);
+  await api(manager,"queue-add",{...approved,choices:[null,{...chosen,version:"stale"}]},409);
+  await api(teacher,"queue-add",approved,403);
+  assert.equal((await api(other,"queue-count",{service:"b"})).count,1);
+  assert.deepEqual(await api(manager,"queue-add",approved),{added:2,created:0,skipped:0});
+  assert.deepEqual(await api(manager,"queue-add",approved),{added:0,created:0,skipped:2});
+  const selected=await api(other,"queue",{service:"b"});
+  assert.deepEqual(selected.people.slice(-2).map(p=>p.id),["match","dup2"]);
+  assert.equal(selected.people.at(-2).name,original.name);
+  assert.equal(selected.people.at(-1).faculty,"情報研究科");
+  await change(db,await snapshot(db),{actor:"A",action:"test",reason:"change after preview"},s=>{
+    const old=s.people.get("dup2");
+    s.people.set(old.id,{...old,edits:{faculty:"変更後"}});
+  });
+  await api(manager,"queue-add",approved,409);
+  assert.equal(local.all("SELECT id FROM messages").length,1);
   console.log("Queue: 300 XLSX entries imported and deduplicated, invalid files, conflicts and service mismatch rejected, no mail sent");
 } finally {
   local.close();
