@@ -10,7 +10,7 @@ const priorities=["可联系","待核实","暂停联系","停止联系"];
 const bad=n=>/\[object\s+Object\]/i.test(n);
 const guard=(ok,why)=>check(ok,why,409);
 const scope="ea9019850dd2f1b31eeb18c0080530e1419662741073b0f1364490e974407812";
-const evidenceHash="2d764d6bae62c4906011dc8b5061a743615a47dbd4918c841efbb179a94b2a46";
+const evidenceHash="d6e348f1a0b4229ce11aa8c4ccd2a43eea7bc81018eaf8bde1d61d61b8236305";
 const update=(map,id,fields)=>map.set(id,{...map.get(id),...fields});
 export function planReview(state,store,cells,values,extras=[]){
   const all=directory(state,store), byId=new Map(all.map(r=>[r.profile.id,r]));
@@ -35,12 +35,12 @@ export function planReview(state,store,cells,values,extras=[]){
       !redirect.has(r.profile.id)&&!events.some(e=>e.id===r.profile.id&&e.next!==email))&&
     !events.some(e=>e.next===email);
   const reserve=(r,next)=>next===address(r.profile.email)||![...state.choices.values()].some(c=>c.ids.includes(r.profile.id));
-  const write=(r,other,kind,n,patch={},url="")=>{
+  const write=(r,other,kind,n,patch={},url="",confirmedOwner=false)=>{
     const p=r.profile,q=other?.profile,id=p.id,ids=q?[id,q.id]:[id];
     const next=patch.email??address(p.email);
     const key=n||p.name;
     if(!safe(r,true)||(q&&!safe(other))||!reserve(r,next)||(q&&!reserve(other,next))||
-        (next!==address(p.email)&&!available(next,ids))||
+        (next!==address(p.email)&&!confirmedOwner&&!available(next,ids))||
         (q&&official(people.get(q.id))&&!official(people.get(id)))||
         (q&&[p,q].some(a=>a.status==="暂停联系"))){
       held.push([key,p.name,kind,!safe(r,true)?"主档保护":q&&!safe(other)?"关联保护":!available(next,ids)?"目标占用":"状态保护",
@@ -88,11 +88,16 @@ export function planReview(state,store,cells,values,extras=[]){
   const correct=(r,n,v)=>{
     const p=r.profile, next=v.email;
     const owners=all.filter(a=>address(a.profile.email)===next);
-    const target=owners.length===1&&owners[0];
+    // An address can be displaced on several rows in the same roster. Require
+    // the institution and name of exactly one current owner to agree with the
+    // reviewed university directory. Never redirect the remaining holders.
+    const selected=owners.filter(a=>personKey(a.profile.name)&&institution(a.profile)===institution(p)&&
+      [personKey(v.name||p.name),personKey(p.name)].includes(personKey(a.profile.name)));
+    const target=selected.length===1&&selected[0];
     if(target&&institution(target.profile)===institution(p)&&personKey(v.name||p.name)&&
       [personKey(v.name||p.name),personKey(p.name)].includes(personKey(target.profile.name))&&personKey(target.profile.name)){
       const swap=official(people.get(p.id))&&!official(people.get(target.profile.id));
-      return write(swap?r:target,swap?target:r,"邮箱错位归并",n,{email:next,name:v.name||target.profile.name},v.url);
+      return write(swap?r:target,swap?target:r,"邮箱错位归并",n,{email:next,name:v.name||target.profile.name},v.url,true);
     }
     return write(r,null,"校方邮箱",n,{email:next,...(v.name&&{name:v.name})},v.url);
   };
@@ -115,7 +120,7 @@ export function planReview(state,store,cells,values,extras=[]){
     const a=group(141)[1],b=group(17)[1];
     guard(personKey(a.profile.name)===personKey(b.profile.name)&&institution(a.profile)===institution(b.profile),"邮箱归属变化");
 
-    for(const [n,i] of [[17,0],[171,0],[185,0],[214,1],[65,0]]){
+    for(const [n,i] of [[17,0],[171,0],[185,0],[214,1],[65,0],[1,0],[21,0],[153,0],[288,0],[240,0],[309,0],[125,0]]){
       const v=edits.get(n);
       correct(group(n)[i],n,v);
     }
