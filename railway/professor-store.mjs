@@ -43,7 +43,7 @@ function journal(changes) {
   for(let i=0;i<changes.length;i+=1000)parts.push(deflateRawSync(encode(changes.slice(i,i+1000)),{level:2}).toString("base64"));
   return encode({deflate:parts});
 }
-function* readChanges(data) {
+export function* readChanges(data) {
   const value=JSON.parse(data);
   if(Array.isArray(value))yield* value;
   else for(const chunk of value.deflate)yield* JSON.parse(inflateRawSync(Buffer.from(chunk,"base64")).toString());

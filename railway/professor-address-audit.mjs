@@ -4,7 +4,7 @@ import { Converter } from "opencc-js";
 import { approvedRows } from "./university-approved14.mjs";
 import { university } from "../lib/profile/universities.mjs";
 import { compact, digest } from "./professor-ai.mjs";
-import { directory } from "./professor-store.mjs";
+import { directory, readChanges } from "./professor-store.mjs";
 import { sortCatalog } from "./professor-pages.mjs";
 import { official } from "./professor-publication.mjs";
 import { emailOf, shared, fields } from "./professor-records.mjs";
@@ -91,6 +91,13 @@ export function inspect(state,store,rows=[]) {
     }
   }
   stats.mergedWithDifferentAddresses=[...mergedEvidence.values()].filter(set=>set.size!==1||set.has("")).length;
+  stats.caseOnly=0; stats.otherDifferences=0;
+  for(const [id,set] of mergedEvidence){
+    if(set.size===1&&!set.has(""))continue;
+    const caseOnly=!set.has("")&&new Set([...set].map(s=>s.toLowerCase())).size===1;
+    stats[caseOnly?"caseOnly":"otherDifferences"]++;
+    exceptions.push({id,reason:caseOnly?"case":"address",addresses:[...set]});
+  }
   stats.mergedWithoutSources=mergedGroups.size-mergedEvidence.size;
   const ordered=sortCatalog({...state});
   for(const {profile:p,sources} of directory(ordered,store)){
@@ -168,6 +175,25 @@ export function inspect(state,store,rows=[]) {
   return {stats,groups,candidates,exceptions,multipleAddresses};
 }
 
+// Compare the actual committed payloads, including grouped source copies.
+// A later catalog import may update metadata, so check current ownership separately.
+export function verifyLinks(state,changes){
+  const stats={links:0,changedContent:0,missingLinks:0,choiceChanges:0,choiceMismatch:0,mailChanges:0};
+  const canonical=id=>state.people.get(id)?.merged||id;
+  for(const {k,id,old,row} of readChanges(changes)){
+    if(k==="sources"){
+      stats.links+=1+(old.copies?.length||0);
+      if(JSON.stringify({...old,professor:row.professor})!==JSON.stringify(row))stats.changedContent++;
+      if(canonical(old.professor)!==row.professor||state.sources.get(id)?.professor!==row.professor)stats.missingLinks++;
+    }else if(k==="choices"){
+      stats.choiceChanges++;
+      const expected={...old,ids:[...new Set(old.ids.map(canonical))]};
+      if(JSON.stringify(expected)!==JSON.stringify(row))stats.choiceMismatch++;
+    }else if(k==="people"&&JSON.stringify(old.mailEvents)!==JSON.stringify(row.mailEvents))stats.mailChanges++;
+  }
+  return stats;
+}
+
 export const allowed=env=>Date.now()>=Date.parse("2026-12-31T13:00:00Z")&&Date.now()<Date.parse("2027-01-01T04:00:00Z")&&
   env.RAILWAY_SERVICE_ID==="6698fe26-d4b6-4535-b3a1-ae908005cf70"&&
   env.RAILWAY_ENVIRONMENT_ID==="b1df6f60-94fc-4c3c-ae90-31fe67a2dbfe"&&
@@ -181,6 +207,11 @@ export async function audit({db,state,store,env,info,closed}){
   approvedRows(sealed);
   const {stats,groups,exceptions,multipleAddresses}=inspect(state,store,sealed.rows);
   stats.batchRecorded=!!await receipt("faculty-address-20261231-v1");
+  if(stats.batchRecorded){
+    const journal=await db.prepare("SELECT changes FROM professor_events WHERE batch=?").bind("faculty-address-20261231-v1").first();
+    if(!journal)throw Error("scope");
+    stats.provenance=verifyLinks(state,journal.changes);
+  }
   const rev=await db.prepare("SELECT max(seq) AS seq FROM professor_events").first();
   if(closed()||state.seq!==rev.seq)throw Error("revision");
   const path=join(dir,".faculty-address-review-20261231.json");
