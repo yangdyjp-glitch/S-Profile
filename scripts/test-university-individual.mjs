@@ -16,6 +16,10 @@ const d="nagoya-u.ac.jp",home="https://profs.provost.nagoya-u.ac.jp/html/1234_ja
 const p={...row,key:"検証甲",rawSchool:row.school,unique:true,domain:d,mailUnique:true,campusMail:true,urls:[],hits:[]};
 p.siteNames=new Map([[p.key,[p]]]);
 assert.equal(terms({...row,name:"abc@example.com"}),undefined);
+assert.equal(terms({...row,name:"検証 甲（ケンショウ コウ）"}).name,"検証甲");
+assert.equal(terms({...row,name:"TEST, Sample"}).name,"TEST Sample");
+assert.equal(terms({...row,name:"検証 甲（abc@example.com）"}),undefined);
+assert.equal(terms({...row,name:"検証 甲 / 検証 乙"}),undefined);
 assert.equal(campusForm(d,"xx&mail=not-public"),"");
 assert.equal(publicURL(campusForm(d,"検証甲"),d),"");
 const client={search:async(d,n)=>({url:campusForm(d,n),checkedAt:1,html:'<a href="'+home+'">検証　甲</a>'}),

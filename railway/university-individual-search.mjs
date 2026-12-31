@@ -11,7 +11,15 @@ const unique=a=>[...new Set(a.filter(Boolean))];
 const safe=s=>/^[\p{L}\p{M} .・·’'-]{2,70}$/u.test(s)&&!/(?:研究室|教務|事務|窓口|不明|未設定|待核|担当者|教授$)/.test(s);
 const kana=s=>String(s||"").normalize("NFKC").replace(/\s+/gu," ").trim();
 export function terms(r){
-  const raw=kana(r.name).replace(/^(?:Dr\.|Prof\.)\s*/i,"").replace(/(?:准教授|教授|講師|先生)$/,"").trim();
+  const original=kana(r.name);
+  if(/[@＠<>\\]|https?:|(?:\[\s*at\s*\]|\(\s*at\s*\))/i.test(original))return;
+  // Search-only presentation variants. The original identity and four checks are immutable.
+  const raw=original.replace(/[\u200B-\u200D\uFEFF]/gu,"").replace(/[‐‑‒–—]/gu,"-")
+    .replace(/^(?:氏名|教員名|名前|name)\s*:\s*/i,"").replace(/^(?:Dr\.|Prof\.)\s*/i,"")
+    .replace(/(?:准教授|教授|講師|先生|助教|博士|老师|老師)$/,"").trim()
+    .replace(/^([\p{Script=Latin} .’'-]+),\s*([\p{Script=Latin} .’'-]+)$/u,"$1 $2")
+    .replace(/\s*[(【\[]\s*[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Latin}・ー .’'-]{1,70}\s*[)】\]]$/u,"")
+    .replace(/^[●■・※\s]+|[,、:・\s]+$/gu,"").trim();
   if(!safe(raw)||!/\p{L}/u.test(raw)||/姓名待核|未確認|匿名|待确认|不詳/.test(raw))return;
   const schoolName=kana(university(r.school)?.ja||r.school);
   const school=safe(schoolName)&&/(大学|學|学院|高専|研究|univ|college|institute|学園|学校|大學|大$)/i.test(schoolName)?schoolName:"";
@@ -108,7 +116,7 @@ export function links(page,keys,domain,all=false){
   return {match,refs:unique(refs),maps:unique(maps)};
 }
 export async function examine(row,base,client,api,stop){
-  const q=terms(row);
+  const q=terms(row)||base?.searchAlias;
   const result={id:row.id,number:row.number,original:row.scope,attempts:[],leads:[],read:0,grade:"—",best:0,scope:"unmatched"};
   if(!q)return {...result,scope:"manual",reason:"invalidQuery"};
   const p=base?{...base,hits:[],read:0,failed:0,denied:0}:null;

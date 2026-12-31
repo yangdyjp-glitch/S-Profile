@@ -42,12 +42,30 @@ export async function runIndividual({load,store,env,closed,info}){
   if(lease.state&&lease.state.signature!==signature)throw Error("stale");
   const validIds=new Set(rows.map(x=>x.id));
   for(const [id,r] of results)if(!validIds.has(id)||r.id!==id)throw Error("scope");
-  const ctx=scopeFor(await load(),store,[],[]);
+  const state=await load();
+  const ctx=scopeFor(state,store,[],[]);
+  // Only use one unambiguous alternative from the same professor's existing,
+  // active sources with the same institutional email. Never send that email out.
+  const held=new Map(rows.filter(r=>!terms(r)).map(r=>[r.id,r]));
+  const aliases=new Map();
+  for(const s of state.sources.values()){
+    const row=held.get(s.professor);
+    if(!row||s.removed||s.unavailable||s.ambiguous||s.invalidEmail||state.files.get(s.file)?.issue)continue;
+    const p=ctx.index.get(row.id);
+    if(!p?.mailUnique||!p.campusMail||!row.mail||row.mail!==p.mail||row.name!==p.name||row.school!==p.rawSchool||
+      row.mail!==String(s.email||"").trim().toLowerCase())continue;
+    const alias=terms({name:s.name,school:row.school});
+    if(!alias)continue;
+    if(!aliases.has(row.id))aliases.set(row.id,new Map());
+    aliases.get(row.id).set(alias.name,alias);
+  }
+  for(const [id,choices] of aliases)if(choices.size===1)ctx.index.get(id).searchAlias=choices.values().next().value;
   discoverMissing(ctx);
   const grouped=new Map();
   let usable=0,forms=0;
   for(const r of rows){
-    const p=ctx.index.get(r.id),q=terms(r);
+    const p=ctx.index.get(r.id),q=terms(r)||p?.searchAlias;
+    if(q&&results.get(r.id)?.reason==="invalidQuery")results.delete(r.id);
     if(q)usable++;
     if(p)p.siteNames=ctx.sites.get(p.domain)?.names;
     if(q&&campusForm(p?.domain,q.name))forms++;
@@ -58,13 +76,20 @@ export async function runIndividual({load,store,env,closed,info}){
   // Rotate institutions and put direct university forms near the front.
   const order=[],groups=[...grouped.values()].sort((a,b)=>b.length-a.length);
   for(let i=0;order.length<rows.length;i++)for(const g of groups)if(g[i])order.push(g[i]);
+  const withheld={missing:0,contact:0,placeholder:0,format:0};
+  for(const r of held.values()){
+    if(ctx.index.get(r.id)?.searchAlias)continue;
+    const s=String(r.name||"");
+    const why=!s||/姓名待核/.test(s)?"missing":/[@＠]|https?:/i.test(s)?"contact":/不明|未設定|待核|未確認|匿名|教務|事務|研究室|窓口|担当者/.test(s)?"placeholder":"format";
+    withheld[why]++;
+  }
   const path=join(dir,".individual-v1.json");
   let turn=0,dirty=true,pending=Promise.resolve(),failure;
   async function persist(final=false){
     if(!lease.valid())throw Error("lease");
     const part=Array.from(results.values());
     if(final&&part.length!==rows.length)throw Error("scope");
-    const report={started,at:Date.now(),sample:rows.length,excluded:1623,usable,forms,pass:turn,final,
+    const report={started,at:Date.now(),sample:rows.length,excluded:1623,usable,withheld,forms,pass:turn,final,
       ...summary(part)};
     report.complete=report.searched===rows.length;
     const saveReport=final||dirty;
