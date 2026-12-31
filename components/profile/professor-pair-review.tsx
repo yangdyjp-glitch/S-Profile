@@ -37,6 +37,51 @@ function Evidence({c,other,index}:{c:Card;other:Card;index:number}){
    <div className="pr-links">{links.length?links.map(([url,label])=><a target="_blank" rel="noopener noreferrer" href={url} key={url}>{label}<ArrowUpRight size={14}/></a>):"暂无核查链接"}</div>
  </article>;
 }
+type MailGroup={mail:string;type:string;flags:string[];people:{school:string;name:string;faculty:string;formal:boolean;link:string}[]};
+type MailResult={token?:string;done?:boolean;verified?:number;corrections:{number:number;name:string;owner:string;from:string;to:string;url:string;conflict:boolean;matches:string[]}[];
+ audit:{stats:{groups:number;active:number;formal:number;invalid:number};counts:Record<string,{groups:number;profiles:number}>;signals:Record<string,number>;groups:MailGroup[]}};
+function Mailboxes(){
+ const [list,write]=useState(""),[report,set]=useState<MailResult>(),[busy,lock]=useState(false),[error,fail]=useState(""),[kind,choose]=useState(""),[q,search]=useState("");
+ async function run(mode:"read"|"preview"|"commit"){
+   if(busy||mode==="commit"&&!report?.token)return;
+   lock(true);fail("");
+   try{
+     const data=mode==="read"?await getDirectory<MailResult>("mailboxReview"):await postDirectory("mailboxReview",{list,commit:mode==="commit"?report?.token:undefined});
+     set(data);choose("");search("");
+   }catch(e){fail((e as Error).message);set(undefined)}finally{lock(false)}
+ }
+ const a=report?.audit,groups=a?.groups.filter(g=>(!kind||kind===g.type)&&(!q||[g.mail,...g.flags,...g.people.flatMap(x=>[x.name,x.school,x.faculty])].join("").toLowerCase().replace(/\s/g,"").includes(q.toLowerCase().replace(/\s/g,""))))||[];
+ return <section className="panel" style={{padding:18,marginBottom:14,overflowWrap:"anywhere"}}>
+   <b>全库同邮箱核查　</b><button className="btn" disabled={busy} onClick={()=>run("read")}>读取同邮箱分组</button>
+   {busy&&<p role="status">正在核对全库来源…</p>}
+   {error&&<p role="alert">{error}</p>}
+   {!report?.done&&<details><summary>核对第 28–32 组邮箱</summary>
+     <p>每行填写查实的邮箱及校方链接，用空格分开。没有可用邮箱时用短横线占位，保留原始表格。</p>
+     <textarea aria-label="已查实邮箱及来源" rows={5} style={{width:"100%"}} disabled={busy} value={list} onChange={e=>{write(e.target.value);set(undefined)}}/>
+     <button className="btn" disabled={busy||!list.trim()} onClick={()=>run("preview")}>预览邮箱纠正</button>
+   </details>}
+   {report&&a&&<>
+     <h3>{report.done?"已回读 "+report.verified+" 条邮箱纠正记录":report.token?"邮箱纠正预览 · 尚未写入":"线上档案"}</h3>
+     {report.corrections.map(c=><p key={c.number}>{c.number} · {c.name}　原邮箱 {c.from} 属于 {c.owner}　→　<strong>{c.conflict?"冲突，跳过":c.to||"撤下错配邮箱，待核实"}</strong>　<a target="_blank" rel="noreferrer" href={c.url}>依据</a>
+       {c.matches.length>0&&"　已有档案 "+c.matches.join("、")}</p>)}
+     {report.token&&<button className="btn primary" disabled={busy} onClick={()=>run("commit")}>写入预览中的邮箱变更，保留全部档案</button>}
+     <p>在库 {a.stats.active} 份 · 正式 {a.stats.formal} 份 · 缺少有效邮箱 {a.stats.invalid} 份 · 同邮箱 {a.stats.groups} 组，涉及 {a.groups.reduce((n,g)=>n+g.people.length,0)} 份档案</p>
+     <p>按每组最先匹配的线索归类，仅供核查。教务、团队等分类依据地址格式或原表字样，不会自动合并。</p>
+     <div style={{display:"flex",gap:6,flexWrap:"wrap"}}><button className="btn" onClick={()=>choose("")}>全部分组</button>
+       {Object.entries(a.counts).map(([k,v])=><button className="btn" aria-pressed={kind===k} key={k} onClick={()=>choose(k)}>{k} {v.groups}组 / {v.profiles}份</button>)}
+     </div>
+     <p>可重叠线索　{Object.entries(a.signals).map(([k,v])=>k+" "+v+" 组").join(" · ")}</p>
+     <input aria-label="筛选邮箱分组" placeholder="姓名、学校、邮箱或线索" value={q} onChange={e=>search(e.target.value)}/>
+     <details key={kind+q} open={!!kind||!!q}><summary>查看{kind||"全部"}明细（{groups.length} 组）</summary>
+       {groups.map(g=><article key={g.mail} style={{borderTop:"1px solid #ddd",padding:"10px 0"}}>
+         <b>{g.mail}</b>　{g.type}　{g.flags.join(" · ")}
+         {g.people.map((p,i)=><div key={i}>{p.name} · {p.school} · {p.faculty||"研究科未知"} · {p.formal?"正式":"待核实"}
+           {p.link&&/^https?:\/\//i.test(p.link)&&<a target="_blank" rel="noreferrer" href={p.link}> 校方核查页</a>}</div>)}
+       </article>)}
+     </details>
+   </>}
+ </section>;
+}
 type Outcome={done?:boolean;token?:string;names:string[];active:number;before:number;remaining:number;
  sources:number;choices:number;redirects:number;formalRemoved:number;heldRows:{number:number;owner:string;mail:string;sameSheet:boolean;
  sent:number;replies:number;cards:{name:string;events:number;matches:number;records:string[]}[]}[]};
@@ -63,7 +108,7 @@ function Resolution(){
      <p>档案 {result.before} → {result.active}，剩余同邮箱 {result.remaining} 组。正式档案减少 {result.formalRemoved}，迁移来源 {result.sources} 条，调整收藏 {result.choices} 条，更新旧档案指向 {result.redirects} 条。</p>
      <p>{result.names.map((name,i)=>i>=27&&i<=31?"":(i+1)+" "+name).filter(Boolean).join("　")}</p>
      {result.heldRows.map(h=><div key={h.number} style={{borderTop:"1px solid #ddd",padding:"9px 0"}}>
-       <b>第 {h.number} 组 · {h.mail} · 归属 {h.owner}</b>　{h.sameSheet?"原表同页":"原表未见同页"} · 可关联发信 {h.sent} 封，回信 {h.replies} 封
+       <b>第 {h.number} 组 · 原表 {h.mail} · 归属 {h.owner}</b>　{h.sameSheet?"原表同页":"原表未见同页"} · 可关联发信 {h.sent} 封，回信 {h.replies} 封
        {h.cards.map(c=><div key={c.name}><strong>{c.name}</strong> · 档案邮件事件 {c.events} · 姓名匹配 {c.matches}
        {c.records.map((r,i)=><div key={i}>{r}</div>)}</div>)}
      </div>)}
@@ -108,7 +153,7 @@ export default function PairReview(){
     actions={<button className="btn" disabled={saving} onClick={()=>go("professors")}>返回教授库</button>}/>
    {error&&<p role="alert">{error} <button className="btn" onClick={()=>load(t=>t+1)}>重新加载</button></p>}
    {!data&&!error&&<p role="status">正在读取核对进度…</p>}
-   {data&&<><Resolution/><div className="panel pr-review">
+   {data&&<><Mailboxes/><Resolution/><div className="panel pr-review">
     <div className="pr-line"><span>2026 年 12 月 31 日快照 · 选择后自动保存到当前账号，不会合并档案。</span>
      <span aria-live="polite">{saving?"正在保存…":last!==undefined?"第 "+(last+1)+" 组已保存":""}</span></div>
     <progress value={n-left} max={n} aria-label="核对进度"/>

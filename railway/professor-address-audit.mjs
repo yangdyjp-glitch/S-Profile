@@ -184,11 +184,12 @@ export function verifyLinks(state,changes){
     if(k==="sources"){
       stats.links+=1+(old.copies?.length||0);
       if(JSON.stringify({...old,professor:row.professor})!==JSON.stringify(row))stats.changedContent++;
-      if(canonical(old.professor)!==row.professor||state.sources.get(id)?.professor!==row.professor)stats.missingLinks++;
+      const target=canonical(row.professor);
+      if(canonical(old.professor)!==target||state.sources.get(id)?.professor!==target)stats.missingLinks++;
     }else if(k==="choices"){
       stats.choiceChanges++;
       const expected={...old,ids:[...new Set(old.ids.map(canonical))]};
-      if(JSON.stringify(expected)!==JSON.stringify(row))stats.choiceMismatch++;
+      if(JSON.stringify(expected)!==JSON.stringify({...row,ids:[...new Set(row.ids.map(canonical))]}))stats.choiceMismatch++;
     }else if(k==="people"&&JSON.stringify(old.mailEvents)!==JSON.stringify(row.mailEvents))stats.mailChanges++;
   }
   return stats;

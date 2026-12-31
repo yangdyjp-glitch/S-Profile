@@ -99,7 +99,12 @@ function verify(state,store,pairs,names){
   const rows=view(state,new Set(pairs.flatMap(p=>p.ids)),store);
   for(const [i,p] of pairs.entries()){
     const active=p.ids.map(id=>rows.get(id)).filter(Boolean);
-    check(active.length===(held(i)?2:1)&&active.every(r=>address(r.profile.email)===address(p.email)),"邮箱或档案数量异常",409);
+    check(active.length===(held(i)?2:1)&&active.every(({profile:r})=>{
+      const correction=state.people.get(r.id)?.addressCorrection;
+      if(held(i)&&correction?.batch===review+":mail5"&&correction.number===i+1)
+        return address(correction.original)===address(p.email)&&r.email===correction.value;
+      return address(r.email)===address(p.email);
+    }),"邮箱或档案数量异常",409);
     if(!held(i)){
       const {profile,sources}=active[0];
       check(profile.name===names[i]&&equal(displayName(profile.name,sources).value,names[i])&&

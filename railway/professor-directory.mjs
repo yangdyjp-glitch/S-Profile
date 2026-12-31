@@ -83,6 +83,12 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
     const action = input.action || "list",
       actorId = actor.id;
     const admin = () => check(manager, "需要系统管理员权限", 403);
+    if(action==="mailboxReview"){
+      admin();
+      check(formal,"仅支持正式教授库",403);
+      const {mailboxRequest}=await import("./professor-mailbox-review.mjs");
+      return mailboxRequest(db,store,actor,input,get);
+    }
     if(action==="resolve37"){
       admin();
       check(formal,"请在正式教授库操作",403);

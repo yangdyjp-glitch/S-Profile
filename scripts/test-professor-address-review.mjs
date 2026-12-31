@@ -50,6 +50,12 @@ const links={people:new Map([["a",{merged:"b"}]]),sources:new Map([["s",{profess
 const event=[{k:"sources",id:"s",old:{professor:"a",copies:[["s2"]]},row:{professor:"b",copies:[["s2"]]}},
   {k:"choices",old:{ids:["a","b"]},row:{ids:["b"]}}];
 assert.deepEqual(verifyLinks(links,JSON.stringify(event)),{links:2,changedContent:0,missingLinks:0,choiceChanges:1,choiceMismatch:0,mailChanges:0});
+links.people.set("a",{merged:"c"});
+links.people.set("b",{merged:"c"});
+assert.equal(verifyLinks(links,JSON.stringify(event)).missingLinks,1);
+links.sources.set("s",{professor:"c"});
+assert.equal(verifyLinks(links,JSON.stringify(event)).missingLinks,0);
+assert.equal(verifyLinks(links,JSON.stringify(event)).choiceMismatch,0);
 event[0].row.copies=[];
 assert.equal(verifyLinks(links,JSON.stringify(event)).changedContent,1);
 console.log("Private address review and journal checks passed");
