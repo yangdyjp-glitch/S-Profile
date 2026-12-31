@@ -11,7 +11,7 @@ const tables = [
   "user", "account", "session", "verification", "rate_limit", "students", "catalogs",
   "services", "applications", "entries", "imports", "sources", "guards", "mutations",
   "revisions", "setup_tickets", "deleted_students", "deleted_services",
-  ...professorTables, ...planTables,
+  ...professorTables, ...planTables, "module_names",
 ];
 const identifier = (name) => '"' + name.replaceAll('"', '""') + '"';
 
@@ -50,7 +50,7 @@ async function transferSqlite(client, directory) {
         throw new Error("Supabase already contains data without a completed transfer marker: " + table);
       }
       // Older snapshots predate one or both recycle tables.
-      if (["deleted_students", "deleted_services", ...professorTables, ...planTables].includes(table) && !sourceTables.some(row => row.name === table)) continue;
+      if (["deleted_students", "deleted_services", ...professorTables, ...planTables, "module_names"].includes(table) && !sourceTables.some(row => row.name === table)) continue;
       const stmt = source.prepare(`SELECT * FROM ${name}`);
       const columns = stmt.columns().map((column) => column.name);
       stmt.setReturnArrays(true);
@@ -92,7 +92,7 @@ export async function initializePostgres(client, directory) {
       await mark(file);
     };
     await migrate("001-initial.sql");
-    const beforeTransfer = ["007-deleted-students.sql", "008-deleted-services.sql", "012-professors.sql", "013-application-plans.sql"];
+    const beforeTransfer = ["007-deleted-students.sql", "008-deleted-services.sql", "012-professors.sql", "013-application-plans.sql", "015-module-names.sql"];
     const existing = applied.has("railway-sqlite-transfer-v1") && applied.has("012-professors.sql");
     const verify = existing && !applied.has("013-application-plans.sql")
       ? await beforePlanMigration(client,directory) : null;

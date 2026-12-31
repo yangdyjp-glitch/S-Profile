@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS module_names (
+  user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, changed_by TEXT NOT NULL, changed_at INTEGER NOT NULL
+);

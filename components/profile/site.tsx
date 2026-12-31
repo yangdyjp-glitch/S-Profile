@@ -73,7 +73,48 @@ const Professors = lazy(() => import("./professors"));
 const servicePages = ["services", "teaching", "crm-orders"];
 const detailSources = [...servicePages, "students", "statistics", "rewards"];
 type CrmAccess = "none" | "import" | "orders";
-type SiteAccess = { user: Account | null; canSetup: boolean; canManageAccounts: boolean; canViewCrmOrders: boolean; canImportCrmOrders: boolean; workspace?: WorkspaceUpdate };
+type ModuleAccount = Account & {moduleName?:string};
+type NameRow = {id:string; username:string; name:string; alias:string};
+function ModuleNames({current}:{current:string}) {
+  const [rows,setRows]=useState<NameRow[]>(), [selected,select]=useState<NameRow>();
+  const [value,change]=useState(""), [busy,pending]=useState(false), [error,fail]=useState("");
+  useEffect(()=>{
+    let live=true;
+    request<NameRow[]>("module-names").then(list=>{if(live)setRows(list);})
+      .catch(e=>{if(live)fail(e.message);});
+    return ()=>{live=false;};
+  },[]);
+  async function save(row:NameRow) {
+    const name=value.trim();
+    pending(true);fail("");
+    try {
+      await request("module-names","POST",{id:row.id,name,previous:row.alias});
+      setRows(old=>old?.map(r=>r.id===row.id ? {...r,alias:name} : r));
+      select(undefined);
+      if (row.id===current) window.location.reload();
+    } catch(e) { fail((e as Error).message); }
+    finally { pending(false); }
+  }
+  return <section className="panel stack">
+    <div className="actions"><h2>账号管理</h2><a className="btn" href="/admin">在 TYAI 管理账号和角色</a></div>
+    <p>点击显示名修改，留空恢复原名。仅影响 S-Profile 账号显示，学生负责人和业务名册保持不变。</p>
+    {error && <p role="alert">{error}</p>}
+    {!rows && !error && <p role="status">正在读取成员…</p>}
+    <div className="table-scroll"><table className="data-table">
+      <thead><tr><th>账号</th><th>原姓名</th><th>S-Profile 显示名</th></tr></thead>
+      <tbody>{rows?.map(row=><tr key={row.id}><td>{row.username}</td><td>{row.name}</td><td>
+        {selected?.id===row.id ? <form className="actions" onSubmit={e=>{e.preventDefault();if(!busy)void save(row);}}>
+          <input aria-label="S-Profile 显示名" autoFocus maxLength={50} value={value} disabled={busy}
+            placeholder={row.name} onChange={e=>change(e.target.value)} />
+          <button className="btn primary" disabled={busy}>保存</button>
+          <button type="button" className="btn" disabled={busy} onClick={()=>{select(undefined);fail("");}}>取消</button>
+        </form> : <button className="link" disabled={!!selected} onClick={()=>{select(row);change(row.alias || row.name);}}>
+          {row.alias || row.name || "设置显示名"}</button>}
+      </td></tr>)}</tbody>
+    </table></div>
+  </section>;
+}
+type SiteAccess = { user: ModuleAccount | null; canSetup: boolean; canManageAccounts: boolean; canViewCrmOrders: boolean; canImportCrmOrders: boolean; workspace?: WorkspaceUpdate };
 function crmAccessFor(a: SiteAccess): CrmAccess {
   if (!a.user || a.canImportCrmOrders !== true) return "none";
   return managesAcademics(a.user) && a.canViewCrmOrders === true ? "orders" : "import";
@@ -92,7 +133,7 @@ const managementNav = [
 const nav = [...businessNav, ...managementNav];
 export default function Site() {
   useEffect(() => installFilterMenus("profile"), []);
-  const [user, setUser] = useState<Account | null>(null),
+  const [user, setUser] = useState<ModuleAccount | null>(null),
     [canSetup, setCan] = useState(false),
     [canManageAccounts, setCanManageAccounts] = useState(false),
     [crmAccess, setCrmAccess] = useState<CrmAccess>("none"),
@@ -309,7 +350,7 @@ export default function Site() {
   useEffect(() => {
     if (!accountId) return;
     let sequence = 0;
-    const updateAccount = (next?: Account | null) => {
+    const updateAccount = (next?: ModuleAccount | null) => {
       const allowed = next?.canConfirmPerformance === true;
       const canDeleteStudents = next?.canDeleteStudents === true;
       const isAcademicSupervisor = next?.isAcademicSupervisor === true;
@@ -318,7 +359,8 @@ export default function Site() {
         if (!old || old.id !== accountId) return old;
         const role = next?.role ?? old.role;
         return old.role === role && old.canConfirmPerformance === allowed && old.canDeleteStudents === canDeleteStudents &&
-          old.isAcademicSupervisor === isAcademicSupervisor ? old : { ...old, role, canConfirmPerformance: allowed, canDeleteStudents, isAcademicSupervisor };
+          old.isAcademicSupervisor === isAcademicSupervisor && old.moduleName===next?.moduleName ? old :
+          { ...old, moduleName:next?.moduleName, role, canConfirmPerformance: allowed, canDeleteStudents, isAcademicSupervisor };
       });
     };
     let focusTask: Promise<void> | null = null;
@@ -382,9 +424,6 @@ export default function Site() {
   }, [accountId, refresh, apply, clear, access]);
   const blockedOrderRoute = !!user && !canViewCrmOrders && route.split("/")[0] === "crm-orders";
   useEffect(() => {
-    if (user && route === "accounts" && canManageAccounts && usesTyai()) window.location.replace("/admin");
-  }, [user, route, canManageAccounts]);
-  useEffect(() => {
     if (blockedOrderRoute) window.location.replace("#services");
   }, [blockedOrderRoute]);
   useEffect(() => {
@@ -433,7 +472,7 @@ export default function Site() {
     legacyService = page === "service" ? w.services.find((s) => s.id === id) : undefined,
     section = studentDetail ? detailList : page,
     active = servicePages.includes(section) ? "services" : section;
-  const displayName = user.name || user.username || "当前账号";
+  const displayName = user.moduleName || user.name || user.username || "当前账号";
   const accountMeta = [profileRoleLabel(user), user.username !== displayName ? user.username : null].filter(Boolean).join(" · ");
   const inPortal = usesTyai();
   const openSidebarDialog = (trigger: HTMLButtonElement, title: string, node: React.ReactNode) => {
@@ -599,7 +638,7 @@ export default function Site() {
             ) : page === "catalogs" ? (
               <CatalogPage />
             ) : page === "accounts" ? (
-              usesTyai() ? <Empty title={canManageAccounts ? "正在打开 TYAI 账号管理" : "账号管理仅向 TYAI 平台管理员开放"}
+              usesTyai() ? canManageAccounts ? <ModuleNames current={user.id} /> : <Empty title="账号管理仅向 TYAI 平台管理员开放"
                 action={<button className="btn" onClick={() => go("services")}>返回服务工作台</button>} /> : <Accounts />
             ) : (
               <Empty

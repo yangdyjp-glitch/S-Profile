@@ -141,12 +141,13 @@ export async function api(
     };
     if (section === "access" && method === "GET") {
       const since = actor ? cursorValue(url.searchParams.get("since")) : null;
-      const [canImportCrmOrders, workspace] = actor ? await Promise.all([
+      const [canImportCrmOrders, workspace, alias] = actor ? await Promise.all([
         hasActiveCrmAccount(db, portal?.crmLocalId).catch(() => false),
         since !== null || url.searchParams.get("workspace") === "1" ? workspaceUpdate(db, since) : undefined,
-      ]) : [false, undefined];
+        portal ? db.prepare("SELECT name FROM module_names WHERE user_id=?").bind(actor.id).first<{name:string}>() : null,
+      ]) : [false, undefined, null];
       return json({
-        user: actor,
+        user: actor && alias?.name ? {...actor,moduleName:alias.name} : actor,
         canViewCrmOrders: managesAcademics(actor) && canImportCrmOrders,
         canManageAccounts: portal ? portal.platformAdmin === true : actor?.role === "admin",
         canImportCrmOrders,
@@ -155,6 +156,24 @@ export async function api(
       });
     }
     if (!actor) throw new Problem(401, "请先使用内部账号登录");
+    // Keep account names intact: older teacher scopes still resolve by name.
+    if (section === "module-names") {
+      if (portal?.platformAdmin!==true) throw new Problem(403,"仅 TYAI 平台管理员可管理显示名");
+      if (method==="GET") return json((await db.prepare(`SELECT u.id,u.username,u.name,
+        COALESCE(m.name,'') AS alias FROM "user" u LEFT JOIN module_names m ON m.user_id=u.id ORDER BY u.username`).all()).results);
+      if (method!=="POST") throw new Problem(405,"请求方式无效");
+      const input=await body();
+      const {id,name,previous}=input;
+      if (typeof id!=="string" || typeof name!=="string" || typeof previous!=="string" ||
+          name.trim().length>50 || /[\u0000-\u001f\u007f]/.test(name) ||
+          Object.keys(input).some(k=>!["id","name","previous"].includes(k))) throw new Problem(422,"请填写有效的显示名");
+      const result=await db.prepare(`INSERT INTO module_names(user_id,name,changed_by,changed_at)
+        SELECT id,?,?,? FROM "user" WHERE id=? AND COALESCE((SELECT name FROM module_names WHERE user_id=?),'')=?
+        ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,changed_by=excluded.changed_by,changed_at=excluded.changed_at
+        WHERE module_names.name=?`).bind(name.trim(),actor.id,Date.now(),id,id,previous,previous).run();
+      if (!result.meta.changes) throw new Problem(409,"成员信息已变化，请刷新后重试");
+      return json({ok:true});
+    }
     if (section === "mail") {
       const mail = (env as Cloudflare.Env & {
         MAIL?: { handle(req: Request, actor: Account, body: () => Promise<Input>): Promise<Response> }
