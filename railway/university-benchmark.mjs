@@ -17,7 +17,9 @@ export function gate(chosen,checks){
 }
 export function metrics(rows){
   const count=fn=>rows.filter(fn).length;
-  return {assessed:rows.length,officialRead:count(x=>x.pages>0),nameOnCampus:count(x=>x.official?.length||x.teaching),
+  const unavailable={};
+  for(const x of rows)if(!x.pages&&x.issue)unavailable[x.issue]=(unavailable[x.issue]||0)+1;
+  return {unavailable,assessed:rows.length,officialRead:count(x=>x.pages>0),nameOnCampus:count(x=>x.official?.length||x.teaching),
     teaching:count(x=>x.teaching),pdfRead:count(x=>x.pdf),pdfTeaching:count(x=>x.teaching?.kind==="timetable"),
     dynamicRead:count(x=>x.dynamic),webResults:count(x=>x.web==="ok"),webFailed:count(x=>x.web==="failed"),
     webCampus:count(x=>x.webLinks),jglobal:count(x=>x.jglobal?.length),aiChecked:count(x=>x.ai),

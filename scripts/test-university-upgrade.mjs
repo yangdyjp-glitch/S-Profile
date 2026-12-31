@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {sample,gate} from "../railway/university-benchmark.mjs";
 import {publicURL} from "../railway/university-http.mjs";
 import {parseCampus,inspect,explorer} from "../railway/university-teaching.mjs";
-import {discovery,limits} from "../railway/university-web.mjs";
+import {cleanLink,discovery,limits} from "../railway/university-web.mjs";
 import {summary} from "../railway/university-individual.mjs";
 const roster=Array.from({length:40},(_,id)=>({id,scope:"indexOnly",number:id+1}));
 assert.throws(()=>sample(roster));
@@ -16,6 +16,8 @@ assert.equal(gate(roster,checks).passed,true);
 assert.equal(gate(roster,checks).written,0);
 assert.equal(summary([{scope:"unmatched",leads:[],discovery:checks.get(0)}]).confirmed,0);
 const d="kait.jp",base="https://www.kait.jp/",pdf=base+"timetable.pdf";
+assert.equal(cleanLink(base+"faculty?utm_source=chatgpt.com"),base+"faculty");
+assert(!publicURL(cleanLink(base+"faculty?utm_source=chatgpt.com&token=1"),d));
 assert.equal(publicURL(pdf,d),"");
 assert.equal(publicURL(pdf,d,undefined,true),pdf);
 for(const u of ["https://kait.jp.example.org/file.pdf","https://127.0.0.1/file.pdf",base+"admin/a.pdf",base+"f.pdf?token=1",base+"x.exe.pdf"])

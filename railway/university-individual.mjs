@@ -138,6 +138,16 @@ export async function runIndividual({load,store,env,closed,info}){
       catch{value={version:2,error:true}}
       if(!stop()){v2.checks.set(r.id,value);dirty=true}
     };
+    // Re-check only missing source reads after the transport update. Keep the
+    // original gate and usage counters, including all successful evidence.
+    if(!v2.retriedTransport&&v2.decided&&!progress().passed&&chosen.length===40){
+      v2.retriedTransport=true;v2.firstGate=structuredClone(progress());
+      for(const r of chosen){
+        const old=v2.checks.get(r.id);
+        if(old&&!old.pages&&!old.skip&&!old.teaching)v2.checks.delete(r.id);
+      }
+      v2.decided=false;dirty=true;
+    }
     if(!v2.decided){
       let index=0;
       info("individual-v2-start",progress());

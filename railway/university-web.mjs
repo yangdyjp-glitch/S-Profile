@@ -4,6 +4,14 @@ import {model} from "./professor-ai.mjs";
 import {publicURL} from "./university-http.mjs";
 import {setTimeout as wait} from "node:timers/promises";
 const safe=x=>typeof x==="string"&&/^[\p{L}\p{M} .・ー’'-]{2,70}$/u.test(x);
+export function cleanLink(value){
+  if(typeof value!=="string"||value.length>1100)return "";
+  try{
+    const u=new URL(value);
+    for(const k of ["utm_source","utm_medium","utm_campaign","utm_content","utm_term"])u.searchParams.delete(k);
+    return u.href;
+  }catch{return ""}
+}
 export const limits={search:64,judge:120};
 export function discovery(key,state,stop,http=fetch){
   let next=0;
@@ -34,7 +42,7 @@ export function discovery(key,state,stop,http=fetch){
   }
   async function search(q,dep,d,trial){
     if(!safe(q.school)||!safe(dep)||!safe(q.name)||!d||!key)return;
-    const query=[q.school,dep,trial?q.name:"", "大学院 教員一覧 指導教員"].filter(Boolean).join(" ");
+    const query=[trial?"site:"+d:"",q.school,dep,trial?q.name:"", "大学院 教員一覧 指導教員"].filter(Boolean).join(" ");
     const id=d+"|"+query;
     if(state.memo.has(id))return state.memo.get(id);
     if(inflight.has(id))return inflight.get(id);
@@ -45,7 +53,7 @@ export function discovery(key,state,stop,http=fetch){
         include:["web_search_call.action.sources"],max_output_tokens:350});
       if(parts===undefined)return;
       if(!parts?.some(x=>x.type==="web_search_call"&&x.status==="completed"))return {status:"failed",urls:[]};
-      const links=parts.flatMap(x=>[...(x.action?.sources||[]),...(x.content||[]).flatMap(y=>y.annotations||[])]).map(x=>x.url);
+      const links=parts.flatMap(x=>[...(x.action?.sources||[]),...(x.content||[]).flatMap(y=>y.annotations||[])]).map(x=>cleanLink(x.url));
       const urls=[...new Set(links.map(u=>publicURL(u,d,undefined,true)).filter(Boolean))].slice(0,6);
       const jglobal=links.filter(u=>/^https:\/\/jglobal\.jst\.go\.jp\/(?:en\/)?detail\?JGLOBAL_ID=\d{15,20}$/.test(u)).slice(0,3);
       const result={status:"ok",urls,jglobal};

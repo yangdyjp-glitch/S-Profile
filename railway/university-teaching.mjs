@@ -14,7 +14,7 @@ const titleRole=/^(?:特任|専任|特命|客員)?(?:准教授|教授|助教|講
 const heading=/教員一覧|教員紹介|教員情報|担当教員|指導教員|教員組織|研究指導|faculty members/i;
 const directoryRoots={
   "kait.jp":["https://www.kait.jp/education/postgraduate/"],
-  "shonan-it.ac.jp":["https://www.shonan-it.ac.jp/teachers/"],
+  "shonan-it.ac.jp":["https://www.shonan-it.ac.jp/teachers/","https://www.shonan-it.ac.jp/teachers/graduate-machine/","https://www.shonan-it.ac.jp/teachers/graduate-electricity/"],
   "hosei.ac.jp":["https://www.hosei.ac.jp/gs/shakai/"],
   "bunkyo.ac.jp":["https://www.bunkyo.ac.jp/faculty/gs-info/"],
   "u-ryukyu.ac.jp":["https://rais.skr.u-ryukyu.ac.jp/wordpress/wp-content/uploads/jikanwari/R8-1/02daigakuin/04rikogaku/rikogaku_chinojoho_1.pdf"],
@@ -121,8 +121,9 @@ export function explorer(client,stop,search,judge){
     if(!cache.has(url)){
       if(cache.size>=125)cache.delete(cache.keys().next().value);
       cache.set(url,(async()=>{
-        const p=await client.document(url,d,{});
-        if(!p||!publicURL(p.url,d,undefined,true))return;
+        const trace={};
+        const p=await client.document(url,d,trace);
+        if(!p||!publicURL(p.url,d,undefined,true))return {issue:trace.issue||"unreadable"};
         if(p.buffer)return {url:p.url,at:p.checkedAt,pages:await pdfPages(p.buffer)};
         return parseCampus(p,d);
       })().catch(()=>undefined));
@@ -145,7 +146,7 @@ export function explorer(client,stop,search,judge){
         if(!url||seen.has(url))continue;
         seen.add(url);
         const doc=await get(url,d);
-        if(!doc)continue;
+        if(!doc||doc.issue){out.issue??=doc?.issue||"parse";continue}
         out.pages++;
         if(doc.pages?.length)out.pdf++;
         if(doc.people?.length)out.dynamic++;
@@ -159,7 +160,7 @@ export function explorer(client,stop,search,judge){
           for(const a of doc.next||[]){
             if(d==="kait.jp"&&!/\/pg_[a-z_]+\/academic\//.test(a.url))continue;
             if(d==="shonan-it.ac.jp"&&!a.label.includes(dep))continue;
-            if(queue.length<28)queue.push(a.url);
+            if(queue.length<28)queue.push(a.url.replace(/\/index\.html$/,"/"));
           }
         }
         const proof=inspect(doc,q.name,dep);

@@ -58,7 +58,7 @@ async function request(href,robots=false,pdf=false){
   if(!result||!routable(result.address))throw Error("address");
   return new Promise((resolve,reject)=>{
    const req=get(parsed,{agent:false,family:4,lookup:(_host,_opts,done)=>done(null,result.address,4),
-    signal:AbortSignal.timeout(9000),headers:{"User-Agent":"SProfileAcademic/1.0 (public university faculty verification)","Accept":robots?"text/plain":pdf?"application/pdf":"text/html, application/xhtml+xml","Accept-Language":"ja, en;q=0.4","Accept-Encoding":"identity"}},res=>{
+    signal:AbortSignal.timeout(robots||pdf?22000:15000),headers:{"User-Agent":"SProfileAcademic/1.0 (public university faculty verification)","Accept":robots?"text/plain":pdf?"application/pdf":"text/html, application/xhtml+xml","Accept-Language":"ja, en;q=0.4","Accept-Encoding":"identity"}},res=>{
     const status=res.statusCode, type=res.headers["content-type"]||"";
     if(status!==200||(!robots&&!(pdf?/^application\/pdf\b/i:/^(?:text\/html|application\/xhtml\+xml)/i).test(type))){
       resolve({status,location:res.headers.location});res.destroy();return;
@@ -101,6 +101,12 @@ export function campusForm(d,name){
 }
 export function reader(stopped,minDelay=1600,linkedProfiles=false){
  const times=new Map(),bots=new Map(),paused=new Set();
+ const robotErrors=new Map();
+ function category(e){
+   if(e?.name==="AbortError"||e?.code==="ETIMEDOUT")return "timeout";
+   if(["address","ENOTFOUND","EAI_AGAIN","ECONNRESET","ECONNREFUSED","size","ENETUNREACH","UNABLE_TO_VERIFY_LEAF_SIGNATURE","CERT_HAS_EXPIRED"].includes(e?.code||e?.message))return e.code||e.message;
+   return "network";
+ }
  const stats={requests:0,html:0,denied:0,failed:0};
  async function pace(u,ms){
   const next=Math.max(Date.now(),times.get(u.host)||0);
@@ -117,17 +123,25 @@ export function reader(stopped,minDelay=1600,linkedProfiles=false){
       const u=new URL(url);
       if(!bots.has(u.origin))bots.set(u.origin,(async()=>{
         await pace(u,1600);
-        const r=await request(u.origin+"/robots.txt",true);
+        let r;
+        try{r=await request(u.origin+"/robots.txt",true)}
+        catch(e){
+          if(!["timeout","ECONNRESET","EAI_AGAIN"].includes(category(e)))throw e;
+          await pace(u,4500);r=await request(u.origin+"/robots.txt",true);
+        }
         if(r.status===404||r.status===410)return "";
-        if(r.status!==200||typeof r.text!=="string"||/^\s*</.test(r.text))return null;
+        if(r.status!==200||typeof r.text!=="string"||/^\s*</.test(r.text)){
+          robotErrors.set(u.origin,"robots"+r.status);return null;
+        }
         return r.text
-      })().catch(()=>null));
+      })().catch(e=>{robotErrors.set(u.origin,"robots-"+category(e));return null}));
       const b=await bots.get(u.origin);
       const pol=b===null?null:policy(b,u.pathname+u.search);
-      if(!pol?.allowed){if(task)task.denied=true;stats.denied++;return}
+      if(!pol?.allowed){if(task){task.denied=true;task.issue=robotErrors.get(u.origin)||"policy"}stats.denied++;return}
       await pace(u,pol.delay);stats.requests++;
       const pdf=documents&&/\.pdf$/i.test(decodeURIComponent(u.pathname));
       const r=await request(url,false,pdf);
+      if(task&&r.status!==200)task.issue="http"+r.status;
       if([429,503].includes(r.status))paused.add(u.host);
       if(task&&[408,500,502,504].includes(r.status))task.transient=true;
       if([301,302,303,307,308].includes(r.status)){url=map?(mapProfile(r.location,url).replace(/\/$/,"")===url.replace(/\/$/,"")?mapProfile(r.location,url):""):publicURL(r.location,domain,url,documents);continue}
@@ -137,7 +151,7 @@ export function reader(stopped,minDelay=1600,linkedProfiles=false){
       if(r.text){stats.html++;return {url,html:r.text,checkedAt:Date.now()}}
       break;
     }
-   }catch{if(task)task.transient=true}
+   }catch(e){if(task){task.transient=true;task.issue=category(e)}}
    stats.failed++;
  }
  // Cache non-ac.jp directory pages for discovery. These are never proof URLs.
