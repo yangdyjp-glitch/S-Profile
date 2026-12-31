@@ -38,9 +38,9 @@ export async function checkCells(state,store,books,read,closed){
           const cell=seen.get(JSON.stringify([s.sheet,s.row]));
           if(!notes.has(s.professor))notes.set(s.professor,[]);
           notes.get(s.professor).push(cell&&address(cell.email)===address(s.email)&&cell.school===s.school&&cell.faculty===s.faculty?cell.name:"");
-          if(!r||!address(r.email)||address(r.email)!==address(s.email)||r.school!==s.school||r.faculty!==s.faculty||!personKey(r.name)){stats.miss++;continue}
+          if(!r||!address(r.email)||address(r.email)!==address(s.email)||r.school!==s.school||r.faculty!==s.faculty||!personKey(r.name.replace(/[（(][ァ-ヿー\s]+[）)]$/u,""))){stats.miss++;continue}
           if(!matches.has(s.professor))matches.set(s.professor,[]);
-          matches.get(s.professor).push(r.name);
+          matches.get(s.professor).push(r.name.replace(/[（(][ァ-ヿー\s]+[）)]$/u,"").trim());
           stats.found++;
         }
       }catch{stats.failed++}

@@ -482,6 +482,12 @@ function findLayout(sheet) {
     .map(([j]) => j);
   return { head: i, col, keys, groups, mailMode, numbered };
 }
+// A single name followed by a blank line and study topics is common in linked staff tables.
+export function catalogName(text) {
+  const match=/^([\p{Script=Han}々]{1,6}[ 　]+[\p{Script=Han}々]{1,6})\r?\n[ \t　]*\r?\n(.+)$/su.exec(text);
+  if(match&&match[2].split(/\r?\n/).every(line=>/^[\p{L}・ー]{2,30}(学|論|史|研究|哲学|学研究)$/u.test(line)))return match[1];
+  return text;
+}
 export async function parseCatalog(bytes, inspectRow) {
   if (!bytes?.length || bytes.length >= 16777216) throw Error("size");
   const zip = await JSZip.loadAsync(bytes);
@@ -521,7 +527,7 @@ export async function parseCatalog(bytes, inspectRow) {
     sheet.eachRow((row) => {
       if (row.number <= head) return;
       const cell = (j) => (col[j] ? row.getCell(col[j]) : null);
-      const get = (j) => (cell(j) ? value(cell(j)) : "");
+      const get = (j) => (cell(j) ? j===4?catalogName(value(cell(j))):value(cell(j)) : "");
       const optional = (j) => (missing(get(j)) ? "" : get(j));
       const school = get(0),
         faculty = get(1),

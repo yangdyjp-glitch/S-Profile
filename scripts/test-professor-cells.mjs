@@ -33,3 +33,6 @@ assert.throws(()=>planReview(state,store,{...evidence,seq:2},[]),/档案/);
 state.people.set("bad",{id:"bad",manual:{name:"[object Object]",email,school}});
 assert.equal(planReview(state,store,evidence,[]).summary.archived,0);
 console.log("Identity guards passed");
+import {catalogName} from "../railway/professor-catalog.mjs";
+assert.equal(catalogName("例田 太郎\n\n生物学\n科学史"),"例田 太郎");
+assert.equal(catalogName("例田 太郎\n\n例田 次郎"),"例田 太郎\n\n例田 次郎");

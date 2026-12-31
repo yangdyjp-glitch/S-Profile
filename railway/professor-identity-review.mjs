@@ -10,7 +10,7 @@ const priorities=["可联系","待核实","暂停联系","停止联系"];
 const bad=n=>/\[object\s+Object\]/i.test(n);
 const guard=(ok,why)=>check(ok,why,409);
 const scope="ea9019850dd2f1b31eeb18c0080530e1419662741073b0f1364490e974407812";
-const evidenceHash="de8c7d3bcb013879f0b4e7ac3d47e3256647982c69ae747b27cf3e6bf2e1f9d4";
+const evidenceHash="2d764d6bae62c4906011dc8b5061a743615a47dbd4918c841efbb179a94b2a46";
 const update=(map,id,fields)=>map.set(id,{...map.get(id),...fields});
 export function planReview(state,store,cells,values,extras=[]){
   const all=directory(state,store), byId=new Map(all.map(r=>[r.profile.id,r]));
@@ -31,7 +31,8 @@ export function planReview(state,store,cells,values,extras=[]){
       r.sources.length&&r.sources.every(s=>s.historical&&!s.removed&&!s.unavailable&&!s.invalidEmail&&address(s.email)===address(p.email));
   };
   const available=(email,ids)=>!email||address(email)===email&&!groupBox(email)&&
-    !all.some(r=>!ids.includes(r.profile.id)&&address(r.profile.email)===email)&&
+    !all.some(r=>!ids.includes(r.profile.id)&&address(r.profile.email)===email&&
+      !redirect.has(r.profile.id)&&!events.some(e=>e.id===r.profile.id&&e.next!==email))&&
     !events.some(e=>e.next===email);
   const reserve=(r,next)=>next===address(r.profile.email)||![...state.choices.values()].some(c=>c.ids.includes(r.profile.id));
   const write=(r,other,kind,n,patch={},url="")=>{
@@ -42,7 +43,8 @@ export function planReview(state,store,cells,values,extras=[]){
         (next!==address(p.email)&&!available(next,ids))||
         (q&&official(people.get(q.id))&&!official(people.get(id)))||
         (q&&[p,q].some(a=>a.status==="暂停联系"))){
-      held.push([key,p.name,kind]);return false;
+      held.push([key,p.name,kind,!safe(r,true)?"主档保护":q&&!safe(other)?"关联保护":!available(next,ids)?"目标占用":"状态保护",
+        next?all.filter(a=>address(a.profile.email)===next).map(a=>[a.profile.name,a.profile.school]):[]]);return false;
     }
     const fields={...people.get(id).edits,...patch};
     if(q){
@@ -69,8 +71,10 @@ export function planReview(state,store,cells,values,extras=[]){
     const peer=n&&group(n).length===2?group(n).find(x=>x.profile.id!==p.id):null;
     const matches=peer&&institution(p)===institution(peer.profile)&&!groupBox(address(p.email));
     const link=matches&&["reference","lab"].some(k=>r.sources.some(a=>/^https?:\/\//i.test(a[k])&&peer.sources.some(b=>b[k]===a[k])));
-    const accepted=matches&&extras.includes(n)&&labels.length&&labels.every(x=>bad(x)||personKey(x)===personKey(peer.profile.name))&&
-      compact(p.faculty)===compact(peer.profile.faculty)&&link;
+    const trimKana=s=>compact(s).replace(/\([ァ-ヿー]+\)$/u,"");
+    const accepted=matches&&link&&[119,139,208].includes(n)&&labels.length&&
+      labels.every(x=>x&&!bad(x)&&(trimKana(x)===trimKana(peer.profile.name)||
+        (n===208&&peer.sources.some(row=>row.reference===p.reference||row.lab===p.reference)&&/\/researcher\/\d+$/.test(p.reference))));
     if(matches&&((v?.target===peer.profile.id&&personKey(v.name)===personKey(peer.profile.name))||accepted)){
       write(peer,r,"原表归并",n);continue;
     }
@@ -81,6 +85,17 @@ export function planReview(state,store,cells,values,extras=[]){
     unresolved.push({n,labels,name:peer?.profile.name||"",school:p.school,faculty:p.faculty,email:p.email,
       reference:p.reference||p.lab||"",link:Boolean(link),raw:v?.name||""});
   }
+  const correct=(r,n,v)=>{
+    const p=r.profile, next=v.email;
+    const owners=all.filter(a=>address(a.profile.email)===next);
+    const target=owners.length===1&&owners[0];
+    if(target&&institution(target.profile)===institution(p)&&personKey(v.name||p.name)&&
+      [personKey(v.name||p.name),personKey(p.name)].includes(personKey(target.profile.name))&&personKey(target.profile.name)){
+      const swap=official(people.get(p.id))&&!official(people.get(target.profile.id));
+      return write(swap?r:target,swap?target:r,"邮箱错位归并",n,{email:next,name:v.name||target.profile.name},v.url);
+    }
+    return write(r,null,"校方邮箱",n,{email:next,...(v.name&&{name:v.name})},v.url);
+  };
   if(values.length){
     // Group positions only have meaning for the exact ordered snapshot locked by the request handler.
     for(const [n,index] of [[5,1],[9,1],[10,1],[43,0],[67,0],[108,0],[121,0],[157,1],[173,0],[235,0],[294,1],[297,0]]){
@@ -99,17 +114,21 @@ export function planReview(state,store,cells,values,extras=[]){
     write(topic[0],topic[1],"课题误录",250);
     const a=group(141)[1],b=group(17)[1];
     guard(personKey(a.profile.name)===personKey(b.profile.name)&&institution(a.profile)===institution(b.profile),"邮箱归属变化");
-    write(a,b,"邮箱错位归并",141,{email:address(b.profile.email)},edits.get(17).url.replace("#page=2","#page=1"));
+
     for(const [n,i] of [[17,0],[171,0],[185,0],[214,1],[65,0]]){
       const v=edits.get(n);
-      write(group(n)[i],null,"校方邮箱",n,{email:v.email,...(v.name&&{name:v.name})},v.url);
+      correct(group(n)[i],n,v);
     }
+    if(changed.has(group(17)[0].profile.id))
+      write(a,b,"邮箱错位归并",141,{email:address(b.profile.email)},edits.get(17).url.replace("#page=2","#page=1"));
+    else held.push([141,"关联复核"]);
     for(const n of [3,38,54,71,81,83,89,107,142,143,147,150,151,174,188,197,200,211,215,222,224,225,254,257,259,273,276,295,305]){
       const rows=group(n),owner=rows.filter(r=>/大阪市立/.test(r.profile.school));
       guard(owner.length===1&&address(owner[0].profile.email).endsWith("@sci.osaka-cu.ac.jp"),"学院邮箱范围不符");
       for(const r of rows)if(r!==owner[0]){
         guard(/横滨国立大学|東京外国語大学/.test(r.profile.school)&&personKey(r.profile.name)!==personKey(owner[0].profile.name),"学校范围不符");
         if(official(people.get(r.profile.id)))held.push([n,r.profile.name,"正式档案"]);
+        else if(edits.has(n)&&r.profile.school==="横滨国立大学")correct(r,n,edits.get(n));
         else write(r,null,"隔离错位邮箱",n,{email:""});
       }
     }
