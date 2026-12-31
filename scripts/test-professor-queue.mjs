@@ -11,7 +11,7 @@ import { assemble } from "../railway/catalog-sync.mjs";
 import { snapshot, change } from "../railway/professor-store.mjs";
 import { catalogPages } from "../railway/professor-pages.mjs";
 import ExcelJS from "exceljs";
-import { professorHeaders, parseProfessorWorkbook, workbookPrompt } from "../lib/profile/professor-workbook.ts";
+import { professorHeaders, parseProfessorWorkbook, workbookError, workbookPrompt } from "../lib/profile/professor-workbook.ts";
 
 if (process.env.PROFESSOR_TEST_PG_URL) {
   const url = new URL(process.env.PROFESSOR_TEST_PG_URL);
@@ -106,10 +106,38 @@ try {
   sheet.addRow(professorHeaders);
   assert(workbookPrompt("file").includes(professorHeaders.join(" | ")));
   const excel = async () => new File([await book.xlsx.writeBuffer()], "待发教授.xlsx");
+  await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/没有教授资料/);
+  const sparse = new ExcelJS.Workbook();
+  const tab = sparse.addWorksheet("待发教授");
+  const parseSparse = async () => parseProfessorWorkbook(new File([await sparse.xlsx.writeBuffer()],"sparse.xlsx"),"file");
+  tab.addRow(professorHeaders);
+  tab.getCell("X1082").font = {bold:true};
+  tab.getCell("A3").value = "  \t　";
+  tab.getRow(4).hidden = true;
+  await assert.rejects(parseSparse(),/没有教授资料/);
+  tab.getRow(2).values = ["file","甲",row.school,row.faculty,row.email,"","","",row.lab];
+  tab.getRow(500).values = ["file","乙",row.school,row.faculty,"b@example.org","","","",row.lab];
+  const parsed = await parseSparse();
+  assert.deepEqual(parsed.rowNumbers,[2,500]);
+  assert.deepEqual(parsed.rows.map(p=>p.name),["甲","乙"]);
+  assert.equal(workbookError("第 2 条邮箱冲突",parsed.rowNumbers),"Excel 第 500 行邮箱冲突");
+  assert.equal(workbookError("服务不符",parsed.rowNumbers),"服务不符");
+  tab.getRow(500).hidden = true;
+  await assert.rejects(parseSparse(),/500 行已隐藏/);
+  tab.getRow(500).hidden = false;
+  tab.getCell("N501").value = "备注";
+  await assert.rejects(parseSparse(),/N501/);
+  tab.getCell("N501").value = null;
+  tab.getCell("E500").value = "";
+  await assert.rejects(parseSparse(),/500 行缺少教授邮箱/);
+  tab.getCell("E500").value = "b@example.org";
+  tab.getCell("A500").value = "other";
+  await assert.rejects(parseSparse(),/500 行申请服务编号/);
   for (let i=0; i<300; i++) sheet.addRow(["file", "老师"+i, row.school, row.faculty,
     "teacher"+i+"@example.org", "工学", "准教授", "研究室", row.lab, "", "环境", "水文学", "简介"]);
   const file = await excel();
-  const data = await parseProfessorWorkbook(file, "file");
+  const {rowNumbers,...data} = await parseProfessorWorkbook(file, "file");
+  assert.equal(rowNumbers[299],301);
   assert.equal(data.rows.length,300);
   assert.equal(data.rows[299].intro,"简介");
   await assert.rejects(parseProfessorWorkbook(file,"b"),/编号/);
@@ -170,8 +198,12 @@ try {
   await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/公式/);
   sheet.getCell("B1").value="未知";
   await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/表头/);
-  sheet.addRow(["file"]);
-  await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/300/);
+  sheet.getCell("B1").value=professorHeaders[1];
+  sheet.getCell("B2").value="老师0";
+  sheet.getCell("A1082").font={bold:true};
+  assert.equal((await parseProfessorWorkbook(await excel(),"file")).rows.length,300);
+  sheet.getCell("A700").value="file";
+  await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/301 条非空记录，第 700 行.*300/);
   console.log("Queue: 300 XLSX entries imported and deduplicated, invalid files, conflicts and service mismatch rejected, no mail sent");
 } finally {
   local.close();

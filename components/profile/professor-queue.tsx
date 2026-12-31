@@ -5,7 +5,7 @@ import { ChevronRight, Copy, FileSpreadsheet, Plus, Search } from "lucide-react"
 import { useSite } from "./ui";
 import { getDirectory, postDirectory, type Professor } from "./professor-recommend";
 import { Profile, ProfessorTable, labels } from "./professors";
-import { parseProfessorWorkbook, professorFields as fields, workbookPrompt } from "../../lib/profile/professor-workbook";
+import { parseProfessorWorkbook, professorFields as fields, workbookError, workbookPrompt } from "../../lib/profile/professor-workbook";
 
 type Target = { student: string; service: string; name: string };
 type Count = { allowed: boolean; count?: number; recommend?: boolean };
@@ -84,7 +84,7 @@ function ProfessorQueue({target}:{target:Target}) {
     },0);
     return ()=>{live=false;controller.abort();window.clearTimeout(timer);};
   },[listing,finding,student,service,term,revision]);
-  async function save(data:object,remove=false){
+  async function save(data:object,remove=false,rowNumbers:number[]=[]){
     setBusy(true);fail("");notify("");
     try{
       const r=await postDirectory(remove?"queue-remove":"queue-add",{student,service,...data});
@@ -97,7 +97,7 @@ function ProfessorQueue({target}:{target:Target}) {
       const problem = e as Error & {status?:number};
       if(!batch) fail(problem.message);
       else if(problem.status && problem.status < 500)
-        fail(problem.message.replace(/^第 (\d+) 条/,(_,n)=>"Excel 第 "+(Number(n)+1)+" 行")+"。整份未导入。");
+        fail(workbookError(problem.message,rowNumbers)+"。整份未导入。");
       else fail("未收到导入结果，请刷新待发名单后再试。重复的教授会自动跳过。");
     }
     finally{setBusy(false);}
@@ -109,8 +109,8 @@ function ProfessorQueue({target}:{target:Target}) {
     if(files.length!==1){fail("每次只接收一份 .xlsx 工作簿");return;}
     setBusy(true);
     try {
-      const payload=await parseProfessorWorkbook(files[0],service);
-      await save(payload);
+      const {rowNumbers,...payload}=await parseProfessorWorkbook(files[0],service);
+      await save(payload,false,rowNumbers);
     }catch(e){fail((e as Error).message+"。本次未写入。");setBusy(false);}
   }
   function prepare(){
@@ -158,7 +158,7 @@ function ProfessorQueue({target}:{target:Target}) {
         onDragLeave={()=>drag(false)} onDrop={e=>{e.preventDefault();void importFile(e.dataTransfer.files);}}>
         <FileSpreadsheet size={30} aria-hidden="true"/>
         <strong>{busy?"正在核对并导入…":"拖入 Excel 文件，或点击选择"}</strong>
-        <small>仅限 .xlsx · 每份 1–300 位 · 最大 2 MB</small>
+        <small>仅限 .xlsx · 每份 1–300 位 · 自动忽略空白行 · 最大 2 MB</small>
       </button>
       <p>选择文件后自动加入待发名单。重复或已发的教授会跳过，新教授同步到教授库并标为待核实。服务编号不符或资料冲突时，整份暂停导入。</p>
       <details><summary>查看本服务的 Codex 制表指令</summary>

@@ -29,10 +29,28 @@ function text(cell: Cell, key: keyof typeof columns) {
   if (typeof v === "string") return v.trim();
   if (typeof v === "object" && "hyperlink" in v) {
     if (key === "lab" || key === "reference") return v.hyperlink.trim();
-    if (key === "email" && /^mailto:/i.test(v.hyperlink)) return v.text.trim();
+    if (key === "email" && /^mailto:/i.test(v.hyperlink)) {
+      const label: unknown = v.text;
+      if (typeof label === "string") return label.trim();
+      if (label && typeof label === "object" && "richText" in label && Array.isArray(label.richText))
+        return label.richText.map(part => part.text).join("").trim();
+    }
   }
   if (typeof v === "object" && "richText" in v) return cell.text.trim();
   throw Error(cell.address + " 请填写纯文本");
+}
+
+function blank(cell: Cell) {
+  const value = cell.value;
+  if (value == null || typeof value === "string") return !value?.trim();
+  return typeof value === "object" && "richText" in value && !cell.text.trim();
+}
+
+export function workbookError(message: string, rowNumbers: number[]) {
+  return message.replace(/^第 (\d+) 条/, (prefix, i) => {
+    const n = rowNumbers[Number(i)-1];
+    return n ? "Excel 第 " + n + " 行" : prefix;
+  });
 }
 
 export async function parseProfessorWorkbook(file: File, service: string) {
@@ -46,27 +64,46 @@ export async function parseProfessorWorkbook(file: File, service: string) {
     throw Error("无法读取工作簿，请使用未加密的 .xlsx 文件");
   }
   const [sheet] = book.worksheets;
-  if (book.worksheets.length !== 1 || sheet.name !== "待发教授" || sheet.state !== "visible")
+  if (book.worksheets.length !== 1 || sheet.state !== "visible")
     throw Error("请只保留一张名为「待发教授」的可见工作表");
-  if (sheet.rowCount < 2 || sheet.rowCount > maxProfessors + 1)
-    throw Error("请在表头下连续填写 1–300 位教授，每位一行");
-  if (sheet.columnCount !== keys.length || sheet.getRow(1).hidden) throw Error("请按指令保留 13 列，首行填写表头");
+  if (sheet.name !== "待发教授" && sheet.getCell("A1").text !== columns.service)
+    throw Error("请复制当前服务的 Codex 制表指令重新制表。工作表应命名为「待发教授」，第 1 列应为「申请服务编号」，共 13 列");
+  if (sheet.name !== "待发教授") throw Error("请将工作表命名为「待发教授」");
+  if (sheet.getRow(1).hidden) throw Error("第 1 行表头已隐藏，请取消隐藏");
   keys.forEach((key, i) => {
     if (sheet.getColumn(i+1).hidden || text(sheet.getCell(1,i+1),key) !== columns[key])
       throw Error("第 " + (i+1) + " 列应为「" + columns[key] + "」，请按指令检查表头和列顺序");
   });
+  // Iterate populated cells only. Excel can retain formatting far beyond the list.
+  const rowNumbers: number[] = [];
+  let count = 0;
+  sheet.eachRow((row, n) => {
+    let populated = false;
+    row.eachCell((cell, i) => {
+      if (blank(cell)) return;
+      if (i > keys.length) throw Error(cell.address + " 超出模板的 13 列，请移除多余内容");
+      populated = true;
+    });
+    if (n === 1 || !populated) return;
+    count++;
+    if (count <= maxProfessors + 1) rowNumbers.push(n);
+  });
+  if (!count) throw Error("表头下没有教授资料，请从第 2 行起填写，每位教授一行");
+  if (count > maxProfessors)
+    throw Error("共 " + count + " 条非空记录，第 " + rowNumbers[maxProfessors] + " 行起超出每份 " + maxProfessors + " 位的上限，请拆分文件");
   const rows: Record<string,string>[] = [];
-  for (let n=2; n<=sheet.rowCount; n++) {
+  for (const n of rowNumbers) {
     const line = sheet.getRow(n);
     if (line.hidden) throw Error("第 " + n + " 行已隐藏，请先核对并取消隐藏");
     const values = Object.fromEntries(keys.map((key,i) => [key, text(line.getCell(i+1),key)]));
     if (Array.from(values.keywords).length > 100)
       throw Error("第 " + n + " 行研究方向关键词超过 100 个字符，请将长段落移至研究内容简介");
-    if (!values.service || values.service !== service)
+    const missing = keys.slice(0,5).filter(k => !values[k]).map(k => columns[k]);
+    if (!values.lab && !values.reference) missing.push("研究室官网或教授介绍链接");
+    if (missing.length) throw Error("第 " + n + " 行缺少" + missing.join("、"));
+    if (values.service !== service)
       throw Error("第 " + n + " 行申请服务编号与当前学生服务不符，请检查文件或重新复制指令");
-    if (!values.name || !values.school || !values.faculty || !values.email || !(values.lab || values.reference))
-      throw Error("第 " + n + " 行缺少姓名、学校、研究科、邮箱或官网出处");
     rows.push(Object.fromEntries(professorFields.map(k=>[k,values[k]])));
   }
-  return { workbookService: service, rows };
+  return { workbookService: service, rows, rowNumbers };
 }
