@@ -43,6 +43,31 @@ type VariantReport={token?:string;done:boolean;before:number;active:number;archi
 type IdentityResult={token?:string;done?:boolean;active:number;formal:number;archived:number;remaining:number;extra:number;bad:number;invalid:number;
   moved:number;lists:number;events:{n:number;kind:string;name:string;alias:string;school:string;old:string;next:string;url:string}[];
   held:unknown[];unresolved:unknown[]};
+type RosterResult=Omit<IdentityResult,"unresolved"|"bad"|"lists">&{filled:number;hints:unknown[]}
+function RosterReview(){
+ const [list,write]=useState(""),[r,set]=useState<RosterResult>(),[busy,lock]=useState(false),[error,fail]=useState("");
+ async function run(mode:"read"|"preview"|"commit"){
+   if(busy||mode==="commit"&&!r?.token)return;
+   lock(true);fail("");
+   try{
+     set(mode==="read"?await getDirectory<RosterResult>("reviewRoster"):await postDirectory("reviewRoster",{list,commit:mode==="commit"?r?.token:undefined}));
+   }catch(e){fail((e as Error).message);set(undefined)}finally{lock(false)}
+ }
+ return <div className="panel" style={{padding:18,marginBottom:14,overflowWrap:"anywhere"}}>
+   <b>同邮箱错位与缺失地址　</b><button className="btn" disabled={busy} onClick={()=>run("read")}>回读邮箱补录</button>
+   {error&&<p role="alert">{error}</p>}
+   {busy&&<p role="status">正在逐人核对姓名、地址与来源…</p>}
+   {!r?.done&&<><textarea aria-label="已查证地址" rows={2} style={{width:"100%"}} disabled={busy} value={list} onChange={e=>{write(e.target.value);set(undefined)}}/>
+     <button className="btn" disabled={busy||!list.trim()} onClick={()=>run("preview")}>预览邮箱补录</button></>}
+   {r&&<><h3>{r.done?"已回读邮箱补录":"邮箱补录预览"}</h3>
+    <p>档案 {r.active} · 正式 {r.formal} · 归档 {r.archived} · 同邮箱 {r.remaining} 组 / {r.remaining+r.extra} 份 · 补录 {r.filled} · 缺邮箱 {r.invalid} · 来源迁移 {r.moved}</p>
+    <p>保护或冲突 {JSON.stringify(r.held)}</p>
+    <p>仍待补录及校内同名线索 {JSON.stringify(r.hints)}</p>
+    <details open={!r.done}><summary>地址处理清单 {r.events.length}</summary>
+     {r.events.map((e,i)=><p key={i}>{e.n} {e.kind} {e.school} {e.name} {e.alias} {e.old||"空缺"} → {e.next}</p>)}</details>
+    {r.token&&<button className="btn" disabled={busy} onClick={()=>run("commit")}>按预览执行邮箱补录和归并</button>}</>}
+ </div>
+}
 function Identities(){
  const [list,write]=useState(""),[r,set]=useState<IdentityResult>(),[busy,lock]=useState(false),[error,fail]=useState("");
  async function run(mode:"read"|"preview"|"commit"){
@@ -211,7 +236,7 @@ export default function PairReview(){
     actions={<button className="btn" disabled={saving} onClick={()=>go("professors")}>返回教授库</button>}/>
    {error&&<p role="alert">{error} <button className="btn" onClick={()=>load(t=>t+1)}>重新加载</button></p>}
    {!data&&!error&&<p role="status">正在读取核对进度…</p>}
-   {data&&<><Identities/><Variants/><Mailboxes/><Resolution/><div className="panel pr-review">
+   {data&&<><RosterReview/><Identities/><Variants/><Mailboxes/><Resolution/><div className="panel pr-review">
     <div className="pr-line"><span>2026 年 12 月 31 日快照 · 选择后自动保存到当前账号，不会合并档案。</span>
      <span aria-live="polite">{saving?"正在保存…":last!==undefined?"第 "+(last+1)+" 组已保存":""}</span></div>
     <progress value={n-left} max={n} aria-label="核对进度"/>

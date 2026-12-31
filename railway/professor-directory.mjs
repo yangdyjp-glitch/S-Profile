@@ -83,6 +83,12 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
     const action = input.action || "list",
       actorId = actor.id;
     const admin = () => check(manager, "需要系统管理员权限", 403);
+    if(action==="reviewRoster"){
+      admin();
+      check(formal,"仅支持正式教授库",403);
+      const {rosterRequest}=await import("./professor-roster-review.mjs");
+      return rosterRequest(db,store,actor,input,get);
+    }
     if(action==="reviewCells"){
       admin();
       check(formal,"仅支持正式教授库",403);

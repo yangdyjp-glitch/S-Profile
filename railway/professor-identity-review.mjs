@@ -162,7 +162,15 @@ export function verifyReview(state,store,s){
     [...state.sources.values()].every(r=>valid(r.professor))&&[...state.choices.values()].every(c=>c.ids.every(valid)),"来源或收藏关联无效");
   const all=directory(state,store),rows=new Map(all.map(r=>[r.profile.id,r.profile]));
   for(const e of s.events){
+    const person=state.people.get(e.id);
     const p=rows.get(e.id);
+    // A later, journaled gap fill can retain this record or move it to an existing owner.
+    if(!e.next&&e.kind==="隔离错位邮箱"&&person?.identityReview?.batch===batch){
+      const keeper=state.people.get(person.merged||e.id);
+      const later=keeper?.rosterReview;
+      if(later?.batch==="roster-address-20270101-v1"&&later.source===e.id&&later.n<0&&
+        later.next&&address(rows.get(keeper.id)?.email)===later.next&&(!person.merged||later.from===e.id))continue;
+    }
     guard(p&&p.name===e.name&&p.school===e.school&&address(p.email)===e.next&&priorities.indexOf(p.status)>=priorities.indexOf(e.status)&&
       state.people.get(e.id).identityReview?.batch===batch&&(!e.from||state.people.get(e.from)?.merged===e.id),"回读失败 "+e.n);
   }
