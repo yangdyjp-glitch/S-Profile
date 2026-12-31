@@ -69,6 +69,7 @@ function MonitorCount() {
 const ImportPage = lazy(() => import("./import-page"));
 const RewardsPage = lazy(() => import("./rewards-page"));
 const StatisticsPage = lazy(() => import("./statistics-page"));
+const PairReview = lazy(() => import("./professor-pair-review"));
 const Professors = lazy(() => import("./professors"));
 const servicePages = ["services", "teaching", "crm-orders"];
 const detailSources = [...servicePages, "students", "statistics", "rewards"];
@@ -621,7 +622,7 @@ export default function Site() {
               />
             ) : page === "professors" ? (
               <Suspense fallback={<div role="status" className="desk-loading">正在读取教授库</div>}>
-                <Professors key={user.id} />
+                {id === "review37" && user.role === "admin" ? <PairReview key={user.id} /> : <Professors key={user.id} />}
               </Suspense>
             ) : page === "statistics" ? (
               <Suspense fallback={<div role="status" className="desk-loading">正在打开数据统计</div>}>

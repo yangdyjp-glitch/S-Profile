@@ -221,7 +221,13 @@ export async function audit({db,state,store,env,info,closed}){
   if(await readFile(path,"utf8")!==data)throw Error("readback");
   info("address-review-finish",{seq:state.seq,...stats});
   if(stats.batchRecorded){
-    try{const {review}=await import("./professor-name-distance.mjs");review(state,store,info)}
+    try{
+      const {review}=await import("./professor-name-distance.mjs");
+      const {preparePairs}=await import("./professor-pair-review.mjs");
+      const matches=[];
+      review(state,store,info,(rows,kind,together)=>matches.push({rows,kind,together}));
+      if(!closed())await preparePairs(db,state,matches,info);
+    }
     catch{info("name-comparison-hold",{seq:state.seq})}
   }
 }

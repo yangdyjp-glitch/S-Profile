@@ -306,7 +306,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
 }
 
 export default function Professors() {
-  const { open } = useSite();
+  const { open, go } = useSite();
   const [list, setList] = useState<List>(),
     [query, setQuery] = useState(""),
     [school, setSchool] = useState(""),
@@ -380,6 +380,7 @@ export default function Professors() {
         count={list ? total.toLocaleString("zh-CN") + " 份档案" : "加载中…"}
         actions={
           <>
+          {list?.manager && !report && !details && <button className="btn" onClick={()=>go("professors/review37")}>同邮箱姓名核对</button>}
           {(pending || (list?.manager && list.catalog && !report)) && (
             <button className="btn" onClick={()=>{
               setList(undefined);setSchools([]);setSchoolError(false);setError("");showReport(false);

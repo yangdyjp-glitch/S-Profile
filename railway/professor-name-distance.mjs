@@ -74,7 +74,7 @@ export function comparison(a,b){
 const inc=(o,k,n=1)=>o[k]=(o[k]||0)+n;
 const strong=new Set(["glyph","title","traditional","latin","sourceAlias"]);
 const far=new Set(["disjoint","different"]);
-export function reviewGroups(duplicates,state){
+export function reviewGroups(duplicates,state,collect){
   const stats={groups:0,profiles:0,pairs:0,groupTypes:{},pairTypes:{},details:{},nearTypes:{},breakdown:{},sizes:{},max:0,substitutions:{}};
   for(const {reason,rows} of duplicates){
     if(reason!=="different")continue;
@@ -101,6 +101,7 @@ export function reviewGroups(duplicates,state){
     }
     const category=kinds.size===1&&kinds.has("disjoint")?"disjoint":
       hasFar?(hasNear||hasStrong?"mixed":"different"):hasNear?"uncertain":"variants";
+    if(category==='uncertain'&&n===2)collect?.(rows,[...kinds][0],co.size>0);
     inc(stats.groupTypes,category);
     const part=stats.breakdown[category]??={profiles:0,oneSheet:0,disjoint:0,onlyTwo:0,matchLink:0};
     part.profiles+=n;
@@ -117,9 +118,9 @@ export function reviewGroups(duplicates,state){
   }
   return stats;
 }
-export function review(state,store,info){
+export function review(state,store,info,collect){
   const {duplicates}=inspect(sortCatalog({...state}),store);
-  const {details,substitutions,...summary}=reviewGroups(duplicates,state);
+  const {details,substitutions,...summary}=reviewGroups(duplicates,state,collect);
   info("name-comparison",{seq:state.seq,...summary});
   info("name-evidence",{seq:state.seq,details});
   // Frequency counts of isolated substitution characters, unlinked to persons.
