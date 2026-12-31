@@ -1,4 +1,4 @@
-import { census, campaign, groups as priorGroups } from "./university-census.mjs";
+import { census } from "./university-census.mjs";
 import { supplement } from "./university-supplement.mjs";
 import { launchWindow, issue, windowKey } from "./university-window.mjs";
 import { keywordsOf, keywordStats, keywordLimit } from "./professor-keywords.mjs";
@@ -500,15 +500,14 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       if(mode==="sync"&&!adapters.manual&&!closed&&hourly){
         try{await census(db,saved,env,info)}
         catch(e){info("followup-hold",{stage:1,reason:e.message==="scope"?"scope":"census"})}
-        // Single, read-only review of the pending directory. All earlier sample windows are retired.
-        if(!reviewAttempted&&Date.now()>=Date.parse("2026-12-30T21:00:00Z")&&Date.now()<Date.parse("2026-12-31T04:58:30Z")){
+        if(!reviewAttempted&&Date.now()>=Date.parse("2026-12-31T05:28:00Z")&&Date.now()<Date.parse("2026-12-31T06:15:00Z")){
           reviewAttempted=true;
-          void import("./university-pending8.mjs")
-            .then(async({pendingReview})=>{
-              const hints=await priorGroups(db,campaign+":manual-20261230:").catch(()=>[]);
-              return pendingReview({state:saved,store,env,info,closed:()=>closed,hints:hints.flat()});
-            })
-            .catch(e=>info("pending8-hold",{reason:/^(scope|journal|lease|seeds|stale|checkpoint)$/.test(e?.message)?e.message:"processing",type:e?.name||"Error"}));
+          try{
+            const {publishSelection}=await import("./university-approved14.mjs");
+            await publishSelection({db,state:saved,store,env,info,closed:()=>closed});
+          }catch(e){
+            info("approved14-hold",{reason:/^(scope|selection|precheck|journal|readback|publication)$/.test(e.message)?e.message:e.publicStatus===409?"stale":"processing"});
+          }
         }
       }
       if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {
