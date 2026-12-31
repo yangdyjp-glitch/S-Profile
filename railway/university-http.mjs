@@ -84,6 +84,19 @@ export function mapProfile(raw,base){
     u.hash="";return u.href;
   }catch{return ""}
 }
+// Only fixed campus name forms. Never allow search URLs as evidence.
+const soran="kenkyushadb.lab.u-ryukyu.ac.jp hyoka.ofc.kyushu-u.ac.jp w-rdb.waseda.jp er-web.ynu.ac.jp kyoiku-kenkyudb.omu.ac.jp www.k-ris.keio.ac.jp researchers2.ao.ocha.ac.jp researchers.office.ehime-u.ac.jp univdb.rikkyo.ac.jp kugakujo.kansai-u.ac.jp eradb-ref.yamanashi.ac.jp profs.provost.nagoya-u.ac.jp researchers.adm.tottori-u.ac.jp researchers.adm.niigata-u.ac.jp soran.cc.okayama-u.ac.jp hri.ad.hit-u.ac.jp univdb.iwate-u.ac.jp researcher.yokohama-cu.ac.jp c-research.chuo-u.ac.jp".split(" ");
+const free="kdb.iimc.kyoto-u.ac.jp kuid-rm-web.ofc.kobe-u.ac.jp researchers.general.hokudai.ac.jp rdb.gunma-u.ac.jp researchers.kumamoto-u.ac.jp researchers.ir.nagasaki-u.ac.jp nrd.nagoya-cu.ac.jp researchers.uec.ac.jp seeds.office.hiroshima-u.ac.jp".split(" ");
+export function campusForm(d,name){
+  if(!d||!/^[\p{L}\p{M} .・·’-]{2,70}$/u.test(name))return "";
+  const same=h=>webDomain("https://"+h+"/")===d;
+  const h=soran.find(same),f=free.find(same),n=encodeURIComponent(name);
+  if(h)return "https://"+h+"/search?m=name&l=ja&s=1&search_type=2&n="+n;
+  if(f)return "https://"+f+"/search/search.html?typeSearch=mFreeword&lang=ja&st=researcher&type=Name&keyword="+n;
+  if(d==="tsukuba.ac.jp")return "https://trios.tsukuba.ac.jp/ja/researchers?q="+n;
+  if(d==="u-tokyo.ac.jp")return "https://www.u-tokyo.ac.jp/focus/ja/people/index.php?q="+n;
+  return "";
+}
 export function reader(stopped,minDelay=1600,linkedProfiles=false){
  const times=new Map(),bots=new Map(),paused=new Set();
  const stats={requests:0,html:0,denied:0,failed:0};
@@ -94,10 +107,10 @@ export function reader(stopped,minDelay=1600,linkedProfiles=false){
   if(next>Date.now())await wait(next-Date.now());
   if(stopped()||paused.has(u.host))throw Error("stop");
  }
- async function read(h,domain,task){
+ async function load(h,domain,task,form){
    try{
     const map=linkedProfiles&&domain==="researchmap.jp";
-    let url=map?mapProfile(h):publicURL(h,domain);
+    let url=form|| (map?mapProfile(h):publicURL(h,domain));
     for(let k=0;k<4&&url;k++){
       const u=new URL(url);
       if(!bots.has(u.origin))bots.set(u.origin,(async()=>{
@@ -121,5 +134,16 @@ export function reader(stopped,minDelay=1600,linkedProfiles=false){
    }catch{if(task)task.transient=true}
    stats.failed++;
  }
- return {read,stats}
+ // Cache non-ac.jp directory pages for discovery. These are never proof URLs.
+ const directories=new Map();
+ function institute(k,t){
+   if(!["mecha","system","electronics"].includes(k))return;
+   const host="www.kait.jp",url="https://"+host+"/education/pg_"+k+"/academic/";
+   if(!directories.has(k))directories.set(k,load("",host,t,url));
+   return directories.get(k);
+ }
+ return {read:(h,d,t)=>load(h,d,t,""),stats,institute,
+   search:(d,name,t)=>load("",d,t,campusForm(d,name)),
+   kaken:(id,t)=>/^\d{8}$/.test(id)?load("","nrid.nii.ac.jp",t,"https://nrid.nii.ac.jp/ja/nrid/10000"+id+"/"):undefined
+ };
 }

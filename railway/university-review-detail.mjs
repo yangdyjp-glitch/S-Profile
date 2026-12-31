@@ -21,9 +21,9 @@ export async function readDetails(dir,previous=false){
 export async function reviewPage(env,input){
   const root=env.RAILWAY_VOLUME_MOUNT_PATH;
   if(!root)return {total:0,rows:[]};
-  const full=input.run==="four"||input.run==="pending8";
+  const full=input.run==="individual"||input.run==="four"||input.run==="pending8";
   let snapshot;
-  try{snapshot=JSON.parse(await readFile(join(root,"s-profile",input.run==="four"?".faculty-four-v1.json":input.run==="person100"?".person100-20261231-v1.json":input.run==="pending8"?".faculty-pending8-20261231.json":input.run==="previous"?baselineFile:file),"utf8"))}
+  try{snapshot=JSON.parse(await readFile(join(root,"s-profile",input.run==="individual"?".individual-v1.json":input.run==="four"?".faculty-four-v1.json":input.run==="person100"?".person100-20261231-v1.json":input.run==="pending8"?".faculty-pending8-20261231.json":input.run==="previous"?baselineFile:file),"utf8"))}
   catch(e){if(e.code==="ENOENT")return {total:0,rows:[]};throw Error("journal")}
   const term=nkey(String(input.q||"").slice(0,100));
   const rows=snapshot.rows.filter(r=>(!full||!input.scope||r.scope===input.scope)&&(input.delta!=="title"||r.titleEffect)&&(!input.grade||r.grade===input.grade)&&

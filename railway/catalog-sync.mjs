@@ -601,6 +601,21 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
     fourTimer=setTimeout(startFour,12000);
     fourTimer.unref();
   }
+  let individualTimer;
+  async function startIndividual(){
+    if(closed||Date.now()>=Date.parse("2027-01-08T16:00:00Z"))return;
+    try{
+      const {runIndividual}=await import("./university-individual.mjs");
+      await runIndividual({load:()=>snapshot(db),store,env,closed:()=>closed,info});
+    }catch(e){
+      info("individual-hold",{reason:/^(scope|lease|checkpoint|journal|stale|source)$/.test(e.message)?e.message:"processing"});
+      if(!closed){individualTimer=setTimeout(startIndividual,200000);individualTimer.unref()}
+    }
+  }
+  if(hourly&&!adapters.manual){
+    individualTimer=setTimeout(startIndividual,15000);
+    individualTimer.unref();
+  }
   const ready = hourly && !adapters.manual ? tick() : Promise.resolve();
   if (hourly && !adapters.manual) {
     timer = setInterval(tick, 3600000);
@@ -622,6 +637,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       closed = true;
       clearInterval(timer);
       clearTimeout(fourTimer);
+      clearTimeout(individualTimer);
       clearTimeout(recovery);
       return working;
     },
