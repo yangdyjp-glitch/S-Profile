@@ -94,7 +94,7 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
       admin();
       check(formal && get && ["list","detail"].includes(action),"待核实池仅支持只读查看",403);
     }
-    if (["queue-count","queue","queue-find","queue-add","queue-remove"].includes(action)) {
+    if (["queue-count","queue","queue-find","queue-preview","queue-add","queue-remove"].includes(action)) {
       const student = input.student, id = input.service;
       check(typeof student === "string" && student && typeof id === "string" && id, "请选择申请服务");
       const service = adapters.queueScope ? await adapters.queueScope(actor, student, id)

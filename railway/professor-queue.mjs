@@ -22,7 +22,8 @@ function publicRecord(row, index) {
       !/[\u0000-\u0008\u000b-\u001f]/.test(value), line + "字段格式或长度不正确");
     data[k] = value.trim();
   }
-  check(data.name && data.school && data.faculty && emailOf(data.email), line + "请填写姓名、大学、研究科和有效邮箱");
+  check(data.name && data.school && data.faculty, line + "请填写姓名、大学和研究科");
+  check(emailOf(data.email), line + "请补充有效的教授个人邮箱");
   data.email = emailOf(data.email);
   check(!shared(data.email), line + "疑似公共邮箱，请核实个人邮箱");
   for (const k of ["lab","reference"]) check(!data[k] || web(data[k]), line + "请检查官网链接");
@@ -73,11 +74,13 @@ export async function queueRequest({db, store, scan, page, formal=false, actorId
   if (scan.catalog) check(await scan.baseline(), "教授库正在准备，请稍后重试",409);
   // IDs and removal need only the affected profiles and the sequence guard.
   // A manual import checks identities against the complete directory.
+  const preview = action === "queue-preview";
   const remove = action === "queue-remove";
   const bySelection = action === "queue-add" && input.rows === undefined;
   if (bySelection) check(Array.isArray(input.ids) && input.ids.length>0 && input.ids.length<=60 &&
     input.ids.every(id=>typeof id==="string" && id.length<=128), "请勾选教授");
-  if (action === "queue-add" && !bySelection) {
+  if (preview || (action === "queue-add" && !bySelection)) {
+    if (preview) check(input.workbookService === service.id, "文件与当前申请服务不符",409);
     const workbook = input.workbookService !== undefined;
     if (workbook) check(input.workbookService === service.id, "文件与当前申请服务不符",409);
     const limit = workbook ? 300 : 50;
@@ -100,8 +103,8 @@ export async function queueRequest({db, store, scan, page, formal=false, actorId
       !["停止联系","暂停联系"].includes(p.status)).slice(0,60)};
   }
   check(!scan.running, "教授库正在同步，请稍后再试",409);
-  check(remove || action === "queue-add", "请求无效");
-  const additions = [];
+  check(remove || preview || action === "queue-add", "请求无效");
+  const additions = [], ready = [], issues = [];
   let added=0, skipped=0;
   if (remove) {
     check(typeof input.id === "string" && ids.has(input.id), "该教授已不在名单中",409);
@@ -122,28 +125,40 @@ export async function queueRequest({db, store, scan, page, formal=false, actorId
         if (address) byAddress.set(address,byAddress.has(address) ? null : p);
         byIdentity.set(key(p),true);
       }
-      for (const [i,p] of input.rows.map(publicRecord).entries()) {
+      const consider = (row, i) => {
+        const p = publicRecord(row, i);
         const address = compact(p.email);
         if (byAddress.has(address)) {
           const prior = byAddress.get(address);
           check(prior && key(prior)===key(p),"第 "+(i+1)+" 条邮箱关联不同或多份档案，请核对后从教授库选择",409);
           pick(prior,"第 "+(i+1)+" 条");
-          continue;
+          return;
         }
         check(!byIdentity.has(key(p)), "第 "+(i+1)+" 条同校同名但邮箱不同，请先核实教授档案",409);
-        if (contacted(p)) { skipped++; continue; }
+        if (contacted(p)) { skipped++; return; }
         const id = randomUUID();
         additions.push({id,manual:p});
         const profile = {...p,id};
         byAddress.set(address,profile);
         byIdentity.set(key(p),true);
         pick(profile);
+      };
+      for (const [i,row] of input.rows.entries()) {
+        const before = added;
+        try {
+          consider(row,i);
+          if (preview && added > before) ready.push(i);
+        } catch (e) {
+          if (!preview || ![409,422].includes(e.publicStatus)) throw e;
+          issues.push({index:i, reason:e.message.replace(/^第 \d+ 条/,"")});
+        }
       }
     } else {
       for (const id of input.ids) pick(byId.get(id));
     }
     check(ids.size<=300,"该服务最多保存 300 位候选教授");
   }
+  if (preview) return {ready, issues, skipped};
   if (remove || added) await change(db,state,{actor:actorId,action:remove?"移出待发教授":"加入待发教授",reason:service.id}, s=>{
     for (const p of additions) s.people.set(p.id,p);
     s.choices.set(service.id,{...saved,ids:[...ids]});

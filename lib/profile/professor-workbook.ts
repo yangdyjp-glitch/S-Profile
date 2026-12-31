@@ -10,6 +10,24 @@ const keys = Object.keys(columns) as (keyof typeof columns)[];
 export const professorFields = keys.filter(k => k !== "service");
 export const maxProfessors = 300;
 
+type Key = keyof typeof columns;
+export type WorkbookIssue = {line:number; name:string; reason:string};
+const required: Key[] = ["name","school","faculty","email"];
+const aliases: Partial<Record<Key,string[]>> = {
+  service:["服务编号","申请服务ID","服务ID","serviceId","申请服务号"],
+  name:["教授名","导师姓名","姓名","教员姓名","教授氏名"],
+  school:["大学","学校名称","大学名称","大学名","院校","院校名称"],
+  faculty:["研究科","研究科/学部","所属学院","学院"],
+  email:["教授联系邮件","教授联系邮箱","教授个人邮箱","个人邮箱","教授电子邮箱","联系邮箱","邮箱","Email","E-mail"],
+  major:["专攻","专业","所属专业"], title:["职称","职位"], labName:["研究室名","实验室名称"],
+  lab:["研究室官网链接","研究室网址","研究室主页","实验室官网","实验室网址"],
+  reference:["教授介绍","教授主页","教授个人主页","教授主页链接","教授介绍网址","教授官网"],
+  keywords:["研究方面关键词","研究关键词","关键词"], field:["研究方向"], intro:["研究简介","研究内容"],
+};
+const normalize = (s:string) => s.normalize("NFKC").replace(/\s+/g,"").toLowerCase();
+const headerKey = new Map<string, Key>();
+for (const key of keys) for (const name of [columns[key], ...(aliases[key] ?? [])]) headerKey.set(normalize(name),key);
+
 export function workbookPrompt(service: string) {
   return [
     "请将本次查到的多位教授整理成一份可下载的 Excel 工作簿「待发教授.xlsx」，供 S-Profile 自动导入。只交付 .xlsx，不要输出代码、JSON 或其他格式。无需登录系统，不发送邮件。",
@@ -63,47 +81,76 @@ export async function parseProfessorWorkbook(file: File, service: string) {
   } catch {
     throw Error("无法读取工作簿，请使用未加密的 .xlsx 文件");
   }
-  const [sheet] = book.worksheets;
-  if (book.worksheets.length !== 1 || sheet.state !== "visible")
-    throw Error("请只保留一张名为「待发教授」的可见工作表");
-  if (sheet.name !== "待发教授" && sheet.getCell("A1").text !== columns.service)
-    throw Error("请复制当前服务的 Codex 制表指令重新制表。工作表应命名为「待发教授」，第 1 列应为「申请服务编号」，共 13 列");
-  if (sheet.name !== "待发教授") throw Error("请将工作表命名为「待发教授」");
-  if (sheet.getRow(1).hidden) throw Error("第 1 行表头已隐藏，请取消隐藏");
-  keys.forEach((key, i) => {
-    if (sheet.getColumn(i+1).hidden || text(sheet.getCell(1,i+1),key) !== columns[key])
-      throw Error("第 " + (i+1) + " 列应为「" + columns[key] + "」，请按指令检查表头和列顺序");
-  });
-  // Iterate populated cells only. Excel can retain formatting far beyond the list.
-  const rowNumbers: number[] = [];
-  let count = 0;
-  sheet.eachRow((row, n) => {
-    let populated = false;
-    row.eachCell((cell, i) => {
-      if (blank(cell)) return;
-      if (i > keys.length) throw Error(cell.address + " 超出模板的 13 列，请移除多余内容");
-      populated = true;
+  const candidates = book.worksheets.filter(sheet => sheet.state === "visible").map(sheet => {
+    const map = new Map<Key, number>();
+    let duplicate = "";
+    sheet.getRow(1).eachCell((cell, i) => {
+      const key = headerKey.get(normalize(String(cell.text ?? "")));
+      if (!key) return;
+      if (map.has(key)) duplicate = columns[key];
+      map.set(key, i);
     });
-    if (n === 1 || !populated) return;
+    return {sheet, map, duplicate};
+  });
+  const matches = candidates.filter(({map}) => required.every(k => map.has(k)) &&
+    (map.has("lab") || map.has("reference")));
+  if (matches.length > 1) throw Error("有多张教授名单，请只保留本次要导入的工作表");
+  if (!matches.length) {
+    const best = candidates.sort((a,b) => b.map.size - a.map.size)[0]?.map;
+    const missing = required.filter(k => !best?.has(k)).map(k => columns[k]);
+    if (!best?.has("lab") && !best?.has("reference")) missing.push("研究室官网或教授介绍链接");
+    throw Error("请检查第 1 行表头，未识别到" + missing.join("、"));
+  }
+  const {sheet,map,duplicate} = matches[0];
+  if (duplicate) throw Error("表头中有多列对应「" + duplicate + "」，请只保留一列");
+  if (sheet.getRow(1).hidden) throw Error("第 1 行表头已隐藏，请取消隐藏");
+  for (const [key, i] of map) {
+    if (sheet.getColumn(i).hidden || sheet.getCell(1,i).isMerged || sheet.getCell(1,i).formula)
+      throw Error("请取消「" + columns[key] + "」列的隐藏、合并或表头公式");
+  }
+  const numbers: number[] = [];
+  const indices = new Set(map.values());
+  let count = 0;
+  sheet.eachRow((row,n) => {
+    if (n === 1) return;
+    let populated = false;
+    row.eachCell((cell,i) => { if (indices.has(i) && !blank(cell)) populated = true; });
+    if (!populated) return;
     count++;
-    if (count <= maxProfessors + 1) rowNumbers.push(n);
+    if (count <= maxProfessors + 1) numbers.push(n);
   });
   if (!count) throw Error("表头下没有教授资料，请从第 2 行起填写，每位教授一行");
   if (count > maxProfessors)
-    throw Error("共 " + count + " 条非空记录，第 " + rowNumbers[maxProfessors] + " 行起超出每份 " + maxProfessors + " 位的上限，请拆分文件");
-  const rows: Record<string,string>[] = [];
-  for (const n of rowNumbers) {
+    throw Error("共 " + count + " 条非空记录，第 " + numbers[maxProfessors] + " 行起超出每份 " + maxProfessors + " 位的上限，请拆分文件");
+  const rows: Record<string,string>[] = [], rowNumbers: number[] = [];
+  const issues: WorkbookIssue[] = [];
+  let needsConfirmation = sheet.name !== "待发教授" || book.worksheets.length !== 1 ||
+    keys.some((k,i) => map.get(k) !== i+1);
+  for (const n of numbers) {
     const line = sheet.getRow(n);
     if (line.hidden) throw Error("第 " + n + " 行已隐藏，请先核对并取消隐藏");
-    const values = Object.fromEntries(keys.map((key,i) => [key, text(line.getCell(i+1),key)]));
-    if (Array.from(values.keywords).length > 100)
-      throw Error("第 " + n + " 行研究方向关键词超过 100 个字符，请将长段落移至研究内容简介");
-    const missing = keys.slice(0,5).filter(k => !values[k]).map(k => columns[k]);
-    if (!values.lab && !values.reference) missing.push("研究室官网或教授介绍链接");
-    if (missing.length) throw Error("第 " + n + " 行缺少" + missing.join("、"));
-    if (values.service !== service)
-      throw Error("第 " + n + " 行申请服务编号与当前学生服务不符，请检查文件或重新复制指令");
-    rows.push(Object.fromEntries(professorFields.map(k=>[k,values[k]])));
+    const read = (key:Key) => {
+      const i = map.get(key);
+      return i ? text(line.getCell(i),key) : "";
+    };
+    // Never let the fallback for an absent ID override an explicit service.
+    const bound = read("service");
+    if (bound && bound !== service) throw Error("第 " + n + " 行申请服务编号与当前学生服务不符，请核对学生和文件");
+    if (!bound) needsConfirmation = true;
+    const values: Record<string,string> = {};
+    try {
+      for (const key of professorFields) values[key] = read(key);
+      if (Array.from(values.keywords).length > 100)
+        throw Error("研究方向关键词超过 100 个字符，请将长段落移至研究内容简介");
+      const missing = required.filter(k => !values[k]).map(k => columns[k]);
+      if (!values.lab && !values.reference) missing.push("研究室官网或教授介绍链接");
+      if (missing.length) throw Error("缺少" + missing.join("、"));
+    } catch (e) {
+      issues.push({line:n, name:values.name || "", reason:(e as Error).message});
+      continue;
+    }
+    rows.push(values);
+    rowNumbers.push(n);
   }
-  return { workbookService: service, rows, rowNumbers };
+  return {workbookService:service, rows, rowNumbers, issues, needsConfirmation, sheet:sheet.name, count};
 }

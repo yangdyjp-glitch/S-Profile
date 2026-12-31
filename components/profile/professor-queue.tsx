@@ -5,7 +5,7 @@ import { ChevronRight, Copy, FileSpreadsheet, Plus, Search } from "lucide-react"
 import { useSite } from "./ui";
 import { getDirectory, postDirectory, type Professor } from "./professor-recommend";
 import { Profile, ProfessorTable, labels } from "./professors";
-import { parseProfessorWorkbook, professorFields as fields, workbookError, workbookPrompt } from "../../lib/profile/professor-workbook";
+import { type WorkbookIssue, parseProfessorWorkbook, professorFields as fields, workbookError, workbookPrompt } from "../../lib/profile/professor-workbook";
 
 type Target = { student: string; service: string; name: string };
 type Count = { allowed: boolean; count?: number; recommend?: boolean };
@@ -51,6 +51,11 @@ export function PendingCount({target, pending, standalone=false}: {target:Target
     <div className="student-mail-counts">{button}</div></section> : button;
 }
 
+type ImportCheck = {
+  student:string; service:string; filename:string; sheet:string; count:number; skipped:number;
+  rows:Record<string,string>[]; rowNumbers:number[]; issues:WorkbookIssue[];
+};
+
 function ProfessorQueue({target}:{target:Target}) {
   const {student,service}=target;
   const [tab,setTab]=useState("待发名单");
@@ -61,6 +66,7 @@ function ProfessorQueue({target}:{target:Target}) {
   const [term,submit]=useState("");
   const [form,fill]=useState<Record<string,string>>({});
   const picker=useRef<HTMLInputElement>(null);
+  const [check,setCheck]=useState<ImportCheck>();
   const [dragging,drag]=useState(false);
   const [preview,review]=useState<Record<string,string>[]>();
   const [busy,setBusy]=useState(false);
@@ -69,7 +75,7 @@ function ProfessorQueue({target}:{target:Target}) {
   const [revision,reload]=useState(0);
   const finding=tab==="教授库推荐", listing=tab==="待发名单", batch=tab==="批量导入";
   const reset=useCallback((next:string)=>{
-    setTab(next);setPeople([]);choose([]);search("");submit("");review(undefined);fail("");notify("");reload(v=>v+1);
+    setCheck(undefined);setTab(next);setPeople([]);choose([]);search("");submit("");review(undefined);fail("");notify("");reload(v=>v+1);
   },[]);
   useEffect(()=>{
     if (!listing && !finding) return;
@@ -84,7 +90,7 @@ function ProfessorQueue({target}:{target:Target}) {
     },0);
     return ()=>{live=false;controller.abort();window.clearTimeout(timer);};
   },[listing,finding,student,service,term,revision]);
-  async function save(data:object,remove=false,rowNumbers:number[]=[]){
+  async function save(data:object,remove=false,rowNumbers:number[]=[],skipped=0,held=0){
     setBusy(true);fail("");notify("");
     try{
       const r=await postDirectory(remove?"queue-remove":"queue-add",{student,service,...data});
@@ -92,7 +98,7 @@ function ProfessorQueue({target}:{target:Target}) {
       reset("待发名单");
       if(!remove && preview)fill({});
       notify(remove?"已移出待发名单，教授档案已保留。":
-        "加入 "+r.added+" 位，其中新建档案 "+r.created+" 位，复用 "+(r.added-r.created)+" 位。重复或已发跳过 "+r.skipped+" 位。");
+        "加入 "+r.added+" 位，其中新建档案 "+r.created+" 位，复用 "+(r.added-r.created)+" 位。重复或已发跳过 "+(r.skipped+skipped)+" 位。"+(held?"另有 "+held+" 位待核对，未导入。":""));
     }catch(e){
       const problem = e as Error & {status?:number};
       if(!batch) fail(problem.message);
@@ -102,15 +108,32 @@ function ProfessorQueue({target}:{target:Target}) {
     }
     finally{setBusy(false);}
   }
+  async function confirmImport(plan:ImportCheck) {
+    if(plan.service!==service || plan.student!==student) {
+      fail("学生或申请服务已切换，请重新选择文件");return;
+    }
+    if(plan.rows.length) await save({workbookService:service,rows:plan.rows},false,plan.rowNumbers,plan.skipped,plan.issues.length);
+  }
   async function importFile(files: FileList | null) {
     drag(false);
     if(busy || !files?.length) return;
-    fail("");notify("");
+    setCheck(undefined);fail("");notify("");
     if(files.length!==1){fail("每次只接收一份 .xlsx 工作簿");return;}
     setBusy(true);
     try {
-      const {rowNumbers,...payload}=await parseProfessorWorkbook(files[0],service);
-      await save(payload,false,rowNumbers);
+      const parsed=await parseProfessorWorkbook(files[0],service);
+      const {rows,rowNumbers,workbookService,sheet,count}=parsed;
+      const result:{ready:number[];skipped:number;issues:{index:number;reason:string}[]} = rows.length
+        ? await postDirectory("queue-preview",{student,service,rows,workbookService})
+        : {ready:[],skipped:0,issues:[]};
+      const issues=[...parsed.issues,...result.issues.map(({index,reason})=>({
+        line:rowNumbers[index],name:rows[index].name,reason
+      }))].sort((a,b)=>a.line-b.line);
+      const plan={student,service,filename:files[0].name,sheet,count,issues,skipped:result.skipped,
+        rows:result.ready.map(i=>rows[i]),rowNumbers:result.ready.map(i=>rowNumbers[i])};
+      if(parsed.needsConfirmation || issues.length || !plan.rows.length) setCheck(plan);
+      else await confirmImport(plan);
+      setBusy(false);
     }catch(e){fail((e as Error).message+"。本次未写入。");setBusy(false);}
   }
   function prepare(){
@@ -151,16 +174,44 @@ function ProfessorQueue({target}:{target:Target}) {
           catch{fail("复制失败，请展开下方指令手动复制");}
         }}><Copy size={15}/>复制 Codex 制表指令</button>
       </div>
+      {check ? <>
+        <div className="pf-note" role="status" style={{overflowWrap:"anywhere"}}>
+          <b>{check.filename} · {check.sheet}</b>
+          <div>识别 {check.count} 条，可导入 {check.rows.length} 位，重复或已发 {check.skipped} 位，待核对 {check.issues.length} 位。</div>
+          <div>请核对目标学生 <b>{target.name}</b>，申请服务 {service}。当前尚未写入。</div>
+        </div>
+        {check.issues.length>0 && <details open>
+          <summary>待核对 · 本次不导入（{check.issues.length}）</summary>
+          <div className="pf-scroll" style={{maxHeight:210,overflow:"auto"}}><table>
+            <thead><tr><th>Excel 行号</th><th>教授</th><th>原因</th></tr></thead>
+            <tbody>{check.issues.map(item=><tr key={item.line}><td>{item.line}</td><td>{item.name||"—"}</td><td>{item.reason}</td></tr>)}</tbody>
+          </table></div>
+        </details>}
+        {!!check.rows.length && <details>
+          <summary>查看可导入的教授（{check.rows.length}）</summary>
+          <div className="pf-scroll" style={{maxHeight:245,overflow:"auto"}}><table>
+            <thead><tr><th>Excel 行号</th><th>教授</th><th>学校</th><th>邮箱</th></tr></thead>
+            <tbody>{check.rows.map((p,i)=><tr key={check.rowNumbers[i]}><td>{check.rowNumbers[i]}</td><td>{p.name}</td><td>{schoolTableLabel(p.school,p.email)}</td><td>{p.email}</td></tr>)}</tbody>
+          </table></div>
+        </details>}
+        <div className="pf-bar">
+          <button className="btn" disabled={busy} onClick={()=>reset("批量导入")}>重新选文件</button>
+          {!!check.rows.length && <button className="btn primary" disabled={busy} onClick={()=>confirmImport(check)}>
+            {busy?"正在导入…":"确认加入"+target.name+"的待发名单（"+check.rows.length+" 位）"}
+          </button>}
+        </div>
+      </> : <>
       <input hidden ref={picker} type="file" accept=".xlsx" aria-label="选择待发教授 Excel 文件"
         onChange={e=>{void importFile(e.currentTarget.files);e.currentTarget.value="";}}/>
       <button type="button" className="pf-file-drop" disabled={busy} data-dragging={dragging}
         onClick={()=>picker.current?.click()} onDragOver={e=>{e.preventDefault();drag(true);}}
         onDragLeave={()=>drag(false)} onDrop={e=>{e.preventDefault();void importFile(e.dataTransfer.files);}}>
         <FileSpreadsheet size={30} aria-hidden="true"/>
-        <strong>{busy?"正在核对并导入…":"拖入 Excel 文件，或点击选择"}</strong>
+        <strong>{busy?"正在核对名单…":"拖入 Excel 文件，或点击选择"}</strong>
         <small>仅限 .xlsx · 每份 1–300 位 · 自动忽略空白行 · 最大 2 MB</small>
       </button>
-      <p>选择文件后自动加入待发名单。重复或已发的教授会跳过，新教授同步到教授库并标为待核实。服务编号不符或资料冲突时，整份暂停导入。</p>
+      <p>自动识别首行表头，忽略无关列。标准模板核对通过后自动导入，其他表格请先确认学生和名单。缺少个人邮箱或资料冲突的记录单独列出，服务编号不符时整份拦截。新教授同步到教授库并标为待核实。</p>
+      </>}
       <details><summary>查看本服务的 Codex 制表指令</summary>
         <textarea aria-label="Codex 制表指令" rows={9} readOnly value={workbookPrompt(service)}/>
       </details>

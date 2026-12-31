@@ -28,7 +28,7 @@ const admin={id:"A",role:"admin",name:"管理员"}, manager={id:"M",role:"user",
   teacher={id:"T",role:"user",name:"教务"}, other={id:"O",role:"user",name:"其他"};
 async function api(actor,action,params={},expected=200) {
   const input={student:"S",service:"a",action,...params};
-  const method=["save","queue-add","queue-remove","edit"].includes(action) ? "POST" : "GET";
+  const method=["save","queue-preview","queue-add","queue-remove","edit"].includes(action) ? "POST" : "GET";
   const res=await app.handle(new Request("https://example.invalid/api/mail/directory?"+new URLSearchParams(input),{method}),actor,async()=>input);
   const body=await res.json();
   assert.equal(res.status,expected,JSON.stringify(body).slice(0,200));
@@ -44,9 +44,17 @@ try {
     await write("INSERT INTO services(id,data,version,updated_at,student_id) VALUES(?,?,1,'',?)",id,
       JSON.stringify({teacher:id==="b"?"O":"T",serviceType:id==="c"?"teaching":"application",phase:"progress"}),"S");
   await write("INSERT INTO professor_runs(id,started,data) VALUES('catalog:live',0,?)",JSON.stringify({scope:digest(["application-school-v1"])}));
-  const row={school:"大学",faculty:"工学研究科",name:"甲",email:"a@example.org",lab:"https://example.org/lab",major:"工学"};
-  const source={...row,name:"乙",email:"b@example.org",catalog:true,hash:"h",file:"f",sheet:"表",row:1,modified:""};
+  const row={school:"大学",faculty:"工学研究科",name:"山田　太郎",email:"a@example.org",lab:"https://example.org/lab",major:"工学"};
+  const source={...row,name:"山本 二郎",email:"b@example.org",catalog:true,hash:"h",file:"f",sheet:"表",row:1,modified:""};
   await change(db,await snapshot(db),{actor:"A",action:"test",reason:"test"},s=>Object.assign(s,assemble(s,[{id:"f"}],[source],new Map())));
+  // The recommendation and list tests below use the published directory.
+  async function publishFixtures(){
+    await change(db,await snapshot(db),{actor:"A",action:"test",reason:"fixture"},s=>{
+      for (const [id,person] of s.people) if (!person.academicReview)
+        s.people.set(id,{...person,academicReview:{values:{},url:"https://example.org/review"}});
+    });
+  }
+  await publishFixtures();
   const rec=await api(admin,"recommend");
   const picked=rec.candidates[0].id;
   await api(admin,"save",{seq:rec.seq,ids:[picked]});
@@ -64,8 +72,9 @@ try {
   assert.deepEqual(await api(manager,"queue-add",{rows:[row,row]}),{added:1,created:1,skipped:1});
   const p=(await api(manager,"queue")).people.find(p=>p.manual);
   assert.equal(p.status,"待核实");
+  await publishFixtures();
   assert.deepEqual((await api(manager,"detail",{id:p.id})).profile,{...p,extra:[]});
-  assert.equal((await api(manager,"queue-find",{q:"甲",service:"b"})).people[0].id,p.id);
+  assert.equal((await api(manager,"queue-find",{q:"山田",service:"b"})).people[0].id,p.id);
   assert.equal((await api(manager,"queue-count",{service:"b"})).count,0);
   assert.deepEqual(await api(other,"queue-add",{rows:[row],service:"b"}),{added:1,created:0,skipped:0});
   const state=await snapshot(db);
@@ -95,6 +104,7 @@ try {
   assert.equal((await api(teacher,"queue-count")).count,51);
   const pending = (await api(teacher,"queue")).people.slice(1);
   assert.deepEqual(pending.map(p=>p.email),rows.map(r=>r.email));
+  await publishFixtures();
   assert.equal((await api(admin,"list")).people.length,52);
   assert.equal((await api(other,"queue-count",{service:"b"})).count,1);
   assert.equal(local.all("SELECT id FROM messages").length,1);
@@ -126,17 +136,57 @@ try {
   await assert.rejects(parseSparse(),/500 行已隐藏/);
   tab.getRow(500).hidden = false;
   tab.getCell("N501").value = "备注";
-  await assert.rejects(parseSparse(),/N501/);
+  assert.deepEqual((await parseSparse()).rowNumbers,[2,500]);
   tab.getCell("N501").value = null;
   tab.getCell("E500").value = "";
-  await assert.rejects(parseSparse(),/500 行缺少教授邮箱/);
+  assert.deepEqual((await parseSparse()).issues,[{line:500,name:"乙",reason:"缺少教授邮箱"}]);
   tab.getCell("E500").value = "b@example.org";
   tab.getCell("A500").value = "other";
   await assert.rejects(parseSparse(),/500 行申请服务编号/);
+  {
+    const flexible = new ExcelJS.Workbook();
+    flexible.addWorksheet("说明").addRow(["说明"]);
+    const list = flexible.addWorksheet("工作表1");
+    const readList = async () => parseProfessorWorkbook(new File([await flexible.xlsx.writeBuffer()],"list.xlsx"),"file");
+    list.addRow(["学校","所属研究科","所属专攻","教授联系邮件","教授姓名","教授职称","研究方面关键词","教授介绍链接","研究室官网链接","申请路径"]);
+    list.getCell("X1082").font={bold:true};
+    const sample=["学校甲",row.faculty,"科学","test@example.org","教师甲","教授","环境",row.lab,"","不传入教授库"];
+    list.getRow(2).values=sample;
+    list.getRow(4).values=[...sample.slice(0,3),"info@example.org","教师乙",...sample.slice(5)];
+    list.getRow(6).values=[...sample.slice(0,3),"未公布邮箱","教师丙",...sample.slice(5)];
+    list.getRow(7).values=sample;
+    list.getRow(8).values=[...sample.slice(0,4),"教师丁",...sample.slice(5)];
+    list.getRow(9).values=[...sample.slice(0,3),"","教师戊",...sample.slice(5)];
+    const trial=await readList();
+    assert(trial.needsConfirmation);
+    assert.equal(trial.count,6);
+    assert.equal(trial.issues[0].line,9);
+    assert.equal(trial.rows[0].keywords,"环境");
+    assert(!JSON.stringify(trial.rows).includes("不传入教授库"));
+    const pending={service:"file",workbookService:"file",rows:trial.rows};
+    await api(other,"queue-preview",pending,403);
+    await api(manager,"queue-preview",{...pending,workbookService:"wrong"},409);
+    const plan=await api(manager,"queue-preview",pending);
+    assert.deepEqual(plan.ready,[0]);
+    assert.equal(plan.skipped,1);
+    assert.deepEqual(plan.issues.map(x=>trial.rowNumbers[x.index]),[4,6,8]);
+    assert.equal((await api(manager,"queue-count",{service:"file"})).count,0);
+    list.getCell("K1").value="服务编号";
+    list.getCell("K6").value="different";
+    await assert.rejects(readList(),/6 行申请服务编号/);
+    list.getCell("K6").value=null;
+    list.getCell("L1").value="邮箱";
+    await assert.rejects(readList(),/多列/);
+    list.getCell("L1").value=null;
+    flexible.addWorksheet("另一份").addRow(professorHeaders);
+    await assert.rejects(readList(),/多张/);
+  }
   for (let i=0; i<300; i++) sheet.addRow(["file", "老师"+i, row.school, row.faculty,
     "teacher"+i+"@example.org", "工学", "准教授", "研究室", row.lab, "", "环境", "水文学", "简介"]);
   const file = await excel();
-  const {rowNumbers,...data} = await parseProfessorWorkbook(file, "file");
+  const {rowNumbers,rows:fileRows,workbookService,needsConfirmation} = await parseProfessorWorkbook(file, "file");
+  assert.equal(needsConfirmation,false);
+  const data={rows:fileRows,workbookService};
   assert.equal(rowNumbers[299],301);
   assert.equal(data.rows.length,300);
   assert.equal(data.rows[299].intro,"简介");
@@ -148,6 +198,8 @@ try {
   assert.deepEqual(await api(manager,"queue-add",payload),{added:300,created:300,skipped:0});
   assert.deepEqual(await api(manager,"queue-add",payload),{added:0,created:0,skipped:300});
   assert.equal((await api(teacher,"queue-count",{service:"file"})).count,300);
+  assert.equal((await api(admin,"list")).people.length,52);
+  await publishFixtures();
   assert.equal((await api(admin,"list")).people.length,352);
   assert.equal((await api(admin,"queue-count")).recommend,true);
   assert(!("recommend" in await api(teacher,"queue-count")));
@@ -170,7 +222,7 @@ try {
   const updated = await api(teacher,"list",{page:"0",school:"新大学"});
   assert.deepEqual(updated.people.map(p=>p.id),[id]);
   assert.equal((await api(admin,"list",{page:"0",q:"teacher299",school:row.school})).count,0);
-  const isolated = catalogPages(db,local);
+  const isolated = catalogPages(db,local,true);
   const [schools,byName] = await Promise.all([
     isolated({schools:"1"}),isolated({page:0,q:"teacher299"})
   ]);
@@ -195,7 +247,7 @@ try {
   await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/301 行/);
   sheet.getCell("A301").value="file";
   sheet.getCell("B2").value={formula:"1+1",result:2};
-  await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/公式/);
+  assert.match((await parseProfessorWorkbook(await excel(),"file")).issues[0].reason,/公式/);
   sheet.getCell("B1").value="未知";
   await assert.rejects(parseProfessorWorkbook(await excel(),"file"),/表头/);
   sheet.getCell("B1").value=professorHeaders[1];
