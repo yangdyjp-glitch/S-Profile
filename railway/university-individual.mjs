@@ -9,6 +9,7 @@ import {reader,campusForm} from "./university-http.mjs";
 import {sources,examine,terms} from "./university-individual-search.mjs";
 import {mailCredential} from "./professor-credential.mjs";
 import {discovery} from "./university-web.mjs";
+import {campaign} from "./university-spend.mjs";
 import {cachedDirectories,explorer} from "./university-teaching.mjs";
 import {sample,gate,metrics} from "./university-benchmark.mjs";
 const start=Date.parse("2026-12-31T16:00:00Z"),cutoff=Date.parse("2027-01-08T16:00:00Z");
@@ -90,6 +91,8 @@ export async function runIndividual({load,store,env,closed,info}){
     withheld[why]++;
   }
   const v2=lease.state?.v2||{checks:new Map()};
+  const budget=await campaign(dir,started,v2.usage);
+  v2.revisited??=new Set();
   let chosen=[];
   try{chosen=sample(rows)}catch{info("individual-v2-hold",{reason:"sampleScope",written:0})}
   const progress=()=>({...gate(chosen,v2.checks),usage:v2.usage});
@@ -100,7 +103,8 @@ export async function runIndividual({load,store,env,closed,info}){
     const part=Array.from(results.values());
     if(final&&part.length!==rows.length)throw Error("scope");
     const report={started,at:Date.now(),sample:rows.length,excluded:1623,usable,withheld,forms,pass:turn,final,
-      ...summary(part),upgrade:{gate:progress(),...metrics(Array.from(v2.checks.values()))}};
+      ...summary(part),upgrade:{gate:progress(),...metrics(Array.from(v2.checks.values()))},
+      spend:{...budget.status,active:budget.active(),revisited:v2.revisited.size}};
     report.complete=report.searched===rows.length;
     const saveReport=final||dirty;
     dirty=false;
@@ -129,9 +133,9 @@ export async function runIndividual({load,store,env,closed,info}){
     const service=sources(stop),client=reader(stop,2500,true);
     let key;
     try{if(env.MAIL_AI_CIPHERTEXT||env.OPENAI_API_KEY)key=mailCredential(store,env).key}catch{/* campus-only fallback */}
-    const web=discovery(key,v2,stop);
+    const web=discovery(key,v2,stop,fetch,budget);
     const snapshots=cachedDirectories(env.PROFESSOR_PUBLIC_DIRECTORY_CACHE);
-    const lookup=explorer(client,stop,web.search,web.judge,snapshots);
+    const lookup=explorer(client,stop,web.search,web.judge,snapshots,web.personal);
     const supplement=async(r,trial=false)=>{
       if(stop()||v2.checks.has(r.id))return;
       let value;
@@ -176,7 +180,28 @@ export async function runIndividual({load,store,env,closed,info}){
     const backfill=async()=>{
       while(!stop()&&offset<backlog.length)await supplement(backlog[offset++]);
     };
-    const additions=Promise.all([backfill(),backfill()]);
+    // Supplement earlier misses during the paid window. Never replay Crossref
+    // or Wikidata, overwrite an existing grade, or change the benchmark.
+    const revisit=async()=>{
+      if(!enabled||!key||!budget.active())return;
+      const oldRows=order.filter(r=>results.has(r.id)&&!chosen.includes(r)&&v2.checks.has(r.id));
+      for(const r of oldRows){
+        if(stop()||!budget.active())return;
+        const old=v2.checks.get(r.id),base=results.get(r.id);
+        if(v2.revisited.has(r.id)||old.web||old.skip||old.teaching||old.candidate||
+           base.reason!=="noUniversityEvidence"||base.searchFailure)continue;
+        try{
+          const extra=await lookup(r,ctx.index.get(r.id));
+          if(stop())return;
+          if(extra.web||extra.teaching||extra.candidate){
+            extra.official=[...new Set([...extra.official,...(old.official||[])])].slice(0,4);
+            v2.checks.set(r.id,{...extra,prior:old});
+          }
+          v2.revisited.add(r.id);dirty=true;
+        }catch{if(stop())return}
+      }
+    };
+    const additions=Promise.all([backfill(),backfill(),revisit()]);
     let blocked=0;
     for(turn=1;turn<=3&&!stop();turn++){
       const queue=order.filter(r=>{

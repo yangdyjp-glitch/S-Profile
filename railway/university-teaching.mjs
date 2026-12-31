@@ -148,7 +148,7 @@ export function cachedDirectories(value,now=Date.now()){
   }catch{return new Map()}
   return map;
 }
-export function explorer(client,stop,search,judge,snapshots=new Map()){
+export function explorer(client,stop,search,judge,snapshots=new Map(),personal){
   const cache=new Map();
   function get(url,d){
     if(snapshots.has(url))return snapshots.get(url);
@@ -216,6 +216,19 @@ export function explorer(client,stop,search,judge,snapshots=new Map()){
       if(result){
         out.web=result.status;out.jglobal=result.jglobal;out.webLinks=result.urls.length;
         queue.unshift(...result.urls);await visit(seen.size+4);
+        // A shared roster is preferable. Only search a name on the university's
+        // domain if the department pass yielded no usable page for this person.
+        if(!trial&&personal&&!stop()&&result.status==="ok"&&!out.teaching&&
+           !out.official.length&&!out.candidate&&p?.domain===d&&p.name===row.name&&
+           p.rawSchool===row.school&&p.faculty===row.faculty&&p.mail===row.mail&&p.mailUnique){
+          const more=await personal(q,dep,d);
+          if(more){
+            out.personalWeb=more.status;
+            out.jglobal=distinct([...(out.jglobal||[]),...(more.jglobal||[])]);
+            out.webLinks=distinct([...result.urls,...more.urls]).length;
+            queue.unshift(...more.urls);await visit(seen.size+4);
+          }
+        }
       }
     }
     out.official=distinct(out.official).slice(0,4);

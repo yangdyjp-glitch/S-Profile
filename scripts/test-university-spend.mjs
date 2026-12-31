@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import {mkdtemp,writeFile,rm} from "node:fs/promises";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+import {campaign,until} from "../railway/university-spend.mjs";
+import {discovery} from "../railway/university-web.mjs";
+const dir=await mkdtemp(join(tmpdir(),"faculty-budget-"));
+try{
+  let time=until-3600000,requests=0;
+  const started=1798744922987,usage={search:64,judge:38,errors:0};
+  const load=()=>campaign(dir,started,usage,()=>time);
+  const first=await load();
+  assert.equal(first.status.reserved,900000);
+  assert(!(await campaign(dir,0,usage,()=>time)).active());
+  const api=discovery("fake",{usage},()=>false,async(url,init)=>{
+    const b=JSON.parse(init.body);
+    assert(!b.input.includes("@"));assert.equal(b.max_tool_calls,1);
+    requests++;
+    return Response.json({output:[{type:"web_search_call",status:"completed",action:{sources:[]}}]});
+  },first);
+  const q={name:"検証 甲",school:"名古屋大学",mail:"private@example.test"};
+  const run=()=>api.search(q,"工学研究科","nagoya-u.ac.jp",false);
+  await Promise.all([run(),run(),run()]);
+  assert.equal(requests,1);assert.equal(usage.search,65);
+  const restored=await load();
+  assert.equal(restored.status.reserved,915000);
+  const params={input:"工学研究科",instructions:"test",max_output_tokens:32};
+  assert.deepEqual(await Promise.all([restored.reserve("judge",params),restored.reserve("judge",params)]),[true,false]);
+  assert.equal(restored.status.reserved,916400);
+  assert.equal(await restored.reserve("person",{...params,input:"a".repeat(2000)}),false);
+  const stale=await first.reserve("judge",params);
+  assert(!stale&&first.status.held);
+  restored.status.reserved=20000000-15000;
+  const ok=await Promise.all(["one","two"].map(input=>restored.reserve("search",{...params,input})));
+  assert.deepEqual(ok,[true,false]);assert.equal(restored.status.reserved,20000000);
+  time=until;
+  assert(!(await load()).available("search"));
+  time-=1000;
+  await writeFile(join(dir,".individual-spend-20270101","1"),"broken");
+  assert((await load()).status.held);
+  console.log("PASS budget, persisted receipts, concurrency, deduplication, deadline, scope and fail-closed recovery");
+}finally{await rm(dir,{recursive:true,force:true})}
