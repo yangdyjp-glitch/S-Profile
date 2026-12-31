@@ -1,4 +1,4 @@
-import {digest} from "./professor-ai.mjs";
+import {digest,compact} from "./professor-ai.mjs";
 import {address,personKey,institution,inspect,groupBox} from "./professor-address.mjs";
 import {auditMailboxes} from "./professor-mailbox-review.mjs";
 import {change,directory,snapshot,requireValue as check} from "./professor-store.mjs";
@@ -32,7 +32,24 @@ export function planRoster(state,store,entries){
         address(s.email)!==address(gap?a.identityReview.old:p.email))||
       p.contacts||p.replies||!status.includes(p.status)||p.status==="暂停联系"||picked.has(p.id);
   };
-  for(const [n,index,mail] of entries){
+  // Separately match three quarantined rows to an already-held institutional
+  // address. This never assigns a new address or treats it as deliverable.
+  const faculty=v=>compact(v).replaceAll("际","際").replaceAll("会","會").replaceAll("学","學")
+    .replace(/大學院|[・·、.\-/／]/gu,"").replace(/(?:研究院|學府|研究科)+$/u,"");
+  const internal=[];
+  for(const r of gaps){
+    const rec=state.people.get(r.profile.id);
+    if(!oldGap(rec)||![142,143,147].includes(rec.identityReview.n))continue;
+    const matches=all.filter(x=>x!==r&&same(x,r)&&compact(label(x))===compact(label(r)));
+    const owner=matches[0];
+    const mail=address(owner?.profile.email);
+    if(matches.length!==1||!mail.endsWith("@ynu.ac.jp")||groupBox(mail)||
+       all.filter(x=>address(x.profile.email)===mail).length!==1||
+       !r.sources.some(a=>faculty(a.faculty)&&owner.sources.some(b=>faculty(b.faculty)===faculty(a.faculty)))||
+       official(rec))continue;
+    internal.push([-rec.identityReview.n,0,mail,true]);
+  }
+  for(const [n,index,mail,existing] of [...entries,...internal]){
     guard(mail&&address(mail)===mail&&!groupBox(mail)&&!claimed.has(mail),"补录地址重复或格式异常 "+n);
     claimed.add(mail);
     let r;
@@ -59,6 +76,7 @@ export function planRoster(state,store,entries){
     if(protectedRow(r)){hold("已有人工修改或联系关联");continue}
     if(owners.length&&exact.length!==1){hold("目标邮箱另有归属");continue}
     const other=exact[0];
+    if(existing&&!other){hold("既有档案无法确认");continue}
     if(other&&protectedRow(other,true)){hold("主档受保护");continue}
     // Retain verified records and prior review anchors. Never move an unrelated holder.
     const swap=other&&official(state.people.get(p.id))&&!official(state.people.get(other.profile.id));
@@ -75,9 +93,11 @@ export function planRoster(state,store,entries){
       set(from,{merged:id,addressArchive:true,rosterArchive:{batch,n,mail,id}});
       used.add(from);
     }
+    if(archived&&/^(.+?大学)\1+$/u.test(compact(a.school))&&compact(a.school)===compact(archived.profile.school).repeat(3))
+      edits.school=archived.profile.school;
     if(n===-211)edits.name=corrected;
     const e={n,id,from,source:p.id,name:edits.name||a.name,school:a.school,old:p.email,next:mail,status:mergedStatus,
-      kind:n<0?(from?"补录并归并":"补录"):(from?"纠正并归并":"纠正"),alias:from?archived.profile.name:""};
+      kind:existing?"沿用原档归并":n<0?(from?"补录并归并":"补录"):(from?"纠正并归并":"纠正"),alias:from?archived.profile.name:""};
     set(id,{edits,rosterReview:{...e,batch}});
     used.add(id);events.push(e);
   }
@@ -95,7 +115,7 @@ export function planRoster(state,store,entries){
     const matches=all.filter(x=>x.profile.email&&same(x,r));
     hints.push([label(r),r.profile.school,matches.map(x=>[x.profile.faculty,x.profile.email])]);
   }
-  const report={events,held,hints,filled,moved,links,archived,formalLost,active:after.active,formal:after.formal,
+  const report={events,held,hints,filled,retained:events.filter(e=>e.kind==="沿用原档归并").length,moved,links,archived,formalLost,active:after.active,formal:after.formal,
     remaining:after.groups,invalid:after.invalid,extra:after.extra};
   verifyRoster(work,store,report);
   return {work,report};

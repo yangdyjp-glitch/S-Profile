@@ -19,6 +19,16 @@ try{
    }
  });
  const state=await snapshot(db);
+ const gap={...state,people:new Map(state.people),sources:new Map(state.sources)};
+ gap.people.set("z",{...state.people.get("z"),identityReview:{...state.people.get("z").identityReview,n:142}});
+ gap.people.set("peer",{id:"peer"});
+ gap.sources.set("z",{...gap.sources.get("z"),faculty:"国际社会科学府"});
+ gap.sources.set("peer",{...gap.sources.get("z"),id:"peer",professor:"peer",email:"example-test@ynu.ac.jp",faculty:"国際社会科学府·研究院"});
+ const linked=planRoster(gap,store,[]);
+ assert.equal(linked.report.retained,1);assert.equal(linked.work.people.get("z").merged,"peer");
+ assert.equal(linked.work.people.get("peer").edits.status,"待核实");
+ gap.sources.set("peer",{...gap.sources.get("peer"),faculty:"農学部"});
+ assert.equal(planRoster(gap,store,[]).report.archived,0);
  const entries=[[1,1,"y@example.ac.jp"],[2,1,"x@example.ac.jp"],[-3,0,"new@example.ac.jp"]];
  const {work,report}=planRoster(state,store,entries);
  assert.equal(report.archived,2);assert.equal(report.remaining,0);assert.equal(report.filled,1);
