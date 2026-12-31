@@ -9,7 +9,7 @@ import {reader,campusForm} from "./university-http.mjs";
 import {sources,examine,terms} from "./university-individual-search.mjs";
 import {mailCredential} from "./professor-credential.mjs";
 import {discovery} from "./university-web.mjs";
-import {explorer} from "./university-teaching.mjs";
+import {cachedDirectories,explorer} from "./university-teaching.mjs";
 import {sample,gate,metrics} from "./university-benchmark.mjs";
 const start=Date.parse("2026-12-31T16:00:00Z"),cutoff=Date.parse("2027-01-08T16:00:00Z");
 const expected={indexOnly:8931,linked:2254,unreadable:418,noRoute:159,matched:1623};
@@ -130,7 +130,8 @@ export async function runIndividual({load,store,env,closed,info}){
     let key;
     try{if(env.MAIL_AI_CIPHERTEXT||env.OPENAI_API_KEY)key=mailCredential(store,env).key}catch{/* campus-only fallback */}
     const web=discovery(key,v2,stop);
-    const lookup=explorer(client,stop,web.search,web.judge);
+    const snapshots=cachedDirectories(env.PROFESSOR_PUBLIC_DIRECTORY_CACHE);
+    const lookup=explorer(client,stop,web.search,web.judge,snapshots);
     const supplement=async(r,trial=false)=>{
       if(stop()||v2.checks.has(r.id))return;
       let value;
@@ -145,6 +146,14 @@ export async function runIndividual({load,store,env,closed,info}){
       for(const r of chosen){
         const old=v2.checks.get(r.id);
         if(old&&!old.pages&&!old.skip&&!old.teaching)v2.checks.delete(r.id);
+      }
+      v2.decided=false;dirty=true;
+    }
+    if(v2.decided&&!progress().passed&&snapshots.size&&!v2.cacheTrial){
+      v2.cacheTrial=structuredClone(progress());
+      for(const r of chosen){
+        const old=v2.checks.get(r.id);
+        if(!old?.teaching&&!old?.pages&&old?.issue==="robots-timeout")v2.checks.delete(r.id);
       }
       v2.decided=false;dirty=true;
     }

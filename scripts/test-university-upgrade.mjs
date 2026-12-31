@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {sample,gate} from "../railway/university-benchmark.mjs";
 import {publicURL} from "../railway/university-http.mjs";
-import {parseCampus,inspect,explorer} from "../railway/university-teaching.mjs";
+import {cachedDirectories,collectDirectories,parseCampus,inspect,explorer} from "../railway/university-teaching.mjs";
 import {cleanLink,discovery,limits} from "../railway/university-web.mjs";
 import {summary} from "../railway/university-individual.mjs";
 const roster=Array.from({length:40},(_,id)=>({id,scope:"indexOnly",number:id+1}));
@@ -22,6 +22,16 @@ assert.equal(publicURL(pdf,d),"");
 assert.equal(publicURL(pdf,d,undefined,true),pdf);
 for(const u of ["https://kait.jp.example.org/file.pdf","https://127.0.0.1/file.pdf",base+"admin/a.pdf",base+"f.pdf?token=1",base+"x.exe.pdf"])
   assert.equal(publicURL(u,d,undefined,true),"");
+const publicPage="https://www.shonan-it.ac.jp/teachers/graduate-machine/";
+const fixture=await collectDirectories({document:async url=>({url,checkedAt:10,
+  html:"<title>大学院工学研究科 教員紹介</title><main><p>検証 太郎 教授</p></main>"})},[publicPage]);
+assert.equal(cachedDirectories(fixture,11).size,1);
+assert.equal(cachedDirectories(fixture,86400011).size,0);
+assert.equal(cachedDirectories("bad data").size,0);
+const fromCache=await explorer({document:async()=>undefined},()=>false,null,null,cachedDirectories(fixture,11))(
+  {name:"検証太郎",school:"湘南工科大学",faculty:"工学研究科"},null,true);
+assert.equal(fromCache.teaching.cached,true);
+assert.equal(fromCache.teaching.at,10);
 const q={name:"検証太郎",school:"神奈川工科大学"},dep="工学研究科";
 const page=(html,url=base)=>parseCampus({url,html,checkedAt:42},d);
 const read=doc=>inspect(doc,q.name,dep);

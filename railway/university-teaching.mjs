@@ -1,4 +1,5 @@
 // Parallel discovery channel. No result here can set a professor's grade.
+import {brotliCompressSync,brotliDecompressSync} from "node:zlib";
 import {Worker} from "node:worker_threads";
 import {createRequire} from "node:module";
 import {schoolKey} from "./professor-names.mjs";
@@ -115,9 +116,42 @@ export function inspect(doc,name,dep){
   }
   return weak;
 }
-export function explorer(client,stop,search,judge){
+// Short-lived transport cache for public university directories. Build without
+// a cohort or any expected names. Do not store markup, emails or profile IDs.
+export async function collectDirectories(client,urls){
+  const items=[];
+  for(const url of distinct(urls)){
+    const domain=webDomain(url);
+    if(!domain||!directoryRoots[domain]?.includes(url)||/\.pdf$/i.test(url))throw Error("source");
+    const page=await client.document(url,domain,{});
+    if(!page?.html||page.url!==url)throw Error("source");
+    const {title,lines,at}=parseCampus(page,domain);
+    if(!heading.test(title)||lines.some(x=>/[@＠]|\[at\]|\(at\)/i.test(x)))throw Error("source");
+    items.push({url,title,lines,at});
+  }
+  return brotliCompressSync(Buffer.from(JSON.stringify(items))).toString("base64");
+}
+export function cachedDirectories(value,now=Date.now()){
+  const map=new Map();
+  if(!value||value.length>64000)return map;
+  try{
+    const items=JSON.parse(brotliDecompressSync(Buffer.from(value,"base64"),{maxOutputLength:240000}));
+    if(!Array.isArray(items)||items.length>24)return map;
+    for(const {url,title,lines,at} of items){
+      const domain=webDomain(url);
+      if(!domain||!directoryRoots[domain]?.includes(url)||publicURL(url,domain)!==url||
+        !Number.isSafeInteger(at)||at>now||now-at>86400000||
+        typeof title!=="string"||!heading.test(title)||!Array.isArray(lines)||
+        lines.some(x=>typeof x!=="string"||x.length>2000||/[@＠]/.test(x)))continue;
+      map.set(url,{title,lines,url,at,people:[],groups:[],cached:true});
+    }
+  }catch{return new Map()}
+  return map;
+}
+export function explorer(client,stop,search,judge,snapshots=new Map()){
   const cache=new Map();
   function get(url,d){
+    if(snapshots.has(url))return snapshots.get(url);
     if(!cache.has(url)){
       if(cache.size>=125)cache.delete(cache.keys().next().value);
       cache.set(url,(async()=>{
@@ -139,7 +173,7 @@ export function explorer(client,stop,search,judge){
     const initial=directoryRoots[d]||directories.filter(u=>webDomain(u)===d).slice(0,2);
     if(!initial.length&&known)initial.push("https://www."+d+"/");
     const seeds=distinct([...initial,...(p?.urls||[]).slice(0,2)]);
-    const queue=seeds.slice(),seen=new Set();
+    const queue=seeds.slice().sort((a,b)=>Number(snapshots.has(b))-Number(snapshots.has(a))),seen=new Set();
     async function visit(max){
       while(queue.length&&seen.size<max&&!stop()){
         const url=publicURL(queue.shift(),d,undefined,true);
@@ -165,7 +199,7 @@ export function explorer(client,stop,search,judge){
         }
         const proof=inspect(doc,q.name,dep);
         if(!proof||(!known&&!doc.title?.includes(nkey(q.school))))continue;
-        const item={kind:proof.kind,url:doc.url,at:doc.at,page:proof.page};
+        const item={cached:!!doc.cached,kind:proof.kind,url:doc.url,at:doc.at,page:proof.page};
         if(proof.kind==="review")out.candidate=item;
         else out.teaching=item;
         if(judge&&(trial||proof.kind==="review")){
