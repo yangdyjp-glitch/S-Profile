@@ -7,6 +7,10 @@ import {acquireIndividual} from "./university-recovery.mjs";
 import {scopeFor,discoverMissing} from "./university-four.mjs";
 import {reader,campusForm} from "./university-http.mjs";
 import {sources,examine,terms} from "./university-individual-search.mjs";
+import {mailCredential} from "./professor-credential.mjs";
+import {discovery} from "./university-web.mjs";
+import {explorer} from "./university-teaching.mjs";
+import {sample,gate,metrics} from "./university-benchmark.mjs";
 const start=Date.parse("2026-12-31T16:00:00Z"),cutoff=Date.parse("2027-01-08T16:00:00Z");
 const expected={indexOnly:8931,linked:2254,unreadable:418,noRoute:159,matched:1623};
 export function cohort({rows,report:r}){
@@ -24,6 +28,8 @@ export function summary(rows){
     manual:count(x=>x.scope==="manual"),failed:count(x=>x.searchFailure),crossref:count(x=>x.crossref),
     wikidata:count(x=>x.wikidata),formRead:count(x=>x.formRead),campusRead:count(x=>x.read),
     leads:count(x=>x.leads.length),hits,confirmed,conflict,partial:hits-confirmed-conflict,
+    personalMail:count(x=>x.evidence?.some(h=>h.personal&&h.exactMail)),
+    differentMail:count(x=>x.evidence?.some(h=>h.mailConflict)),
     changed:count(x=>x.reason==="changedOrRemoved"),written:0};
 }
 export async function runIndividual({load,store,env,closed,info}){
@@ -83,6 +89,10 @@ export async function runIndividual({load,store,env,closed,info}){
     const why=!s||/姓名待核/.test(s)?"missing":/[@＠]|https?:/i.test(s)?"contact":/不明|未設定|待核|未確認|匿名|教務|事務|研究室|窓口|担当者/.test(s)?"placeholder":"format";
     withheld[why]++;
   }
+  const v2=lease.state?.v2||{checks:new Map()};
+  let chosen=[];
+  try{chosen=sample(rows)}catch{info("individual-v2-hold",{reason:"sampleScope",written:0})}
+  const progress=()=>({...gate(chosen,v2.checks),usage:v2.usage});
   const path=join(dir,".individual-v1.json");
   let turn=0,dirty=true,pending=Promise.resolve(),failure;
   async function persist(final=false){
@@ -90,15 +100,15 @@ export async function runIndividual({load,store,env,closed,info}){
     const part=Array.from(results.values());
     if(final&&part.length!==rows.length)throw Error("scope");
     const report={started,at:Date.now(),sample:rows.length,excluded:1623,usable,withheld,forms,pass:turn,final,
-      ...summary(part)};
+      ...summary(part),upgrade:{gate:progress(),...metrics(Array.from(v2.checks.values()))}};
     report.complete=report.searched===rows.length;
     const saveReport=final||dirty;
     dirty=false;
-    await lease.save({started,signature,results,turn});
+    await lease.save({started,signature,results,turn,v2});
     if(saveReport){
       const detail=part.map(x=>{
         const r=byId.get(x.id);
-        return {...x,name:r.name,school:r.school,faculty:r.faculty};
+        return {...x,discovery:v2.checks.get(r.id),name:r.name,school:r.school,faculty:r.faculty};
       });
       const bytes=JSON.stringify({rows:detail,report});
       await writeFile(path+".tmp",bytes,{mode:0o600});
@@ -117,6 +127,37 @@ export async function runIndividual({load,store,env,closed,info}){
   const timer=setInterval(flush,45000);
   try{
     const service=sources(stop),client=reader(stop,2500,true);
+    let key;
+    try{if(env.MAIL_AI_CIPHERTEXT||env.OPENAI_API_KEY)key=mailCredential(store,env).key}catch{/* campus-only fallback */}
+    const web=discovery(key,v2,stop);
+    const lookup=explorer(client,stop,web.search,web.judge);
+    const supplement=async(r,trial=false)=>{
+      if(stop()||v2.checks.has(r.id))return;
+      let value;
+      try{value=await lookup(r,trial?undefined:ctx.index.get(r.id),trial)}
+      catch{value={version:2,error:true}}
+      if(!stop()){v2.checks.set(r.id,value);dirty=true}
+    };
+    if(!v2.decided){
+      let index=0;
+      info("individual-v2-start",progress());
+      await Promise.all(Array.from({length:4},async()=>{
+        while(!stop()&&index<chosen.length)await supplement(chosen[index++],true);
+      }));
+      if(stop())return;
+      v2.decided=true;dirty=true;
+      await flush();
+      info("individual-v2-gate",progress());
+    }
+    const enabled=progress().passed;
+    // Keep the original checkpoint. Supplement completed rows without replaying
+    // prior queries, or changing their evidence, status or grades.
+    const backlog=enabled?order.filter(r=>results.has(r.id)&&!v2.checks.has(r.id)):[];
+    let offset=0;
+    const backfill=async()=>{
+      while(!stop()&&offset<backlog.length)await supplement(backlog[offset++]);
+    };
+    const additions=Promise.all([backfill(),backfill()]);
     let blocked=0;
     for(turn=1;turn<=3&&!stop();turn++){
       const queue=order.filter(r=>{
@@ -131,7 +172,11 @@ export async function runIndividual({load,store,env,closed,info}){
           if(blocked>=12)throw Error("source");
           const r=queue[cursor++],old=results.get(r.id);
           let value;
-          try{value=await examine(r,ctx.index.get(r.id),client,service,stop)}
+          try{
+            if(enabled&&!old)await supplement(r);
+            if(stop())return;
+            value=await examine(r,ctx.index.get(r.id),client,service,stop,enabled?v2.checks.get(r.id):undefined);
+          }
           catch{
             if(stop())return;
             value={id:r.id,number:r.number,original:r.scope,scope:"error",searchFailure:true,leads:[],attempts:[],reason:"processing"};
@@ -149,6 +194,7 @@ export async function runIndividual({load,store,env,closed,info}){
       };
       await Promise.all(Array.from({length:5},worker));
     }
+    await additions;
     clearInterval(timer);await pending;
     if(failure)throw failure;
     if(stop())return;

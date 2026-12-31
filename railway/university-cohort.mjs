@@ -5,7 +5,7 @@ import { summarize, shared } from "./professor-records.mjs";
 export const wave = "catalog:university:20261228";
 export function campus(value) {
   const h = String(value || "").toLowerCase();
-  return h.match(/(?:^|[.@])([a-z0-9-]+\.ac\.jp|waseda\.jp|keio\.jp|isct\.ac\.jp|titech\.ac\.jp)$/)?.[1] || "";
+  return h.match(/(?:^|[.@])([a-z0-9-]+\.ac\.jp|kait\.jp|waseda\.jp|keio\.jp|isct\.ac\.jp|titech\.ac\.jp)$/)?.[1] || "";
 }
 export function webDomain(s) {
   try {return campus(new URL(s).hostname)} catch {return ""}

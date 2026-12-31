@@ -34,6 +34,7 @@ const departments=[
  .map(host=>"https://"+host+"/search?m=affiliation&l=ja&s=1&pp=100")
 ];
 const official=new Map(Object.entries({
+ "神奈川工科大学":"kait.jp","湘南工科大学":"shonan-it","琉球大学":"u-ryukyu","文教大学":"bunkyo","法政大学":"hosei",
  "東京大学":"u-tokyo","東北大学":"tohoku","名古屋大学":"nagoya-u","九州大学":"kyushu-u","北海道大学":"hokudai",
  "京都大学":"kyoto-u","大阪大学":"osaka-u","東京都立大学":"tmu","熊本大学":"kumamoto-u","神戸大学":"kobe-u",
  "神户大学":"kobe-u","横浜国立大学":"ynu","横浜市立大学":"yokohama-cu","広島大学":"hiroshima-u","筑波大学":"tsukuba",

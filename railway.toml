@@ -1,6 +1,6 @@
 [build]
 builder = "RAILPACK"
-buildCommand = "npm run build:railway"
+buildCommand = "npm ci --prefix railway/pdf --ignore-scripts --no-audit --no-fund && npm run build:railway"
 
 [deploy]
 startCommand = "node railway/server.mjs"

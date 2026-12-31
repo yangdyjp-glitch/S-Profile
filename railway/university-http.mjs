@@ -7,14 +7,15 @@ import {setTimeout as wait} from "node:timers/promises";
 import {webDomain} from "./university-cohort.mjs";
 const ip=createRequire(import.meta.url)("next/dist/compiled/ipaddr.js");
 export const routable=address=>ip.isValid(address)&&ip.parse(address).kind()==="ipv4"&&ip.parse(address).range()==="unicast"&&!/^(?:192\.0\.0\.|192\.88\.99\.)/.test(address);
-export function publicURL(raw,domain,base){
+export function publicURL(raw,domain,base,documents=false){
   if(typeof raw!=="string"||!raw.trim()||raw.length>480||!domain||/[\x00-\x20\\<>@"']/.test(raw))return "";
   try{
     const u=new URL(raw,base);
     if(!/^https?:$/.test(u.protocol)||u.username||u.password||u.port||webDomain(u.href)!==domain||
        !/^[a-z0-9.-]+$/.test(u.hostname)||u.hostname.includes("..")||u.hostname.startsWith("xn--"))return "";
     u.protocol="https:";u.hash="";
-    const path=decodeURIComponent(u.pathname);
+    let path=decodeURIComponent(u.pathname);
+    if(documents&&/\.pdf$/i.test(path))path=path.slice(0,-4);
     if(/[@\\\x00-\x1f%]|(?:admin|login|logout|private|settings|callback|account|reset|unsubscribe|delete|update|wp-json|calendar|edit\.|mailform|shibboleth|contact-form|signin|signout|download|api\/|\/auth\/|\/cgi-bin\/.*mail)|\.(?:zip|png|ico|jpg|webp|pdf|docx?|pptx?|xlsx?|js|css|exe|csv|mp4|svg)$/i.test(path))return "";
     for(const [k,v]of u.searchParams){
       if(k==="choice"&&v==="officehours_r"&&u.hostname==="www.soc.hit-u.ac.jp"&&path==="/teaching/fss/seminar/")continue;
@@ -51,22 +52,23 @@ export function policy(text,path) {
  rules.sort((a,b)=>b[0]-a[0]||Number(b[1])-Number(a[1]));
  return {allowed:delay<=30&&(rules[0]?.[1]??true),delay:Math.max(1600,delay*1000)};
 }
-async function request(href,robots=false){
+async function request(href,robots=false,pdf=false){
   const parsed=new URL(href);
   const result=await Promise.race([lookup(parsed.hostname,{family:4}),wait(4000,null,{ref:false})]);
   if(!result||!routable(result.address))throw Error("address");
   return new Promise((resolve,reject)=>{
    const req=get(parsed,{agent:false,family:4,lookup:(_host,_opts,done)=>done(null,result.address,4),
-    signal:AbortSignal.timeout(9000),headers:{"User-Agent":"SProfileAcademic/1.0 (public university faculty verification)","Accept":robots?"text/plain":"text/html, application/xhtml+xml","Accept-Language":"ja, en;q=0.4","Accept-Encoding":"identity"}},res=>{
+    signal:AbortSignal.timeout(9000),headers:{"User-Agent":"SProfileAcademic/1.0 (public university faculty verification)","Accept":robots?"text/plain":pdf?"application/pdf":"text/html, application/xhtml+xml","Accept-Language":"ja, en;q=0.4","Accept-Encoding":"identity"}},res=>{
     const status=res.statusCode, type=res.headers["content-type"]||"";
-    if(status!==200||(!robots&&!/^(?:text\/html|application\/xhtml\+xml)/i.test(type))){
+    if(status!==200||(!robots&&!(pdf?/^application\/pdf\b/i:/^(?:text\/html|application\/xhtml\+xml)/i).test(type))){
       resolve({status,location:res.headers.location});res.destroy();return;
     }
     const chunks=[];let n=0;
     res.on("error",reject);
-    res.on("data",b=>{n+=b.length;if(n>(robots?350000:1800000)){reject(Error("size"));res.destroy()}else chunks.push(b)});
+    res.on("data",b=>{n+=b.length;if(n>(robots?350000:pdf?6500000:1800000)){reject(Error("size"));res.destroy()}else chunks.push(b)});
     res.on("end",()=>{try{
       let buffer=Buffer.concat(chunks);
+      if(pdf){resolve({status,buffer});return}
       const cs=(type+" "+buffer.subarray(0,4200).toString("ascii")).match(/charset\s*=\s*["']?([\w-]+)/i)?.[1]||"utf8";
       resolve({status,text:new TextDecoder(cs).decode(buffer)});
     }catch(e){reject(e)}});
@@ -107,10 +109,10 @@ export function reader(stopped,minDelay=1600,linkedProfiles=false){
   if(next>Date.now())await wait(next-Date.now());
   if(stopped()||paused.has(u.host))throw Error("stop");
  }
- async function load(h,domain,task,form){
+ async function load(h,domain,task,form,documents=false){
    try{
     const map=linkedProfiles&&domain==="researchmap.jp";
-    let url=form|| (map?mapProfile(h):publicURL(h,domain));
+    let url=form|| (map?mapProfile(h):publicURL(h,domain,undefined,documents));
     for(let k=0;k<4&&url;k++){
       const u=new URL(url);
       if(!bots.has(u.origin))bots.set(u.origin,(async()=>{
@@ -124,10 +126,14 @@ export function reader(stopped,minDelay=1600,linkedProfiles=false){
       const pol=b===null?null:policy(b,u.pathname+u.search);
       if(!pol?.allowed){if(task)task.denied=true;stats.denied++;return}
       await pace(u,pol.delay);stats.requests++;
-      const r=await request(url);
+      const pdf=documents&&/\.pdf$/i.test(decodeURIComponent(u.pathname));
+      const r=await request(url,false,pdf);
       if([429,503].includes(r.status))paused.add(u.host);
       if(task&&[408,500,502,504].includes(r.status))task.transient=true;
-      if([301,302,303,307,308].includes(r.status)){url=map?(mapProfile(r.location,url).replace(/\/$/,"")===url.replace(/\/$/,"")?mapProfile(r.location,url):""):publicURL(r.location,domain,url);continue}
+      if([301,302,303,307,308].includes(r.status)){url=map?(mapProfile(r.location,url).replace(/\/$/,"")===url.replace(/\/$/,"")?mapProfile(r.location,url):""):publicURL(r.location,domain,url,documents);continue}
+      if(pdf&&r.buffer?.subarray(0,5).toString()==="%PDF-"){
+        return {url,buffer:r.buffer,checkedAt:Date.now()};
+      }
       if(r.text){stats.html++;return {url,html:r.text,checkedAt:Date.now()}}
       break;
     }
@@ -142,7 +148,7 @@ export function reader(stopped,minDelay=1600,linkedProfiles=false){
    if(!directories.has(k))directories.set(k,load("",host,t,url));
    return directories.get(k);
  }
- return {read:(h,d,t)=>load(h,d,t,""),stats,institute,
+ return {document:(h,d,t)=>load(h,d,t,"",true),read:(h,d,t)=>load(h,d,t,""),stats,institute,
    search:(d,name,t)=>load("",d,t,campusForm(d,name)),
    kaken:(id,t)=>/^\d{8}$/.test(id)?load("","nrid.nii.ac.jp",t,"https://nrid.nii.ac.jp/ja/nrid/10000"+id+"/"):undefined
  };

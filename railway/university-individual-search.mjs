@@ -115,7 +115,7 @@ export function links(page,keys,domain,all=false){
   }
   return {match,refs:unique(refs),maps:unique(maps)};
 }
-export async function examine(row,base,client,api,stop){
+export async function examine(row,base,client,api,stop,extra){
   const q=terms(row)||base?.searchAlias;
   const result={id:row.id,number:row.number,original:row.scope,attempts:[],leads:[],read:0,grade:"—",best:0,scope:"unmatched"};
   if(!q)return {...result,scope:"manual",reason:"invalidQuery"};
@@ -189,6 +189,7 @@ export async function examine(row,base,client,api,stop){
     }
     maps.push(p.hint);
     for(const u of unique(maps).filter(u=>mapProfile(u)).slice(0,2))await campus("researchmap",t=>client.read(u,"researchmap.jp",t),true);
+    if(extra?.official?.length)refs.unshift(...extra.official);
     refs.push(p.home,p.lab,...p.urls);
     for(let i=0;i<refs.length&&done.size<6&&i<80&&!stop();i++){
       const u=publicURL(refs[i],d);
