@@ -37,6 +37,38 @@ function Evidence({c,other,index}:{c:Card;other:Card;index:number}){
    <div className="pr-links">{links.length?links.map(([url,label])=><a target="_blank" rel="noopener noreferrer" href={url} key={url}>{label}<ArrowUpRight size={14}/></a>):"暂无核查链接"}</div>
  </article>;
 }
+type VariantReport={token?:string;done:boolean;before:number;active:number;archived:number;remaining:number;extra:number;
+ groups:number;whole:number;sources:number;choices:number;redirects:number;formal:number;formalRemoved:number;held:number[];
+ items:{n:number;names:string[];name:string;kept:number}[]};
+function Variants(){
+ const [list,write]=useState(""),[r,set]=useState<VariantReport>(),[busy,lock]=useState(false),[error,fail]=useState("");
+ async function run(mode:"read"|"preview"|"commit"){
+   if(busy||mode==="commit"&&!r?.token)return;
+   lock(true);fail("");
+   try{
+     const v=mode==="read"?await getDirectory<VariantReport>("reviewVariants"):await postDirectory("reviewVariants",{list,commit:mode==="commit"?r?.token:undefined});
+     set(v);
+   }catch(e){fail((e as Error).message);set(undefined)}finally{lock(false)}
+ }
+ return <div className="panel" style={{padding:18,marginBottom:14,overflowWrap:"anywhere"}}>
+   <b>同校姓名变体　</b><button className="btn" disabled={busy} onClick={()=>run("read")}>回读姓名归并</button>
+   {error&&<p role="alert">{error}</p>}
+   {busy&&<p role="status">正在验证来源与联系状态…</p>}
+   {!r?.done&&<details><summary>导入已复核的同校姓名对照</summary>
+     <textarea aria-label="姓名对照数据" rows={3} style={{width:"100%"}} disabled={busy} value={list} onChange={e=>{write(e.target.value);set(undefined)}}/>
+     <button className="btn" disabled={busy||!list.trim()} onClick={()=>run("preview")}>预览姓名归并</button>
+   </details>}
+   {r&&<>
+     <h3>{r.done?"姓名归并已回读":"姓名归并预览 · 尚未写入"}</h3>
+     <p>处理 {r.groups} 组，归档 {r.archived} 份，档案 {r.before} → {r.active}，其中正式 {r.formal} 份（减少 {r.formalRemoved} 份）。消除 {r.whole} 组邮箱冲突，剩余 {r.remaining} 组，涉及 {r.remaining+r.extra} 份。</p>
+     <p>迁移来源 {r.sources} 条，学生收藏调整 {r.choices} 条，历史指向调整 {r.redirects} 条。因数据保护跳过 {r.held.length} 组 {r.held.join("、")}</p>
+     <details open={!r.done}><summary>查看逐组对照 · 仅归并列出的姓名</summary>
+       {r.items.map(x=><div key={x.n}>{x.n} · {x.names.join(" / ")} → <strong>{x.name}</strong>{x.kept?"　保留其他 "+x.kept+" 份":""}</div>)}
+     </details>
+     {r.token&&<button className="btn primary" disabled={busy} onClick={()=>run("commit")}>按预览归并同校姓名并保留来源</button>}
+   </>}
+ </div>;
+}
 type MailGroup={mail:string;type:string;flags:string[];people:{school:string;name:string;faculty:string;formal:boolean;link:string}[]};
 type MailResult={token?:string;done?:boolean;verified?:number;corrections:{number:number;name:string;owner:string;from:string;to:string;url:string;conflict:boolean;matches:string[]}[];
  audit:{stats:{groups:number;active:number;formal:number;invalid:number};counts:Record<string,{groups:number;profiles:number}>;signals:Record<string,number>;groups:MailGroup[]}};
@@ -153,7 +185,7 @@ export default function PairReview(){
     actions={<button className="btn" disabled={saving} onClick={()=>go("professors")}>返回教授库</button>}/>
    {error&&<p role="alert">{error} <button className="btn" onClick={()=>load(t=>t+1)}>重新加载</button></p>}
    {!data&&!error&&<p role="status">正在读取核对进度…</p>}
-   {data&&<><Mailboxes/><Resolution/><div className="panel pr-review">
+   {data&&<><Variants/><Mailboxes/><Resolution/><div className="panel pr-review">
     <div className="pr-line"><span>2026 年 12 月 31 日快照 · 选择后自动保存到当前账号，不会合并档案。</span>
      <span aria-live="polite">{saving?"正在保存…":last!==undefined?"第 "+(last+1)+" 组已保存":""}</span></div>
     <progress value={n-left} max={n} aria-label="核对进度"/>
