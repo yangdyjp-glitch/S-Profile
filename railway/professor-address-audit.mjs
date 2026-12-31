@@ -220,4 +220,8 @@ export async function audit({db,state,store,env,info,closed}){
   await rename(path+".tmp",path);
   if(await readFile(path,"utf8")!==data)throw Error("readback");
   info("address-review-finish",{seq:state.seq,...stats});
+  if(stats.batchRecorded){
+    try{const {review}=await import("./professor-name-distance.mjs");review(state,store,info)}
+    catch{info("name-comparison-hold",{seq:state.seq})}
+  }
 }
