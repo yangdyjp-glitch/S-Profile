@@ -498,6 +498,10 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       store.onDirectoryVerified?.();
       if(mode==="sync"&&!adapters.manual&&env.PROFESSOR_TEN_HOUR_SEEDS)await startWindow(saved);
       if(mode==="sync"&&!adapters.manual&&!closed&&hourly){
+        try {
+          const {inspect}=await import("./professor-address.mjs");
+          info("address-audit",inspect(saved,store).stats);
+        }catch{info("address-audit-hold",{})}
         try{await census(db,saved,env,info)}
         catch(e){info("followup-hold",{stage:1,reason:e.message==="scope"?"scope":"census"})}
         if(!reviewAttempted&&Date.now()>=Date.parse("2026-12-31T08:40:00Z")&&Date.now()<Date.parse("2027-01-01T04:00:00Z")){
