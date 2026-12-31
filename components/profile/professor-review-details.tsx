@@ -5,7 +5,7 @@ type Row={number:number;name:string;school:string;faculty?:string;mail?:string;h
  previousGrade?:string;previousScore?:number;legacyGrade?:string;legacyScore?:number;titleNote?:string;titleEffect?:boolean;
  grade:string;best:number;reason:string;flags:string[];read:number;points:number[];bestURL?:string;
  major?:string;majorURL?:string;field?:string;labName?:string;labURL?:string;attempts:{url:string;state:string}[]};
-type Result={report?:{detailRows:number;sample:number;final:boolean;pages:number;at:number};total:number;rows:Row[]};
+type Result={report?:{detailRows:number;sample:number;final:boolean;pages:number;at:number;confirmed?:number;conflict?:number;linked?:number;hits?:number;remaining?:number;noRoute?:number;queueDrained?:boolean;until?:number};total:number;rows:Row[]};
 const labels:Record<string,string>={observation:"B 级观察组 · 身份待核对，不评级",mixedBlock:"多人或多邮箱，需人工复核",unmatched:"未命中姓名",noRoute:"缺少可核查的校方入口",indexOnly:"仅查到校级页面",unreadable:"校方页面未能读取",waiting:"尚未访问",skipped:"排除历史页面",strong:"四项匹配，待复核",review:"优先复核",conflict:"证据冲突",sameName:"同名待区分",
  noSchool:"大学依据不足",noHit:"未找到姓名匹配",roleMissing:"缺少明确职称",mailUnproven:"邮箱未获佐证",
  partial:"仅部分匹配",linkedEvidence:"名录与主页互证",restricted:"网页访问受限",unreachable:"页面读取失败",
@@ -14,7 +14,7 @@ function Source({href,label}:{href?:string;label:string}){
   return href?.startsWith("https://")?<a href={href} target="_blank" rel="noreferrer noopener" className="pf-link">{label} ↗ </a>:null;
 }
 export function ReviewDetails(){
-  const [run,setRun]=useState("pending8"),[scope,setScope]=useState(""),[delta,setDelta]=useState("");
+  const [run,setRun]=useState("four"),[scope,setScope]=useState(""),[delta,setDelta]=useState("");
   const [data,setData]=useState<Result>(),[q,query]=useState(""),[grade,filter]=useState(""),[page,turn]=useState(0);
   const [error,setError]=useState(false),[version,bump]=useState(0);
   useEffect(()=>{
@@ -33,12 +33,13 @@ export function ReviewDetails(){
     <small>仅管理员可见 · 只读评分，未写入教授档案。分项取同一条最高分证据，总分上限 100 分。</small>
     <div className="pf-bar">
       <select aria-label="核查轮次" value={run} onChange={e=>{setRun(e.target.value);setDelta("");setScope("");turn(0)}}>
+        <option value="four">四项验证 · 本轮待核实池</option>
         <option value="person100">100 人逐人检索对照 · 12 月 31 日</option>
         <option value="pending8">全量复查 · 12 月 31 日</option>
         <option value="current">500 人对照 · 职称仅备注</option>
         <option value="previous">500 人基线 · 原始明细</option>
       </select>
-      {run==="pending8"&&<select aria-label="查阅范围" value={scope} onChange={e=>{setScope(e.target.value);turn(0)}}>
+      {(run==="four"||run==="pending8")&&<select aria-label="查阅范围" value={scope} onChange={e=>{setScope(e.target.value);turn(0)}}>
         <option value="">全部范围</option><option value="matched">姓名命中</option><option value="linked">读过关联页，未命中</option>
         <option value="indexOnly">仅校级页面</option><option value="noRoute">无校方入口</option>
         <option value="unreadable">校方页面未读到</option><option value="waiting">尚未访问</option>
@@ -52,7 +53,11 @@ export function ReviewDetails(){
       <button className="btn" onClick={()=>bump(n=>n+1)}>刷新进度</button>
     </div>
     {error?<p role="alert">明细加载失败，请刷新重试。</p>:!data?<p role="status">加载中…</p>:!info?<p>等待本轮首次回读。</p>:<>
-      <p>{info.final?"已收尾":"核查中"} · {run==="pending8"||run==="person100"?"已列入":"已处理"} {info.detailRows} / {info.sample} 人 · 实读 {info.pages} 页 · 本次筛选 {data.total} 人</p>
+      {run==="four"?<div aria-live="polite">
+        <p>{info.final&&info.queueDrained?"队列已完成":info.until&&info.until<=Date.now()?"已到期，队列未完成":"核查中"} · 启动时待核 {info.sample} 人 · 实读 {info.pages} 页 · 关联页已读 {info.linked} 人 · 姓名命中 {info.hits} 人 · 剩余链接 {info.remaining}</p>
+        <p>四项相符 {info.confirmed} 人 · 邮箱冲突 {info.conflict} 人 · 缺少校方入口 {info.noRoute} 人 · 本次筛选 {data.total} 人</p>
+        <small>选 S 查看姓名、大学、研究科和个人邮箱均有校方依据的候选。仍需复核才可转正。统计更新于 {new Date(info.at).toLocaleString("zh-CN")}</small>
+      </div>:<p>{info.final?"已收尾":"核查中"} · {run==="pending8"||run==="person100"?"已列入":"已处理"} {info.detailRows} / {info.sample} 人 · 实读 {info.pages} 页 · 本次筛选 {data.total} 人</p>}
       <div className="pf-scroll"><table>
         <thead><tr>{["序号 / 姓名","大学 / 研究科","评级","核查结论","页面依据与建议"].map(s=><th key={s}>{s}</th>)}</tr></thead>
         <tbody>{data.rows.map(r=><tr key={r.number}>

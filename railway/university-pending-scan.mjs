@@ -1,5 +1,6 @@
 // Public campus indexes are parsed once per page. No profile data in search queries.
 import {createRequire} from "node:module";
+import {schoolKey} from "./professor-names.mjs";
 import {nkey} from "./university-cohort.mjs";
 import {publicURL,mapProfile} from "./university-http.mjs";
 import {currentAffiliation,profileAffiliation} from "./university-affiliation.mjs";
@@ -27,8 +28,13 @@ function evidence(p,page,kind,lines,ref,emails){
   const exactMail=!!p.mail&&addresses.length===1&&addresses[0]===p.mail&&p.campusMail;
   const dep=faculty(p.faculty);
   const department=dep.length>=4&&nkey(text).includes(dep);
+  // An education entry, old affiliation or departmental contact cannot establish current teaching.
+  const currentUnit=department&&/(?:研究科|研究院|学府|学院|学術院|教育部|専攻|学位プログラム|graduate school)/i.test(dep)
+    &&!/(?:卒業|修了|出身|学歴|最終学歴|取得学位|博士課程在籍|元所属|旧所属|退任|離任|経歴|履歴|education:|alumnus|formerly|graduated)/i.test(text);
+  const personal=!/(?:お問い合わせ先|事務室|事務局|教務係|秘書室|代表アドレス|共通メール|laboratory office)/i.test(text);
   const titles=uniq(text.match(role)||[]);
-  const h={kind,url:page.url,ref,at:page.checkedAt,exactMail,department,
+  const h={kind,url:page.url,ref,at:page.checkedAt,exactMail,department,currentUnit,personal,
+    schoolShown:!!p.school&&!!page.schoolText?.includes(p.school),
     role:titles.length===1?titles[0]:"",ambiguous:titles.length>1,
     mailConflict:!!p.mail&&addresses.length>0&&!exactMail};
   if(!p.major&&department&&!h.mailConflict){
@@ -46,6 +52,12 @@ export function scan(site,page,task,add,record){
   if(bad.test(title))return "denied";
   if(past.test(title)||/\/(?:news|past|archive[s]?|old|former|events?|alumni|20(?:0\d|1\d|2[0-5]))(?:[./_-]|$)/i.test(url))return "skipped";
   const body=root.querySelector("main")||root;
+  if(site.four){
+    page.schoolText=schoolKey([title,...root.querySelectorAll("header,h1,h2").slice(0,12).map(e=>clean(e.text).slice(0,180))].join(" "));
+    const pattern=/アットマークと\s*([a-z0-9.-]+\.jp)\s*を補/gi;
+    const suffix=uniq([...clean(body.text).matchAll(pattern)].map(m=>m[1].toLowerCase()));
+    if(suffix.length===1&&suffix[0]===site.domain)page.explicitSuffix=suffix[0];
+  }
   const lookup=s=>s&&s.length<=100?site.names.get(nameOf(s)):undefined;
   const href=a=>publicURL(a.getAttribute("href"),site.domain,url);
   const mails=node=>node.querySelectorAll("a[href]").map(a=>a.getAttribute("href")||"")
@@ -95,7 +107,12 @@ export function scan(site,page,task,add,record){
     const anchors=row.querySelectorAll("a[href]").filter(a=>lookup(clean(a.text)));
     const ref=anchors.length===1?href(anchors[0]):"";
     for(const p of ps){
-      const h=evidence(p,page,"directory",lines,ref,mails(row));
+      const addresses=mails(row);
+      if(page.explicitSuffix&&p.mail&&row.querySelectorAll("td").length>=2){
+        const last=clean(row.querySelectorAll("td").at(-1).text).toLowerCase();
+        if(/^[a-z0-9._+-]+$/.test(last)&&last+"@"+page.explicitSuffix===p.mail)addresses.push(p.mail);
+      }
+      const h=evidence(p,page,"directory",lines,ref,addresses);
       if(h)record(p,h);
     }
   }

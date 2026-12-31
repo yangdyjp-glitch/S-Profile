@@ -17,6 +17,7 @@ export function publicURL(raw,domain,base){
     const path=decodeURIComponent(u.pathname);
     if(/[@\\\x00-\x1f%]|(?:admin|login|logout|private|settings|callback|account|reset|unsubscribe|delete|update|wp-json|calendar|edit\.|mailform|shibboleth|contact-form|signin|signout|download|api\/|\/auth\/|\/cgi-bin\/.*mail)|\.(?:zip|png|ico|jpg|webp|pdf|docx?|pptx?|xlsx?|js|css|exe|csv|mp4|svg)$/i.test(path))return "";
     for(const [k,v]of u.searchParams){
+      if(k==="choice"&&v==="officehours_r"&&u.hostname==="www.soc.hit-u.ac.jp"&&path==="/teaching/fss/seminar/")continue;
       if(k==="q" && v==="" && u.hostname==="www.u-tokyo.ac.jp" && path==="/focus/ja/people/index.php")continue;
       if(k==="set_language" && /^(ja|en)$/.test(v))continue;
       if(k==="st"&&/^(researcher|field|seeds)$/.test(v))continue;

@@ -210,7 +210,7 @@ export async function runQueue(ctx,lease,read,stop,save,info,now=Date.now){
       else if(!p.domain)noRoute++;
       else if(sites.get(p.domain).read)indexOnly++;
     }
-    return {started,until,at:now(),sample,verified,domains:sites.size,readOnly:true,written:0,
+    return {started,until:ctx.deadline??until,at:now(),sample,verified,domains:sites.size,readOnly:true,written:0,
       ...stats,remaining,linked,hits,indexOnly,noRoute,attempted};
   }
   function results(final){
@@ -220,7 +220,7 @@ export async function runQueue(ctx,lease,read,stop,save,info,now=Date.now){
       const s=sites.get(p.domain);
       const scope=p.hits.length?"matched":p.read?"linked":!s?"noRoute":s.read?"indexOnly":s.attempted?"unreadable":"waiting";
       add(coverage,scope);
-      const r=rating(p);
+      const r=ctx.evaluate?ctx.evaluate(p):rating(p);
       if(!p.hits.length&&scope!=="linked")r.reason=scope;
       if(scope==="matched"||scope==="linked"){add(grades,r.grade)}else{r.grade="—";r.best=0}
       add(reasons,r.reason);
@@ -243,6 +243,7 @@ export async function runQueue(ctx,lease,read,stop,save,info,now=Date.now){
       todo:pending(),done:[...tasks].filter(([,t])=>t.done).map(([u])=>u)});
   }
   await checkpoint();
+  if(ctx.evaluate)await save(results(false));
   info(prior?"pending8-resume":"pending8-start",progress());
   let timer,writing=Promise.resolve(),failure,cycles=0;
   try{
@@ -250,7 +251,7 @@ export async function runQueue(ctx,lease,read,stop,save,info,now=Date.now){
       if(cancelled||failure||stop())return;
       writing=writing.then(async()=>{
         await checkpoint();
-        if(++cycles%5===0)await save(results(false));
+        if(++cycles%(ctx.evaluate?2:5)===0||cycles===1)await save(results(false));
         info("pending8-progress",progress());
       }).catch(e=>{failure=e;cancelled=true});
     },60000);
@@ -258,6 +259,7 @@ export async function runQueue(ctx,lease,read,stop,save,info,now=Date.now){
     clearInterval(timer);await writing;
     if(failure)throw failure;
     if(!lease.valid())throw Error("lease");
+    if(ctx.evaluate&&remaining>0){await checkpoint();await save(results(false));info("pending8-paused",progress());return}
     const out=results(true);
     await save(out);await lease.finish();
     info("pending8-finish",out.report);

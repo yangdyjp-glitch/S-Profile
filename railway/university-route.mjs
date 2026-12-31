@@ -44,6 +44,7 @@ const official=new Map(Object.entries({
  "名古屋工業大学":"nitech","長崎大学":"nagasaki-u","中央大学":"chuo-u","上智大学":"sophia","東京農工大学":"tuat",
  "山形大学":"yamagata-u","東京海洋大学":"kaiyodai","九州工業大学":"kyutech","横滨国立大学":"ynu","山梨大学":"yamanashi"
 }).map(([s,d])=>[schoolKey(s),d.includes(".")?d:d+".ac.jp"]));
+export function schoolDomain(key){return official.get(key)||""}
 export function entryPages(packed){
  if(!packed||packed.length>20000||!/^[a-zA-Z0-9+/=.]+$/.test(packed))throw Error("seeds");
  const extra=packed.split(".").flatMap(raw=>brotliDecompressSync(Buffer.from(raw,"base64"),{maxOutputLength:50000}).toString().trim().split(/\r?\n/));

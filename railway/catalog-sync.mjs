@@ -585,6 +585,22 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
   }
   const tick = () =>
     !working && !closed ? start("sync", "system").catch(() => info("error", {})) : Promise.resolve();
+  // Run the private read-only verifier independently of imports and address decisions.
+  let fourTimer;
+  async function startFour(){
+    if(closed||Date.now()>=Date.parse("2027-01-03T14:00:00Z"))return;
+    try{
+      const {verifyFour}=await import("./university-four.mjs");
+      await verifyFour({load:()=>snapshot(db),store,env,closed:()=>closed,info});
+    }catch(e){
+      info("faculty-four-hold",{reason:/^(scope|lease|checkpoint|journal|stale)$/.test(e.message)?e.message:"processing"});
+      if(!closed){fourTimer=setTimeout(startFour,180000);fourTimer.unref()}
+    }
+  }
+  if(hourly&&!adapters.manual){
+    fourTimer=setTimeout(startFour,12000);
+    fourTimer.unref();
+  }
   const ready = hourly && !adapters.manual ? tick() : Promise.resolve();
   if (hourly && !adapters.manual) {
     timer = setInterval(tick, 3600000);
@@ -605,6 +621,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
     close() {
       closed = true;
       clearInterval(timer);
+      clearTimeout(fourTimer);
       clearTimeout(recovery);
       return working;
     },
