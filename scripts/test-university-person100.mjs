@@ -1,0 +1,33 @@
+import {compare} from "../railway/university-person100.mjs";
+import {strict as assert} from "node:assert";
+const started=Date.now(),events=[],ids=new Set();
+const people=Array.from({length:100},(_,i)=>{
+  const domain="site"+i%10+".ac.jp",id="person"+i,name="検証"+i;
+  const group=i<30?"B":i<50?"name":i<65?"link":"school";
+  const previous={best:0,scope:i<50?"matched":i<65?"linked":"indexOnly",grade:i<30?"B":i<50?"C":i<65?"D":"—",points:[0,0,0,0,0,0]};
+  return {name,key:name,id,mail:id+"@"+domain,domain,group,unique:true,mailUnique:true,campusMail:true,faculty:"工学研究科",rawSchool:"見本大学",seed:["https://"+domain+"/"+i],previous};
+});
+let restored,finished=false;
+const lease={valid:()=>true,save:async s=>{restored=structuredClone(s)},finish:async()=>{finished=true}};
+const opt={started,people,entries:[],closed:()=>false,lease,info:(k,v)=>events.push(k),save:async view=>{assert.equal(view.rows.length,100);assert.equal(view.report.written,0);assert.equal(view.report.until-started,1800000)}};
+const read=async url=>{
+  if(ids.has(url))throw Error("duplicate");
+  ids.add(url);const i=Number(new URL(url).pathname.slice(1));
+  const p=people[i];
+  return {url,checkedAt:Date.now(),html:"<main><h1>"+p.name+"</h1><p>工学研究科</p><p>"+p.mail+"</p><h2>経歴</h2><p>元教授</p></main>"};
+};
+const {report}=await compare({...opt,read});
+assert.equal(report.current.sa,100);
+assert.equal(report.grades.S,100);
+assert.equal(report.parseErrors,0);
+assert.equal(report.remainingURLs,0);
+assert.equal(report.newMail,100);
+assert.equal(finished,true);
+assert.deepEqual(events,["person100-start","person100-finish"]);
+await assert.rejects(compare({...opt,read,people:people.slice(1)}),/cohort/);
+const cutoff=await compare({...opt,lease:{...lease,state:restored},read,now:()=>started+1740000});
+assert.equal(cutoff.report.timedOut,true);
+assert.equal(cutoff.report.requests,0);
+assert.equal(cutoff.report.grades["—"],100);
+assert.equal(cutoff.report.vsPrior.lostRating,65);
+console.log("OK: paired scoring, exact group sizes, recovery and time limit");

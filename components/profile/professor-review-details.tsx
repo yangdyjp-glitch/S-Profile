@@ -6,7 +6,7 @@ type Row={number:number;name:string;school:string;faculty?:string;mail?:string;h
  grade:string;best:number;reason:string;flags:string[];read:number;points:number[];bestURL?:string;
  major?:string;majorURL?:string;field?:string;labName?:string;labURL?:string;attempts:{url:string;state:string}[]};
 type Result={report?:{detailRows:number;sample:number;final:boolean;pages:number;at:number};total:number;rows:Row[]};
-const labels:Record<string,string>={noRoute:"缺少可核查的校方入口",indexOnly:"仅查到校级页面",unreadable:"校方页面未能读取",waiting:"尚未访问",skipped:"排除历史页面",strong:"四项匹配，待复核",review:"优先复核",conflict:"证据冲突",sameName:"同名待区分",
+const labels:Record<string,string>={mixedBlock:"多人或多邮箱，需人工复核",unmatched:"未命中姓名",noRoute:"缺少可核查的校方入口",indexOnly:"仅查到校级页面",unreadable:"校方页面未能读取",waiting:"尚未访问",skipped:"排除历史页面",strong:"四项匹配，待复核",review:"优先复核",conflict:"证据冲突",sameName:"同名待区分",
  noSchool:"大学依据不足",noHit:"未找到姓名匹配",roleMissing:"缺少明确职称",mailUnproven:"邮箱未获佐证",
  partial:"仅部分匹配",linkedEvidence:"名录与主页互证",restricted:"网页访问受限",unreachable:"页面读取失败",
  noLink:"没有可读链接",parseError:"页面解析失败",denied:"受限",failed:"读取失败",hit:"姓名命中",read:"已读",supplement:"补充依据"};
@@ -33,6 +33,7 @@ export function ReviewDetails(){
     <small>仅管理员可见 · 只读评分，未写入教授档案。分项取同一条最高分证据，总分上限 100 分。</small>
     <div className="pf-bar">
       <select aria-label="核查轮次" value={run} onChange={e=>{setRun(e.target.value);setDelta("");setScope("");turn(0)}}>
+        <option value="person100">100 人逐人检索对照 · 12 月 31 日</option>
         <option value="pending8">全量复查 · 12 月 31 日</option>
         <option value="current">500 人对照 · 职称仅备注</option>
         <option value="previous">500 人基线 · 原始明细</option>
@@ -51,7 +52,7 @@ export function ReviewDetails(){
       <button className="btn" onClick={()=>bump(n=>n+1)}>刷新进度</button>
     </div>
     {error?<p role="alert">明细加载失败，请刷新重试。</p>:!data?<p role="status">加载中…</p>:!info?<p>等待本轮首次回读。</p>:<>
-      <p>{info.final?"已收尾":"核查中"} · {run==="pending8"?"已列入":"已处理"} {info.detailRows} / {info.sample} 人 · 实读 {info.pages} 页 · 本次筛选 {data.total} 人</p>
+      <p>{info.final?"已收尾":"核查中"} · {run==="pending8"||run==="person100"?"已列入":"已处理"} {info.detailRows} / {info.sample} 人 · 实读 {info.pages} 页 · 本次筛选 {data.total} 人</p>
       <div className="pf-scroll"><table>
         <thead><tr>{["序号 / 姓名","大学 / 研究科","评级","核查结论","页面依据与建议"].map(s=><th key={s}>{s}</th>)}</tr></thead>
         <tbody>{data.rows.map(r=><tr key={r.number}>
@@ -59,7 +60,7 @@ export function ReviewDetails(){
           <td>{r.school}<small>{r.faculty||"研究科待补"}</small></td>
           <td><b>{r.grade==="—"?"未评级":r.grade+" · "+r.best+" 分"}</b>
             {r.previousGrade&&<small>上轮 {r.previousGrade} · {r.previousScore} 分</small>}
-            {r.legacyGrade&&<small>本次证据按原职称规则 {r.legacyGrade} · {r.legacyScore} 分</small>}
+            {r.legacyGrade&&<small>{run==="person100"?"同页旧解析":"本次证据按原职称规则"} {r.legacyGrade} · {r.legacyScore} 分</small>}
             <small>{["姓名","大学","邮箱","研究科","主页","名录互证"].map((s,i)=>s+" "+r.points[i]).join(" / ")}</small></td>
           <td>{labels[r.reason]||r.reason}<small>{r.flags.filter(f=>f!==r.reason).map(f=>labels[f]||f).join(" · ")}</small>
             {r.titleNote&&<small>{r.titleNote==="varies"?"职称表述不一":"未见明确职称"}，仅备注</small>}

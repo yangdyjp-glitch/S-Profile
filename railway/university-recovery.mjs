@@ -31,6 +31,9 @@ export async function acquireDetails(dir,start,cutoff,closed){
 export async function acquirePending(dir,start,cutoff,closed){
   return lock(join(dir,".faculty-pending8-20261231"),start,cutoff,closed);
 }
+export async function acquirePerson100(dir,start,cutoff,closed){
+  return lock(join(dir,".person100-20261231-v1"),start,cutoff,closed);
+}
 async function lock(base,start,cutoff,closed){
   if(Date.now()<start||Date.now()>=cutoff||closed())return;
   const file=base+".bin";

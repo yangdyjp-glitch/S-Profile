@@ -500,14 +500,11 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       if(mode==="sync"&&!adapters.manual&&!closed&&hourly){
         try{await census(db,saved,env,info)}
         catch(e){info("followup-hold",{stage:1,reason:e.message==="scope"?"scope":"census"})}
-        if(!reviewAttempted&&Date.now()>=Date.parse("2026-12-31T05:28:00Z")&&Date.now()<Date.parse("2026-12-31T06:15:00Z")){
+        if(!reviewAttempted&&Date.now()>=Date.parse("2026-12-31T05:43:00Z")&&Date.now()<Date.parse("2026-12-31T06:45:00Z")){
           reviewAttempted=true;
-          try{
-            const {publishSelection}=await import("./university-approved14.mjs");
-            await publishSelection({db,state:saved,store,env,info,closed:()=>closed});
-          }catch(e){
-            info("approved14-hold",{reason:/^(scope|selection|precheck|journal|readback|publication)$/.test(e.message)?e.message:e.publicStatus===409?"stale":"processing"});
-          }
+          void import("./university-person100.mjs")
+            .then(({person100})=>person100({state:saved,store,env,info,closed:()=>closed}))
+            .catch(e=>info("person100-hold",{reason:/^(scope|baseline|cohort|stale|lease|journal|checkpoint|seeds|closed)$/.test(e.message)?e.message:"processing",type:e.name}));
         }
       }
       if (!closed && mode === "sync" && env.UNIVERSITY_IMPORT_TAG) {
