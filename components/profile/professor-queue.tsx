@@ -147,9 +147,12 @@ function ProfessorQueue({target}:{target:Target}) {
     if(busy || !files?.length) return;
     setCheck(undefined);fail("");notify("");
     if(files.length!==1){fail("每次只接收一份 .xlsx 工作簿");return;}
+    // The input resets and drag data expires before the asynchronous preview completes.
+    const file=files[0];
+    if(!file){fail("未读取到文件，请重新选择");return;}
     setBusy(true);
     try {
-      const parsed=await parseProfessorWorkbook(files[0],service);
+      const parsed=await parseProfessorWorkbook(file,service);
       const {rows,rowNumbers,workbookService,sheet,count}=parsed;
       const result:{ready:number[];skipped:number;issues:{index:number;reason:string;candidates?:Candidate[]}[]} = rows.length
         ? await postDirectory("queue-preview",{student,service,rows,workbookService})
@@ -157,7 +160,7 @@ function ProfessorQueue({target}:{target:Target}) {
       const issues=[...parsed.issues,...result.issues.map(({index,reason,candidates})=>({
         line:rowNumbers[index],name:rows[index].name,reason,row:rows[index],candidates
       }))].sort((a,b)=>a.line-b.line);
-      const plan={student,service,filename:files[0].name,sheet,count,issues,skipped:result.skipped,
+      const plan={student,service,filename:file.name,sheet,count,issues,skipped:result.skipped,
         rows:result.ready.map(i=>rows[i]),rowNumbers:result.ready.map(i=>rowNumbers[i])};
       if(parsed.needsConfirmation || issues.length || !plan.rows.length) setCheck(plan);
       else await confirmImport(plan);
