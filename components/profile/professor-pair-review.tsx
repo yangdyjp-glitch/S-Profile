@@ -37,6 +37,40 @@ function Evidence({c,other,index}:{c:Card;other:Card;index:number}){
    <div className="pr-links">{links.length?links.map(([url,label])=><a target="_blank" rel="noopener noreferrer" href={url} key={url}>{label}<ArrowUpRight size={14}/></a>):"暂无核查链接"}</div>
  </article>;
 }
+type Outcome={done?:boolean;token?:string;names:string[];active:number;before:number;remaining:number;
+ sources:number;choices:number;redirects:number;formalRemoved:number;heldRows:{number:number;owner:string;mail:string;sameSheet:boolean;
+ sent:number;replies:number;cards:{name:string;events:number;matches:number;records:string[]}[]}[]};
+function Resolution(){
+ const [list,write]=useState(""),[result,show]=useState<Outcome>(),[busy,setBusy]=useState(false),[error,fail]=useState("");
+ async function run(read=false,commit=false){
+   if(busy)return;
+   setBusy(true);fail("");
+   try{
+     const r=read?await getDirectory<Outcome>("resolve37"):await postDirectory("resolve37",{list,commit:commit?result?.token:undefined});
+     if(r.done||r.token)show(r);else fail("暂无已提交的合并记录");
+   }catch(e){fail((e as Error).message);show(undefined)}finally{setBusy(false)}
+ }
+ return <div className="panel" style={{padding:18,marginBottom:14,overflowWrap:"anywhere"}}>
+   <b>校方资料复核 · 32 组合并，28–32 组单独保留</b>
+   <button className="btn" disabled={busy} onClick={()=>run(true)}>回读合并结果</button>
+   {error&&<p role="alert">{error}</p>}
+   {!result?.done&&<details><summary>导入本批次核查名单</summary>
+     <p>按原编号每行一个主姓名，共 37 行。第 28–32 组只标注邮箱归属。</p>
+     <textarea aria-label="核查姓名清单" rows={6} style={{width:"100%"}} disabled={busy} value={list} onChange={e=>{write(e.target.value);show(undefined)}}/>
+     <button className="btn" disabled={busy||!list.trim()} onClick={()=>run()}>预览 32 组合并</button></details>}
+   {busy&&<p role="status">正在核对档案与来源…</p>}
+   {result&&<><h3>{result.done?"已合并并回读 32 组":"预览 · 尚未写入"}</h3>
+     <p>档案 {result.before} → {result.active}，剩余同邮箱 {result.remaining} 组。正式档案减少 {result.formalRemoved}，迁移来源 {result.sources} 条，调整收藏 {result.choices} 条，更新旧档案指向 {result.redirects} 条。</p>
+     <p>{result.names.map((name,i)=>i>=27&&i<=31?"":(i+1)+" "+name).filter(Boolean).join("　")}</p>
+     {result.heldRows.map(h=><div key={h.number} style={{borderTop:"1px solid #ddd",padding:"9px 0"}}>
+       <b>第 {h.number} 组 · {h.mail} · 归属 {h.owner}</b>　{h.sameSheet?"原表同页":"原表未见同页"} · 可关联发信 {h.sent} 封，回信 {h.replies} 封
+       {h.cards.map(c=><div key={c.name}><strong>{c.name}</strong> · 档案邮件事件 {c.events} · 姓名匹配 {c.matches}
+       {c.records.map((r,i)=><div key={i}>{r}</div>)}</div>)}
+     </div>)}
+     {!result.done&&<button className="btn primary" disabled={busy||!result.token} onClick={()=>run(false,true)}>确认合并 32 组并保留 5 组</button>}
+   </>}
+ </div>;
+}
 export default function PairReview(){
  const {go}=useSite();
  const [data,setData]=useState<Data>(),[pos,select]=useState(0),[saving,setSaving]=useState(false),[error,fail]=useState(""),[token,load]=useState(0);
@@ -74,7 +108,7 @@ export default function PairReview(){
     actions={<button className="btn" disabled={saving} onClick={()=>go("professors")}>返回教授库</button>}/>
    {error&&<p role="alert">{error} <button className="btn" onClick={()=>load(t=>t+1)}>重新加载</button></p>}
    {!data&&!error&&<p role="status">正在读取核对进度…</p>}
-   {data&&<><div className="panel pr-review">
+   {data&&<><Resolution/><div className="panel pr-review">
     <div className="pr-line"><span>2026 年 12 月 31 日快照 · 选择后自动保存到当前账号，不会合并档案。</span>
      <span aria-live="polite">{saving?"正在保存…":last!==undefined?"第 "+(last+1)+" 组已保存":""}</span></div>
     <progress value={n-left} max={n} aria-label="核对进度"/>
@@ -89,7 +123,7 @@ export default function PairReview(){
       </div>
     </>:<div className="pr-done"><h2>{left?"核对进度":"已核对全部 "+n+" 组"}</h2>
       <p>{options.map(k=>labels[k]+" "+count(k)+" 组").join("　·　")}　·　未核对 {left} 组</p>
-      <p>可以点击下方任一组，重新查看或修改选择。教授档案保持原样。</p>
+      <p>可以点击下方任一组，重新查看或修改选择。此处仅显示原始判断，实际合并结果请在上方回读。</p>
       {left>0&&<button className="btn primary" onClick={()=>jump(pairs.findIndex(p=>!answers[p.key]))}>继续核对</button>}
       {count("unsure")>0&&<button className="btn" onClick={()=>jump(pairs.findIndex(p=>answers[p.key]==="unsure"))}>查看暂不确定的组</button>}
     </div>}

@@ -105,14 +105,14 @@ export function plan(state,store){
   return {work,counts,stats,after,targets,redirect};
 }
 
-export async function commitPlan(db,state,store,batch,planned){
+export async function commitPlan(db,state,store,batch,planned,actor="system"){
   const {work,counts,after,redirect}=planned;
   if(!counts.archived)return {changed:0};
   const modified=["people","sources","choices"].map(k=>[k,[...work[k]].filter(([id,v])=>v!==state[k].get(id)).map(([id])=>id)]);
   const receipt=JSON.stringify({counts,after});
   const marker=db.prepare("INSERT INTO professor_runs(id,started,data) VALUES(?,?,?)").bind(batch,Date.now(),receipt);
   const committed={...state};
-  await change(db,committed,{actor:"system",batch,extra:[marker],action:"教授邮箱去重",
+  await change(db,committed,{actor,batch,extra:[marker],action:"教授邮箱去重",
     reason:"同邮箱、同校及姓名变体核对，归并 "+counts.groups+" 组，保留来源和联系记录"},
     draft=>Object.assign(draft,work));
   Object.assign(state,committed);

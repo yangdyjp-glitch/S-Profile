@@ -83,6 +83,12 @@ export function createDirectory(db, store, scope, env = process.env, adapters = 
     const action = input.action || "list",
       actorId = actor.id;
     const admin = () => check(manager, "需要系统管理员权限", 403);
+    if(action==="resolve37"){
+      admin();
+      check(formal,"请在正式教授库操作",403);
+      const {resolvePairs}=await import("./professor-resolution.mjs");
+      return resolvePairs(db,store,actor,input,get);
+    }
     if(action==="review37"){
       admin();
       const {pairRequest}=await import("./professor-pair-review.mjs");
