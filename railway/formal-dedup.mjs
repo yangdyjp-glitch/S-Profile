@@ -1,6 +1,6 @@
 import {Converter} from "opencc-js";
 import {compact,digest} from "./professor-ai.mjs";
-import {address,cleanName,institution,personKey} from "./professor-address.mjs";
+import {groupBox,address,cleanName,institution,personKey} from "./professor-address.mjs";
 import {directory,change,snapshot,requireValue as check} from "./professor-store.mjs";
 import {sortCatalog} from "./professor-pages.mjs";
 import {listed} from "./professor-publication.mjs";
@@ -149,7 +149,7 @@ export function auditFormal(state,store){
   candidates.sort((x,y)=>y.score-x.score||x.fingerprint.localeCompare(y.fingerprint));
   counts.involved=involved.size;counts.candidates=candidates.length;
   const pairs=candidates.map(({a,b,flags,reason,fingerprint},i)=>({no:i+1,key:fingerprint,flags,reason,a:card(a),b:card(b)}));
-  return {entries,candidates,report:{counts,mailGroups,cross,pairs}};
+  return {entries,candidates,rows,report:{counts,mailGroups,cross,pairs}};
 }
 
 function verify(state,store,r){
@@ -158,9 +158,9 @@ function verify(state,store,r){
     all.add(p.id);
     if(listed(state.people.get(p.id),p,state.rules))visible.set(p.id,p);
   }
-  for(const {keep,from,mail} of r.events){
+  for(const {keep,from,mail,priorMail} of r.events){
     const p=visible.get(keep);
-    guard(p&&(address(p.publicEmail)||address(p.email))===mail&&state.people.get(from)?.merged===keep&&
+    guard(p&&(mail===priorMail||p.emailType==="personal")&&(address(p.publicEmail)||address(p.email))===mail&&state.people.get(from)?.merged===keep&&
       !all.has(from)&&state.people.get(keep).formalMerge?.batch===kind,"主档或邮箱回读失败");
   }
   guard([...state.sources.values()].every(s=>all.has(s.professor))&&
@@ -172,7 +172,8 @@ export function planFormal(state,store,audit,decisions){
   const work={...state,people:new Map(state.people),sources:new Map(state.sources)};
   const redirect=new Map(),targets=new Set(),events=[];
   guard(Array.isArray(decisions)&&decisions.length>0&&decisions.length<=500,"请选择已核对的档案");
-  for(const {key,side,proof} of decisions){
+  const reserved=new Set();
+  for(const {key,side,proof,mail="",name=""} of decisions){
     const item=audit.candidates.find(c=>c.fingerprint===key);
     guard(item&&!item.reason&&["A","B"].includes(side),"候选已变化或无法合并，请重新检查");
     const [a,b]=side==="A"?[item.a,item.b]:[item.b,item.a];
@@ -192,11 +193,24 @@ export function planFormal(state,store,audit,decisions){
     for(const field of fields)if(!Object.hasOwn(edits,field))edits[field]=p[field]??"";
     if(b.p.status==="待核实"&&p.status==="可联系")edits.status="待核实";
     const previous=primary.formalMerge?.items||[];
-    const evidence={from,alias:b.name,old:b.mail,proof:proof||"",basis:item.flags};
-    work.people.set(keep,{...primary,edits,formalMerge:{batch:kind,items:[...previous,evidence]}});
+    if(mail||name){
+      guard(proof&&!a.reasons.length&&!previous.length&&p.emailState!=="verified","更正需提供依据且主档不得受保护");
+      if(name){
+        guard(!primary.identityCheck&&typeof name==="string"&&name.length<=90&&/^[\p{Script=Latin}\p{Script=Han} .'-]+$/u.test(name)&&nameKey(name),"不能更改身份绑定或姓名不合规");
+        edits.name=name;
+      }
+      if(mail){
+        guard(address(mail)===mail&&!groupBox(mail)&&/\.ac\.jp$/.test(mail)&&!reserved.has(mail)&&
+          !audit.rows.some(({profile:x})=>x.id!==from&&[address(x.email),address(x.publicEmail)].includes(mail)),"更正邮箱已占用或格式不符");
+        reserved.add(mail);
+        edits.email=mail;edits.status="待核实";
+      }
+    }
+    const evidence={from,alias:b.name,old:b.mail,priorMail:a.mail,priorName:p.name,proof:proof||"",basis:item.flags};
+    work.people.set(keep,{...primary,edits,...(mail&&{facultyContact:{batch:kind,name:edits.name,school:p.school,old:p.email,next:mail,url:proof}}),formalMerge:{batch:kind,items:[...previous,evidence]}});
     work.people.set(from,{...secondary,merged:keep,addressArchive:true,formalArchive:kind});
     redirect.set(from,keep);targets.add(keep);
-    events.push({keep,from,key,side,name:a.name,alias:b.name,school:p.school,mail:a.mail,other:b.mail,proof:proof||""});
+    events.push({keep,from,key,side,name:name||a.name,alias:b.name,school:p.school,mail:mail||a.mail,priorMail:a.mail,other:b.mail,proof:proof||""});
   }
   let moved=0;
   for(const [k,s] of state.sources)if(redirect.has(s.professor)){
@@ -226,7 +240,10 @@ export async function formalRequest(db,store,actor,input,get){
   if(get)return audit.report;
   guard(!await read(),"本批次已经完成，请回读");
   const {work,report}=planFormal(state,store,audit,input.decisions);
-  const token=digest([state.seq,report]);
+  // Recompute all checks on the latest snapshot, pin the reviewed events and their inputs.
+  // Unrelated faculty refreshes may advance the global revision during human review.
+  const token=digest([report.events,report.moved,[...new Set(report.events.flatMap(e=>[e.from,e.keep]))]
+    .map(id=>[state.people.get(id),audit.entries.find(e=>e.p.id===id)?.row.sources])]);
   if(!input.commit)return result(report,token);
   guard(input.commit===token,"资料已变化，请重新预览");
   const marker=db.prepare("INSERT INTO professor_runs(id,started,data) VALUES(?,?,?)").bind(kind,Date.now(),JSON.stringify(report));

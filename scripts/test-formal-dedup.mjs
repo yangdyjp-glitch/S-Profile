@@ -39,6 +39,13 @@ try{
  const c=candidates.find(e=>e.a.p.id==="a"&&e.b.p.id==="b");
  assert(c);assert.equal(c.reason,"");
  await assert.rejects(call({decisions:[{key:c.fingerprint,side:"B"}]}),/受保护/);
+ const duo=candidates.find(e=>e.a.p.id==="h"&&e.b.p.id==="i");
+ const opt={key:duo.fingerprint,side:"A",proof:"https://www.example.ac.jp/staff/mori",mail:"taku.mori@example.ac.jp",name:"Taku Mori"};
+ await assert.rejects(call({decisions:[{...opt,mail:"taka@a.example.ac.jp"}]}),/已占用/);
+ await assert.rejects(call({decisions:[{...opt,proof:""}]}),/提供依据|公开资料/);
+ const corrected=await call({decisions:[opt]});
+ assert.equal(corrected.events[0].mail,opt.mail);
+ assert.equal(corrected.events[0].name,opt.name);
  const decisions=[{key:c.fingerprint,side:"A"}];
  const preview=await call({decisions});
  assert.equal(preview.after.formal,6);
