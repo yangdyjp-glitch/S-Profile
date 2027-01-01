@@ -607,12 +607,31 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
     fourTimer=setTimeout(startFour,12000);
     fourTimer.unref();
   }
+  let identityTimer,identityWork;
+  function scheduleIdentity(delay){
+    if(closed||!hourly||adapters.manual)return;
+    clearTimeout(identityTimer);
+    identityTimer=setTimeout(()=>{
+      if(closed)return;
+      if(working||identityWork){scheduleIdentity(15000);return}
+      identityWork=import("./university-regrade.mjs")
+        .then(({regrade})=>regrade({db,env,info,closed:()=>closed}))
+        .catch(e=>{
+          info("identity-hold",{reason:e.publicStatus===409?"revision":
+            /^(scope|snapshot|priority|readback|receipt|totals|shutdown)$/.test(e.message)?e.message:"processing"});
+          if(e.publicStatus===409)scheduleIdentity(30000);
+        }).finally(()=>{identityWork=undefined});
+    },delay);
+    identityTimer.unref();
+  }
+  scheduleIdentity(25000);
   let individualTimer;
   async function startIndividual(){
     if(closed||Date.now()>=Date.parse("2027-01-08T16:00:00Z"))return;
     try{
       const {runIndividual}=await import("./university-individual.mjs");
-      await runIndividual({load:()=>snapshot(db),store,env,closed:()=>closed,info});
+      const finished=await runIndividual({load:()=>snapshot(db),store,env,closed:()=>closed,info});
+      if(finished)scheduleIdentity(1000);
     }catch(e){
       info("individual-hold",{reason:/^(scope|lease|checkpoint|journal|stale|source)$/.test(e.message)?e.message:"processing"});
       if(!closed){individualTimer=setTimeout(startIndividual,200000);individualTimer.unref()}
@@ -644,8 +663,9 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       clearInterval(timer);
       clearTimeout(fourTimer);
       clearTimeout(individualTimer);
+      clearTimeout(identityTimer);
       clearTimeout(recovery);
-      return working;
+      return identityWork?Promise.all([working,identityWork]):working;
     },
   };
 }

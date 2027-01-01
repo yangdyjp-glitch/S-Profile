@@ -1,5 +1,6 @@
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
+import { verification } from "./faculty-identity.mjs";
 import { annotate, personal, rulesFor } from "./professor-email-type.mjs";
 import { compact } from "./professor-ai.mjs";
 import { associate, emailOf, summarize } from "./professor-records.mjs";
@@ -300,6 +301,7 @@ export function directory(state, store) {
   for(const {profile:p} of list){
     if(p.emailType==="personal"&&state.people.get(p.id)?.facultyContact?.next===p.email)
       p.emailBasis="依据校方名录更正，未验证投递";
+    verification(p,state.people.get(p.id));
   }
   return list;
 }

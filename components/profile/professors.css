@@ -341,3 +341,9 @@
 .prof .pf-kind-office { color:#55428b; background:#f0edfb; }
 .prof .pf-kind-lab { color:#146458; background:#e6f4f0; }
 .prof .pf-kind-pending { color:#8a4b11; background:#fff1d9; }
+
+.prof .pf-kind-confirmed, .prof .pf-kind-verified {color:#146458;background:#e6f4f0}
+.prof .pf-kind-basic, .prof .pf-kind-unverified {color:#854706;background:#fff1d9}
+.prof .pf-kind-conflict {color:#a62530;background:#ffe9eb}
+.prof .pf-kind-missing, .prof .pf-kind-legacy {color:#475769;background:#edf1f5}
+.prof .pf-mail-kind a {color:inherit;text-decoration:underline}

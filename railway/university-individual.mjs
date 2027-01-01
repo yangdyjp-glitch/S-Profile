@@ -244,5 +244,6 @@ export async function runIndividual({load,store,env,closed,info}){
     if(stop())return;
     await persist(true);
     await lease.finish();
+    return true;
   }finally{aborted=true;clearInterval(timer);await pending}
 }

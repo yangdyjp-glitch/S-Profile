@@ -73,7 +73,8 @@ try {
   const p=(await api(manager,"queue")).people.find(p=>p.manual);
   assert.equal(p.status,"待核实");
   await publishFixtures();
-  assert.deepEqual((await api(manager,"detail",{id:p.id})).profile,{...p,extra:[]});
+  assert.equal(p.identityState,"pending");
+  assert.deepEqual((await api(manager,"detail",{id:p.id})).profile,{...p,identityState:"legacy",extra:[]});
   assert.equal((await api(manager,"queue-find",{q:"山田",service:"b"})).people[0].id,p.id);
   assert.equal((await api(manager,"queue-count",{service:"b"})).count,0);
   assert.deepEqual(await api(other,"queue-add",{rows:[row],service:"b"}),{added:1,created:0,skipped:0});

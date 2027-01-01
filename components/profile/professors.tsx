@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowUpRight, BookOpenCheck, CloudDownload, Search } from "lucide-react";
 import { PageHead } from "./workbench";
 import { useSite } from "./ui";
-import { type Professor, getDirectory, postDirectory } from "./professor-recommend";
+import { type Professor, mailLabels, getDirectory, postDirectory } from "./professor-recommend";
 import { ReviewDetails } from "./professor-review-details";
 import { Report } from "./professor-report";
 
@@ -30,11 +30,22 @@ type Source = {
 };
 type Detail = { profile: Professor; sources?: Source[]; locked?: string[]; seq: number };
 const types = {personal:"个人邮箱",lab:"研究室共用邮箱",office:"学校教务邮箱",pending:"邮箱待核实"};
+const identityLabels={confirmed:"任教已确认",basic:"任教基本确认",pending:"身份待核实",conflict:"身份冲突",legacy:"已有校方复核"};
+function IdentityLabel({p,explain=false}:{p:Professor;explain?:boolean}){
+  if(!p.identityState)return null;
+  const label=identityLabels[p.identityState];
+  return <span className={"pf-mail-kind pf-kind-"+p.identityState} title={p.identityBasis}>
+    {label}{explain&&p.identityBasis&&<> · {p.identityDate} {p.identityUrl?
+      <a href={p.identityUrl} target="_blank" rel="noreferrer">{p.identityBasis} ↗</a>:p.identityBasis}</>}
+  </span>;
+}
 function MailboxLabel({p,explain=false}:{p:Professor;explain?:boolean}){
   if(!p.emailType)return null;
   const inferred=p.emailType==="personal"&&p.emailBasis?.includes("推定");
-  return <span className={"pf-mail-kind pf-kind-"+p.emailType} title={p.emailBasis}>
-    {types[p.emailType]}{inferred?"（推定）":""}{explain&&p.emailBasis?" · "+p.emailBasis:""}
+  return <span className={"pf-mail-kind pf-kind-"+(p.emailState||p.emailType)} title={p.emailBasis}>
+    {p.emailState?mailLabels[p.emailState]:types[p.emailType]+(inferred?"（推定）":"")}
+    {explain&&p.emailBasis&&p.emailState!=="missing"?" · "+p.emailBasis:""}
+    {explain&&p.emailProof&&<a href={p.emailProof} target="_blank" rel="noreferrer"> 校方来源 ↗</a>}
   </span>;
 }
 const status = ["可联系", "待核实", "暂停联系", "停止联系"];
@@ -141,6 +152,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
           {schoolTableLabel(current.schoolDisplay || current.school, current.email)}　{current.name || "姓名待核对"}
         </h3>
         <Badge text={current.status} />
+        <IdentityLabel p={current} explain />
         <MailboxLabel p={current} explain />
         {current.schoolProof && <small>{current.schoolProof === "pending" ? "原表缺少有效校名，待核实" :
           current.schoolProof === "universitySite" ? "校名依据校方网页与邮箱域名补显" : "校名依据原始资料与邮箱域名补显"}</small>}
@@ -319,7 +331,8 @@ export default function Professors() {
   const [list, setList] = useState<List>(),
     [query, setQuery] = useState(""),
     [school, setSchool] = useState(""),
-    [emailType,setEmailType]=useState(""),
+    [emailState,setEmailState]=useState(""),
+    [identityState,setIdentityState]=useState(""),
     [stage, setStage] = useState("");
   const [error, setError] = useState(""),
     [report, showReport] = useState(false),
@@ -331,7 +344,7 @@ export default function Professors() {
   const [pending,setPending] = useState(false);
   const [details,setDetails] = useState(false);
   const pool = pending ? "pending" : "official";
-  const pageKey = JSON.stringify([pool,page,query,school,stage,emailType,revision]);
+  const pageKey = JSON.stringify([pool,page,query,school,stage,emailState,identityState,revision]);
   const [term, search] = useState("");
   const reload = useCallback(()=>bump(n=>n+1),[]);
   useEffect(()=>{
@@ -343,7 +356,7 @@ export default function Professors() {
     const controller = new AbortController();
     let live=true;
     const read = async () => {
-      const args = {pool, page:String(page), q:term, school, status:stage,emailType};
+      const args = {pool, page:String(page), q:term, school, status:stage,emailState,identityState};
       try {
         return await getDirectory<List>("list",args,AbortSignal.any([controller.signal,AbortSignal.timeout(6000)]));
       } catch (e) {
@@ -361,7 +374,7 @@ export default function Professors() {
       .catch(e=>{if(live)setError(e.message);})
       .finally(()=>{if(live)settle(pageKey);});
     return ()=>{live=false;controller.abort();};
-  },[term,query,page,school,stage,emailType,pageKey,pool]);
+  },[term,query,page,school,stage,emailState,identityState,pageKey,pool]);
   const preparing = !!list?.preparing;
   useEffect(()=>{
     if(preparing) return;
@@ -394,7 +407,7 @@ export default function Professors() {
           {(pending || (list?.manager && list.catalog && !report)) && (
             <button className="btn" onClick={()=>{
               setList(undefined);setSchools([]);setSchoolError(false);setError("");showReport(false);
-              setQuery("");search("");setSchool("");setStage("");setEmailType("");turn(0);setDetails(false);setPending(!pending);
+              setQuery("");search("");setSchool("");setStage("");setEmailState("");setIdentityState("");turn(0);setDetails(false);setPending(!pending);
             }}>{pending ? "返回正式教授库" : "待核实池"}</button>
           )}
           {list?.manager && pending && (
@@ -455,9 +468,13 @@ export default function Professors() {
                     <option key={t} value={t}>{schoolTableLabel(t)}</option>
                   ))}
                 </select>
-                <select aria-label="邮箱类型" value={emailType} onChange={e=>{setEmailType(e.target.value);turn(0)}}>
-                  <option value="">全部邮箱类型</option>
-                  {Object.entries(types).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+                <select aria-label="任教身份" value={identityState} onChange={e=>{setIdentityState(e.target.value);turn(0)}}>
+                  <option value="">全部任教身份</option>
+                  {Object.entries(identityLabels).filter(([k])=>pending?["basic","pending","conflict"].includes(k):["confirmed","legacy","pending"].includes(k)).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+                </select>
+                <select aria-label="邮箱核实状态" value={emailState} onChange={e=>{setEmailState(e.target.value);turn(0)}}>
+                  <option value="">全部邮箱状态</option>
+                  {Object.entries(mailLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
                 </select>
                 <select
                   aria-label="状态"
@@ -476,7 +493,7 @@ export default function Professors() {
                   className="btn"
                   onClick={() => {
                     setSchool("");
-                    setStage("");setEmailType("");
+                    setStage("");setEmailState("");setIdentityState("");
                     setQuery("");
                     turn(0);
                   }}
@@ -504,7 +521,7 @@ export default function Professors() {
                 </div>
               )}
               <div className="pf-bar">
-                <small>共 {count} 位 · 仅用个人邮箱辅助核对身份。共用和待核地址不作为自动归并依据。</small>
+                <small>共 {count} 位 · 任教身份和邮箱分别核实。联系前请确认地址用途及联系限制。</small>
                 {count > 40 && (
                   <>
                     <button className="btn" disabled={waiting || !page} onClick={() => turn(page - 1)}>
@@ -560,6 +577,7 @@ export function ProfessorTable({people, openProfile, action}: {people: Professor
               </button>
               {p.name && (p as Professor & {needsNameReview?:boolean}).needsNameReview && <small>姓与名待核对</small>}
               <small>{p.title}</small>
+              <IdentityLabel p={p} />
               {p.mailSource && <small>联系 {p.contacts} 人 · 发 {p.sentCount||0} / 回 {p.replyCount||0}</small>}
               {p.reviewDate && <small>资料复核 {p.reviewDate}</small>}
             </td>

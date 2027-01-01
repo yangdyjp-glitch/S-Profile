@@ -25,6 +25,12 @@ export type Professor = {
   email: string;
   emailType?: "personal"|"office"|"lab"|"pending";
   emailBasis?:string;
+  emailState?: "verified"|"unverified"|"lab"|"office"|"pending"|"conflict"|"missing";
+  identityState?: "confirmed"|"basic"|"pending"|"conflict"|"legacy";
+  identityBasis?:string;
+  identityUrl?:string;
+  identityDate?:string;
+  emailProof?:string;
   labName: string;
   lab: string;
   keywords: string;
@@ -50,6 +56,7 @@ export type Professor = {
   reviewUrl?: string;
   sourceCount: number;
 };
+export const mailLabels={verified:"个人邮箱已核实",unverified:"个人邮箱待核实",lab:"研究室共用邮箱",office:"学校事务窗口",pending:"邮箱归属待核实",conflict:"邮箱冲突",missing:"暂无邮箱"};
 type Candidate = Professor & { reason: string; prior: boolean };
 type Candidates = {
   candidates: Candidate[];
@@ -159,6 +166,7 @@ function Recommend({ s }: { s: Service }) {
                 {p.name}　{schoolTableLabel(p.schoolDisplay || p.school, p.email)}
               </b>
               　{p.faculty}{" "}
+                {p.emailState&&<small> · {mailLabels[p.emailState]}</small>}
               {p.lab && (
                 <a href={p.lab} target="_blank" rel="noreferrer">
                   研究室官网

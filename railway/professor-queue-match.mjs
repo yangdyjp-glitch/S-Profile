@@ -34,7 +34,7 @@ export function queueMatches(profiles, visible, rules) {
     const related = matches.length ? matches : [...new Set([...sameMail,...samePerson])];
     const candidates = [];
     for (const item of related) {
-      if (!visible(item) || restricted(item) || !emailOf(item.email) || shared(item.email) || !personal(item.email,rules) ||
+      if (item.emailState==="conflict" || !visible(item) || restricted(item) || !emailOf(item.email) || shared(item.email) || !personal(item.email,rules) ||
           byAddress.get(compact(item.email))?.some(restricted)) continue;
       const {id,name,school,faculty,email,title,labName} = item;
       const card = {id,name,school,faculty,email,title,labName};
