@@ -1,4 +1,5 @@
 import { address, cleanName, inspect, institution, personKey, classify } from "./professor-address.mjs";
+import {personal} from "./professor-email-type.mjs";
 import { official } from "./professor-publication.mjs";
 import { fields } from "./professor-records.mjs";
 import { sortCatalog } from "./professor-pages.mjs";
@@ -49,6 +50,7 @@ export function plan(state,store){
   const redirect=new Map(),targets=new Map();
   const counts={groups:0,whole:0,archived:0,formalRemoved:0,sources:0,choices:0,protected:0};
   for(const {rows,whole} of candidates(duplicates)){
+    if((state.rules&&!whole)||rows.some(r=>!personal(r.profile.email,state.rules)))continue;
     const ranked=rows.map(({profile,sources})=>{
       const person=state.people.get(profile.id);
       return {profile,person,sources,score:score(person,profile)};

@@ -24,6 +24,8 @@ export async function createRailwayApp({ directory, origin, secret, ownerDigest,
     ? Buffer.from(ownerDigest, "hex")
     : null;
   const storage = await openStorage(directory, databaseUrl);
+  const {initMailboxTypes}=await import("./professor-email-registry.mjs");
+  await initMailboxTypes(storage.DB).catch(()=>console.warn("faculty-email-types hold startup"));
   const links = teacherLinks(planFlags.APP_TEACHER_LINKS);
   const mail = createMail(directory, process.env.SPROFILE_MAIL_KEY || secret, storage.DB, undefined, { teacherLinks: links });
   const bindings = { APP_PLAN_ENABLED: planFlags.APP_PLAN_ENABLED, APP_PLAN_USERS: planFlags.APP_PLAN_USERS, TEACHER_LINKS: links, DB: storage.DB, BUCKET: storage.BUCKET, BETTER_AUTH_SECRET: secret, CRM_TAIL_SYNC: storage.backend === "postgresql", MAIL:mail };

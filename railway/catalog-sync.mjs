@@ -16,7 +16,7 @@ import {
   readCatalogBook,
 } from "./professor-drive.mjs";
 import { parseCatalog, catalogEmail } from "./professor-catalog.mjs";
-import { shared } from "./professor-records.mjs";
+import { personal } from "./professor-email-type.mjs";
 import { change, snapshot, sourceRows, requireValue as check } from "./professor-store.mjs";
 
 import { historyBatches, appendHistory, historyStats } from "./catalog-history.mjs";
@@ -54,7 +54,7 @@ export function assemble(state, files, rows, bindings) {
   const variants=new Map();
   const variant=p=>{
     const mail=address(p.email);
-    if(!mail||groupBox(mail)||!p.school||!p.name)return;
+    if(!mail||!personal(mail,state.rules)||groupBox(mail)||!p.school||!p.name)return;
     const key=personKey(p.name),school=institution(p);
     if(key&&school&&!/^x+$/.test(school))return JSON.stringify([mail,school,key]);
   };
@@ -101,12 +101,12 @@ export function assemble(state, files, rows, bindings) {
     const idx = pool.findIndex((x) => x.hash === s.hash);
     const prev = idx >= 0 ? pool.splice(idx, 1)[0] : pool.length === 1 ? pool.pop() : undefined;
     // Never override an existing binding or collapse a previous manual split.
-    const known = ids.get(key) || variants.get(variant(s));
+    const known = personal(s.email,state.rules) ? ids.get(key) || variants.get(variant(s)) : undefined;
     const professor = prev?.professor || (known?.size === 1 ? [...known][0] : randomUUID());
     add(ids, key, professor);
     if(!state.people.has(professor))remember(s,professor);
     const ambiguous =
-      names.get(compact(s.name)).size > 1 || addresses.get(compact(s.email)).size > 1 || shared(s.email);
+      names.get(compact(s.name)).size > 1 || addresses.get(compact(s.email)).size > 1 || !personal(s.email,state.rules);
     const id = prev?.id || randomUUID();
     next.people.set(professor, state.people.get(professor) || { id: professor });
     const k = professor + "|" + s.hash;

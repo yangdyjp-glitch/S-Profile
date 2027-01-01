@@ -125,7 +125,7 @@ export async function queueRequest({db, store, scan, page, formal=false, manager
     };
     if (input.rows !== undefined) {
       const matcher = queueMatches(byId.values(), p => byId.has(p.id) &&
-        (!formal || manager || official(state.people.get(p.id))));
+        (!formal || manager || official(state.people.get(p.id))),state.rules);
       const consider = (row, i) => {
         const p = publicRecord(row, i);
         const line = "第 "+(i+1)+" 条";

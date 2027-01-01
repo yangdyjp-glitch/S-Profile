@@ -275,10 +275,12 @@ try {
     {...original,email:"second@example.org"},{...original,name:"工藤 司",email:"kudo@example.org"}
   ]};
   const plan=await api(manager,"queue-preview",checkFile);
-  assert.deepEqual(plan.ready,[0]);
-  assert.deepEqual(plan.issues.map(v=>v.index),[1,2,5]);
-  assert.equal(plan.skipped,2);
-  const [multiple,stopped,hidden]=plan.issues;
+  assert.deepEqual(plan.ready,[]);
+  assert.deepEqual(plan.issues.map(v=>v.index),[0,1,2,3,4,5]);
+  assert.equal(plan.skipped,0);
+  const [conflict,multiple,stopped,,,hidden]=plan.issues;
+  assert.deepEqual(conflict.candidates.map(c=>c.id),["match"]);
+  const matched=conflict.candidates[0];
   const {issues:[unknown,newAddress]}=await api(manager,"queue-preview",{...checkFile,rows:checkFile.rows.slice(3,5)});
   assert.deepEqual(multiple.candidates.map(p=>p.id).sort(),["dup1","dup2"]);
   assert(!stopped.candidates && !hidden.candidates);
@@ -287,9 +289,9 @@ try {
   assert.equal(newAddress.candidates[0].email,original.email);
   assert(!("note" in multiple.candidates[0]));
   const chosen=multiple.candidates.find(c=>c.id==="dup2");
-  const approved={...checkFile,rows:[imported,ambiguous],choices:[null,{id:chosen.id,version:chosen.version}]};
-  await api(manager,"queue-add",{...approved,choices:[null,{...chosen,id:"restricted"}]},409);
-  await api(manager,"queue-add",{...approved,choices:[null,{...chosen,version:"stale"}]},409);
+  const approved={...checkFile,rows:[imported,ambiguous],choices:[matched,{id:chosen.id,version:chosen.version}]};
+  await api(manager,"queue-add",{...approved,choices:[matched,{...chosen,id:"restricted"}]},409);
+  await api(manager,"queue-add",{...approved,choices:[matched,{...chosen,version:"stale"}]},409);
   await api(teacher,"queue-add",approved,403);
   assert.equal((await api(other,"queue-count",{service:"b"})).count,1);
   assert.deepEqual(await api(manager,"queue-add",approved),{added:2,created:0,skipped:0});

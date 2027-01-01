@@ -1,4 +1,5 @@
 import { compact, digest } from "./professor-ai.mjs";
+import {personal,keyOf,emailOf,shared} from "./professor-email-type.mjs";
 import { keywordsOf } from "./professor-keywords.mjs";
 import { emailHeaders, openTable } from "./professor-sheet.mjs";
 
@@ -35,16 +36,7 @@ const automatic =
 const noReply =
   /^(?:无|暂无|未|还未|尚未|没有|無|なし|等待|待|暂未|未收到|未有|尚无|已发|已联系|已送信|送信済み|[\/—–-]+)(?:教授)?(?:回[复覆信]|返信|邮件|发出|送)?[。！.! ]*$/;
 const test = /(?:^|[\s【[(（:：])test(?:$|[\s】\])）:：])|测试(?:数据|记录|邮件|专用|用例)|^测试$/i;
-export function emailOf(raw) {
-  const a = String(raw || "").trim();
-  return a.length <= 254 && /^[^\s@<>,;:]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(a)
-    ? a.replace(/@.+$/, (x) => x.toLowerCase())
-    : "";
-}
-export const shared = (email) =>
-  /^(?:info|office|lab|contact|admin|support|admissions?|secretar\w*|inquiry|group|staff|team|research|mail|www|webmaster|no-?reply|kyomu|jimu|apply|[a-z0-9._-]+[-_.]lab)(?:[+._-].*)?@/i.test(
-    email,
-  );
+export {emailOf,shared} from "./professor-email-type.mjs";
 export function web(raw) {
   try {
     const u = new URL(raw);
@@ -231,22 +223,22 @@ export async function parseProgressBook(buffer, { reviewContext = false } = {}) 
 
 // An address never overrides conflicting names or appointments. A lab URL only
 // identifies a person in combination with school and name.
-export function identify(row, candidates) {
+export function identify(row, candidates, rules) {
   const names = candidates.filter((p) => same(row.name, p.name));
-  const nonPersonal = shared(row.email) || row.invalidEmail;
-  const byEmail = row.email ? candidates.filter((p) => p.email === row.email && !p.invalidEmail) : [];
+  const nonPersonal = !!row.email&&!personal(row.email,rules) || row.invalidEmail;
+  const byEmail = row.email ? candidates.filter((p) => keyOf(p.email) === keyOf(row.email) && !p.invalidEmail) : [];
   const school = names.filter((p) => row.school && same(row.school, p.school));
   const conflict =
     nonPersonal ||
     !row.school ||
     byEmail.some((p) => key(p) !== key(row)) ||
-    school.some((p) => p.email && row.email && p.email !== row.email);
+    school.some((p) => p.email && row.email && keyOf(p.email) !== keyOf(row.email));
   if (!conflict) {
     const match = school.filter(
       (p) =>
-        !shared(p.email) &&
+        (!p.email||personal(p.email,rules)) &&
         !p.invalidEmail &&
-        ((row.email && p.email === row.email) ||
+        ((row.email && keyOf(p.email) === keyOf(row.email)) ||
           (row.lab && labKey(p.lab) === labKey(row.lab) && (!p.email || !row.email))),
     );
     const ids = [...new Set(match.map((p) => p.professor))];
@@ -255,7 +247,7 @@ export function identify(row, candidates) {
   return { ambiguous: !!(conflict || names.length || byEmail.length || (!row.lab && !row.email)) };
 }
 
-export function associate(rows, previous, known, createId) {
+export function associate(rows, previous, known, createId, rules) {
   const unused = new Set(previous);
   const result = [];
   // Match exact content first, then only an unambiguous, stable identity in the same file.
@@ -287,18 +279,18 @@ export function associate(rows, previous, known, createId) {
     if (!byName.has(name)) byName.set(name, []);
     byName.get(name).push(s);
     if (s.email) {
-      if (!byAddress.has(s.email)) byAddress.set(s.email, []);
-      byAddress.get(s.email).push(s);
+      if (!byAddress.has(keyOf(s.email))) byAddress.set(keyOf(s.email), []);
+      byAddress.get(keyOf(s.email)).push(s);
     }
   }
   known.forEach(index);
   matched.forEach(index);
   for (const row of rows) {
     const old = matched.get(row);
-    const relevant = new Set([...(byName.get(compact(row.name)) || []), ...(byAddress.get(row.email) || [])]);
+    const relevant = new Set([...(byName.get(compact(row.name)) || []), ...(byAddress.get(keyOf(row.email)) || [])]);
     const match = identify(
       row,
-      [...relevant].filter((s) => s.id !== old?.id),
+      [...relevant].filter((s) => s.id !== old?.id), rules,
     );
     const professor = old?.professor || match.id || createId();
     const s = {

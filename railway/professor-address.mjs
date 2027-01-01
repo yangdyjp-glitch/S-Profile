@@ -1,3 +1,4 @@
+import { personal } from "./professor-email-type.mjs";
 import { compact } from "./professor-ai.mjs";
 import { emailOf,shared } from "./professor-records.mjs";
 import { schoolLabel } from "../lib/profile/universities.mjs";
@@ -74,7 +75,7 @@ export function inspect(state,store){
     if(rows.length<2)continue;
     const people=rows.map(r=>state.people.get(r.profile.id));
     const formal=people.filter(official).length;
-    const reason=classify(rows);
+    const reason=state.rules&&!personal(rows[0].profile.email,state.rules)?"shared":classify(rows);
     duplicates.push({rows,reason});
     stats.groups++;
     stats.extra+=rows.length-1;

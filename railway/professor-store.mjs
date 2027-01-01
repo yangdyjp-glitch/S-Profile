@@ -1,7 +1,8 @@
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
+import { annotate, personal, rulesFor } from "./professor-email-type.mjs";
 import { compact } from "./professor-ai.mjs";
-import { associate, shared, emailOf, summarize } from "./professor-records.mjs";
+import { associate, emailOf, summarize } from "./professor-records.mjs";
 
 const tables = ["people", "files", "sources", "choices"];
 const encode = JSON.stringify;
@@ -56,7 +57,7 @@ export async function snapshot(db) {
     db.prepare("SELECT max(seq) AS seq FROM professor_events"),
     ...tables.map((name) => db.prepare("SELECT id,data FROM professor_" + name)),
   ]);
-  const state = { seq: rev.results[0].seq || 0 };
+  const state = { seq: rev.results[0].seq || 0, rules:rulesFor(db) };
   tables.forEach((name, i) => {
     state[name] = new Map(rows[i].results.map((r) => [r.id, JSON.parse(r.data)]));
   });
@@ -184,7 +185,7 @@ export function importBook(state, file, book, binding) {
   const current = state.files.get(file.id);
   const held = new Set((current?.held || []).map(r => compact(r.name)));
   const records = book.records.filter(r => !held.has(compact(r.name)));
-  const rows = associate(records, previous, known, randomUUID);
+  const rows = associate(records, previous, known, randomUUID, state.rules);
   const changed = new Set(rows.map((s) => s.id));
   for (const old of previous)
     if (!changed.has(old.id) && !old.removed) state.sources.set(old.id, { ...old, removed: true });
@@ -256,7 +257,7 @@ export function directory(state, store) {
       s.removed ||
       s.historical ||
       !s.email ||
-      shared(s.email) ||
+      !personal(s.email,state.rules) ||
       s.invalidEmail ||
       (s.ambiguous && !state.people.get(s.professor)?.verified)
     )
@@ -295,5 +296,10 @@ export function directory(state, store) {
         sources: sources.map((s) => ({ ...s, mail: mail.get(s.id) || [] })),
       });
     }
+  annotate(list,state.rules);
+  for(const {profile:p} of list){
+    if(p.emailType==="personal"&&state.people.get(p.id)?.facultyContact?.next===p.email)
+      p.emailBasis="依据校方名录更正，未验证投递";
+  }
   return list;
 }

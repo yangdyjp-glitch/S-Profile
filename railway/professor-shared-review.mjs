@@ -138,7 +138,8 @@ export function verifyShared(state,store,report){
   for(const e of report.events){
     const r=byId.get(e.id),a=state.people.get(e.id);
     guard(r&&a.sharedReview?.batch===batch&&r.profile.name===e.name&&r.profile.school===e.school&&
-      box(r)===e.next&&statuses.indexOf(r.profile.status)>=statuses.indexOf(e.status)&&
+      (box(r)===e.next||(a.facultyContact?.batch==="faculty-contact-refresh-20270101-v1"&&
+        a.facultyContact.old===e.next&&a.facultyContact.next===box(r)))&&statuses.indexOf(r.profile.status)>=statuses.indexOf(e.status)&&
       (!e.flag||!official(a))&&(!e.from||state.people.get(e.from)?.merged===e.id),"回读异常 "+e.n);
   }
 }

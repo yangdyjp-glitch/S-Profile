@@ -326,3 +326,18 @@
 .pf-match-option:has(:checked) { background: var(--tint); border-color: var(--primary); }
 .pf-queue .pf-match-option input[type="radio"] { flex: 0 0 16px; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--primary); }
 @media (max-width: 640px) { .pf-match-columns { grid-template-columns: 1fr; gap: 8px; } }
+.prof .pf-mail-kind {
+  display:inline-block;
+  padding:2px 6px;
+  margin:2px 0;
+  border-radius:5px;
+  font-weight:500;
+  line-height:1.45;
+  font-size:12px;
+  color:#31596b;
+  background:#ecf3f7;
+  white-space:normal;
+}
+.prof .pf-kind-office { color:#55428b; background:#f0edfb; }
+.prof .pf-kind-lab { color:#146458; background:#e6f4f0; }
+.prof .pf-kind-pending { color:#8a4b11; background:#fff1d9; }

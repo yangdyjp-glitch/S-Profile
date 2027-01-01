@@ -1,7 +1,8 @@
 import { surnameOnly, office } from "./mail-analysis.mjs";
+import {personal} from "./professor-email-type.mjs";
 import { randomUUID } from "node:crypto";
 import { compact, digest } from "./professor-ai.mjs";
-import { emailOf, shared, web } from "./professor-records.mjs";
+import { emailOf, web } from "./professor-records.mjs";
 import { change, directory, snapshot } from "./professor-store.mjs";
 import { readProfiles } from "./professor-pages.mjs";
 
@@ -27,9 +28,9 @@ export function matcher(state){
   function match(c,create=false){
     const input=clean({...c.fields,email:emailOf(c.address)});
     const addr=compact(input.email);
-    if(!addr||shared(addr)||c.ambiguous)return {issue:"邮箱或归属待核对"};
+    if(!addr||!personal(addr,state.rules)||c.ambiguous)return {issue:"邮箱或归属待核对"};
     const found=emails.get(addr)||[],same=names.get(identity(input))||[];
-    if(found.length>1||same.some(p=>compact(p.email)!==addr))return {issue:"一址多人或同校同名，请核对"};
+    if(found.length>1||found.some(x=>x.emailType&&x.emailType!=="personal")||same.some(p=>compact(p.email)!==addr))return {issue:"一址多人或同校同名，请核对"};
     let p=found[0],created=false;
     if(c.extractedFullName && (!p || compact(p.name)!==compact(c.extractedFullName)))
       return {issue:"姓名或学校冲突，请核对"};

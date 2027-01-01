@@ -23,6 +23,8 @@ export type Professor = {
   major: string;
   title: string;
   email: string;
+  emailType?: "personal"|"office"|"lab"|"pending";
+  emailBasis?:string;
   labName: string;
   lab: string;
   keywords: string;

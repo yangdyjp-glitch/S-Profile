@@ -29,6 +29,14 @@ type Source = {
   issue: string;
 };
 type Detail = { profile: Professor; sources?: Source[]; locked?: string[]; seq: number };
+const types = {personal:"个人邮箱",lab:"研究室共用邮箱",office:"学校教务邮箱",pending:"邮箱待核实"};
+function MailboxLabel({p,explain=false}:{p:Professor;explain?:boolean}){
+  if(!p.emailType)return null;
+  const inferred=p.emailType==="personal"&&p.emailBasis?.includes("推定");
+  return <span className={"pf-mail-kind pf-kind-"+p.emailType} title={p.emailBasis}>
+    {types[p.emailType]}{inferred?"（推定）":""}{explain&&p.emailBasis?" · "+p.emailBasis:""}
+  </span>;
+}
 const status = ["可联系", "待核实", "暂停联系", "停止联系"];
 const date = (n: number | null) => (n ? new Date(n).toLocaleDateString("zh-CN", { timeZone: "Asia/Tokyo" }) : "—");
 export const labels = {
@@ -133,6 +141,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
           {schoolTableLabel(current.schoolDisplay || current.school, current.email)}　{current.name || "姓名待核对"}
         </h3>
         <Badge text={current.status} />
+        <MailboxLabel p={current} explain />
         {current.schoolProof && <small>{current.schoolProof === "pending" ? "原表缺少有效校名，待核实" :
           current.schoolProof === "universitySite" ? "校名依据校方网页与邮箱域名补显" : "校名依据原始资料与邮箱域名补显"}</small>}
       </div>
@@ -310,6 +319,7 @@ export default function Professors() {
   const [list, setList] = useState<List>(),
     [query, setQuery] = useState(""),
     [school, setSchool] = useState(""),
+    [emailType,setEmailType]=useState(""),
     [stage, setStage] = useState("");
   const [error, setError] = useState(""),
     [report, showReport] = useState(false),
@@ -321,7 +331,7 @@ export default function Professors() {
   const [pending,setPending] = useState(false);
   const [details,setDetails] = useState(false);
   const pool = pending ? "pending" : "official";
-  const pageKey = JSON.stringify([pool,page,query,school,stage,revision]);
+  const pageKey = JSON.stringify([pool,page,query,school,stage,emailType,revision]);
   const [term, search] = useState("");
   const reload = useCallback(()=>bump(n=>n+1),[]);
   useEffect(()=>{
@@ -333,7 +343,7 @@ export default function Professors() {
     const controller = new AbortController();
     let live=true;
     const read = async () => {
-      const args = {pool, page:String(page), q:term, school, status:stage};
+      const args = {pool, page:String(page), q:term, school, status:stage,emailType};
       try {
         return await getDirectory<List>("list",args,AbortSignal.any([controller.signal,AbortSignal.timeout(6000)]));
       } catch (e) {
@@ -351,7 +361,7 @@ export default function Professors() {
       .catch(e=>{if(live)setError(e.message);})
       .finally(()=>{if(live)settle(pageKey);});
     return ()=>{live=false;controller.abort();};
-  },[term,query,page,school,stage,pageKey,pool]);
+  },[term,query,page,school,stage,emailType,pageKey,pool]);
   const preparing = !!list?.preparing;
   useEffect(()=>{
     if(preparing) return;
@@ -384,7 +394,7 @@ export default function Professors() {
           {(pending || (list?.manager && list.catalog && !report)) && (
             <button className="btn" onClick={()=>{
               setList(undefined);setSchools([]);setSchoolError(false);setError("");showReport(false);
-              setQuery("");search("");setSchool("");setStage("");turn(0);setDetails(false);setPending(!pending);
+              setQuery("");search("");setSchool("");setStage("");setEmailType("");turn(0);setDetails(false);setPending(!pending);
             }}>{pending ? "返回正式教授库" : "待核实池"}</button>
           )}
           {list?.manager && pending && (
@@ -445,6 +455,10 @@ export default function Professors() {
                     <option key={t} value={t}>{schoolTableLabel(t)}</option>
                   ))}
                 </select>
+                <select aria-label="邮箱类型" value={emailType} onChange={e=>{setEmailType(e.target.value);turn(0)}}>
+                  <option value="">全部邮箱类型</option>
+                  {Object.entries(types).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+                </select>
                 <select
                   aria-label="状态"
                   value={stage}
@@ -462,7 +476,7 @@ export default function Professors() {
                   className="btn"
                   onClick={() => {
                     setSchool("");
-                    setStage("");
+                    setStage("");setEmailType("");
                     setQuery("");
                     turn(0);
                   }}
@@ -490,7 +504,7 @@ export default function Professors() {
                 </div>
               )}
               <div className="pf-bar">
-                <small>共 {count} 位 · 按学校、教授姓名和邮箱去重。同名异校分开展示。</small>
+                <small>共 {count} 位 · 仅用个人邮箱辅助核对身份。共用和待核地址不作为自动归并依据。</small>
                 {count > 40 && (
                   <>
                     <button className="btn" disabled={waiting || !page} onClick={() => turn(page - 1)}>
@@ -555,7 +569,7 @@ export function ProfessorTable({people, openProfile, action}: {people: Professor
             </td>
             <td>{p.major}</td>
             <td>{p.keywords}</td>
-            <td>{p.email}</td>
+            <td>{p.email||"未填写"}<small><MailboxLabel p={p}/></small></td>
             <td onClick={(e) => e.stopPropagation()}>
               {p.reference && (
                 <a target="_blank" rel="noreferrer" href={p.reference}>
