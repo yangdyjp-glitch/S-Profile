@@ -5,7 +5,7 @@ import {getDirectory,postDirectory} from "./professor-recommend";
 type Entry={school:string;name:string;email:string;type:string;faculty:string;title:string;lab:string;page:string;ids:string[];field:string;guard:string[]};
 type Pair={no:number;key:string;flags:string[];reason:string;a:Entry;b:Entry};
 type Audit={counts:Record<string,number>;pairs:Pair[];mailGroups:{address:string;people:string[][]}[];cross:string[][][]};
-type Result={token?:string;done:boolean;events:{name:string;alias:string;school:string;mail:string;other:string}[];
+type Result={token?:string;done:boolean;events:{name:string;alias:string;school:string;mail:string;other:string;pending?:boolean;priorMail?:string}[];
   after:{formal:number;active:number};moved:number};
 const action="formalDuplicateAudit";
 function Profile({side,p}:{side:string;p:Entry}){
@@ -64,8 +64,8 @@ export default function FormalDedup(){
    <button className="btn" disabled={busy||!lines.trim()} onClick={()=>run("preview")}>预览正式库归并</button></>}
   </>}
   {res&&<><h3>{res.done?"已回读正式库归并":"正式库归并预览"}</h3>
-   <p>归档 {res.events.length} 份 · 迁移来源 {res.moved} 条 · 正式库 {res.after.formal} 份 · 全库 {res.after.active} 份</p>
-   {res.events.map((e,i)=><p key={i}>{e.school}　{e.alias} {e.other} → {e.name} {e.mail}</p>)}
+   <p>归档 {res.events.length} 份（含待核实库 {res.events.filter(e=>e.pending).length} 份） · 迁移来源 {res.moved} 条 · 正式库 {res.after.formal} 份 · 全库 {res.after.active} 份</p>
+   {res.events.map((e,i)=><p key={i}>{e.pending?"【待核实库】":""}{e.school}　{e.alias} {e.other} → {e.name} {e.mail}{e.priorMail&&e.priorMail!==e.mail&&"（原主档 "+e.priorMail+"）"}</p>)}
    {res.token&&<button className="btn" disabled={busy} onClick={()=>run("commit")}>按预览归并正式库</button>}</>}
  </section>;
 }

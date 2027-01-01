@@ -22,10 +22,10 @@ try{
     ["f","髙田弘","lab@example.ac.jp"],
     ["g","髙田弘","hide@example.ac.jp"],
     ["h","Mori Taku","mori@example.ac.jp"],
-    ["i","Taku Mori","taku@example.ac.jp"]
+    ["i","Taku Mori","taku@example.ac.jp"],["j","Mori Taku","extra@example.ac.jp"]
    ]){
      const url="https://www.example.ac.jp/"+(link||"members");
-     s.people.set(id,{id,...(id!=="g"&&{academicReview:{url,values:{}}})});
+     s.people.set(id,{id,...(id!=="g"&&id!=="j"&&{academicReview:{url,values:{}}})});
      s.sources.set(id,{id,name,email,school,professor:id,historical:true,catalog:true,file:"f",sheet:"s",modified:"",row:2});
    }
    s.choices.set("service",{ids:["a"]});
@@ -46,6 +46,10 @@ try{
  const corrected=await call({decisions:[opt]});
  assert.equal(corrected.events[0].mail,opt.mail);
  assert.equal(corrected.events[0].name,opt.name);
+ const occupied=await call({decisions:[{...opt,name:"",mail:"extra@example.ac.jp"}]});
+ assert.equal(occupied.after.formal,6);
+ assert.equal(occupied.events.filter(e=>e.pending).length,1);
+ assert.equal(occupied.events.length,2);
  const decisions=[{key:c.fingerprint,side:"A"}];
  const preview=await call({decisions});
  assert.equal(preview.after.formal,6);
