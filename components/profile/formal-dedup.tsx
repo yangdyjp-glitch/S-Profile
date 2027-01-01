@@ -17,12 +17,12 @@ function Profile({side,p}:{side:string;p:Entry}){
 export default function FormalDedup(){
  const [audit,set]=useState<Audit>(),[res,result]=useState<Result>(),[error,fail]=useState(""),[busy,lock]=useState(false),
  [lines,input]=useState(""),[q,search]=useState("");
- async function run(mode:"scan"|"receipt"|"preview"|"commit"){
+ async function run(mode:"scan"|"initial"|"receipt"|"preview"|"commit"){
   if(busy)return;
   lock(true);fail("");
   try{
    if(mode==="scan"){set(await getDirectory<Audit>(action));input("");result(undefined);search("");return}
-   if(mode==="receipt"){result(await getDirectory<Result>(action,{receipt:"1"}));return}
+   if(mode==="receipt"||mode==="initial"){result(await getDirectory<Result>(action,{receipt:mode==="initial"?"1":"2"}));return}
    const decisions=lines.trim().split(/\n/).map(line=>{
      const m=/^(#[a-f0-9]{16}|\d+)\s*([AB])(?:\s+(https:\/\/\S+))?(?:\s+mail=(\S+))?(?:\s+name=(.+))?$/i.exec(line.trim());
      const pair=m&&(m[1].startsWith("#")?audit?.pairs.find(x=>x.key===m[1].slice(1)):audit?.pairs[Number(m[1])-1]);
@@ -38,7 +38,8 @@ export default function FormalDedup(){
  return <section className="panel" style={{padding:18,marginBottom:14,overflowWrap:"anywhere"}}>
   <b>正式教授库查重　</b>
   <button className="btn" disabled={busy} onClick={()=>run("scan")}>扫描正式库</button>{" "}
-  <button className="btn" disabled={busy} onClick={()=>run("receipt")}>回读正式库归并</button>
+  <button className="btn" disabled={busy} onClick={()=>run("initial")}>回读首批归并</button>{" "}
+  <button className="btn" disabled={busy} onClick={()=>run("receipt")}>回读追加归并</button>
   {busy&&<p role="status">正在核对任教资料、邮箱和历史关联…</p>}
   {error&&<p role="alert">{error}</p>}
   {audit&&n&&<>

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {binding} from "../railway/faculty-identity.mjs";
 import {openStorage} from "../railway/storage.mjs";
 import {snapshot,change,rollback} from "../railway/professor-store.mjs";
 import {formalRequest,auditFormal} from "../railway/formal-dedup.mjs";
@@ -24,9 +25,9 @@ try{
     ["h","Mori Taku","mori@example.ac.jp"],
     ["i","Taku Mori","taku@example.ac.jp"],["j","Mori Taku","extra@example.ac.jp"]
    ]){
-     const url="https://www.example.ac.jp/"+(link||"members");
+     const url="https://www.example.ac.jp/"+(link||(["h","i"].includes(id)?"faculty/testid":"members"));
      s.people.set(id,{id,...(id!=="g"&&id!=="j"&&{academicReview:{url,values:{}}})});
-     s.sources.set(id,{id,name,email,school,professor:id,historical:true,catalog:true,file:"f",sheet:"s",modified:"",row:2});
+     s.sources.set(id,{id,name,email,school,title:"准教授",faculty:"工学研究科",professor:id,historical:true,catalog:true,file:"f",sheet:"s",modified:"",row:2});
    }
    s.choices.set("service",{ids:["a"]});
  });
@@ -50,18 +51,27 @@ try{
  assert.equal(occupied.after.formal,6);
  assert.equal(occupied.events.filter(e=>e.pending).length,1);
  assert.equal(occupied.events.length,2);
+ const who={name:"Mori Taku",school:"示例大学",faculty:"工学研究科"};
+ await change(db,await snapshot(db),{actor:"qa",action:"conflict",reason:"test"},s=>{
+   s.people.set("j",{id:"j",identityCheck:{state:"conflict",basis:"同校同名，需区分档案",binding:binding(who)}});
+ });
+ const updated=await snapshot(db);
+ const proposal={...opt,name:"",mail:"extra@example.ac.jp"};
+ await assert.rejects(call({decisions:[{...proposal,proof:"https://other.invalid/staff/mori"}]}),/占用/);
+ const vetted=await call({decisions:[proposal]});
+ assert.equal(vetted.events.length,2);
  const decisions=[{key:c.fingerprint,side:"A"}];
  const preview=await call({decisions});
  assert.equal(preview.after.formal,6);
  await assert.rejects(call({decisions,commit:"stale"}),/重新预览/);
  const committed=await call({decisions,commit:preview.token});
  assert.equal(committed.events.length,1);
- assert.deepEqual(committed,await call({receipt:"1"},true));
+ assert.deepEqual(committed,await call({receipt:"2"},true));
  const after=await snapshot(db);
  assert.equal(after.sources.get("b").professor,"a");
  assert.equal(after.people.get("b").merged,"a");
  assert.deepEqual(after.choices,raw.choices);
- await rollback(db,after,"qa","formal-dedup-20270101-v1","test");
+ await rollback(db,after,"qa","formal-dedup-20270101-v2","test");
  const restored=await snapshot(db);
- for(const key of ["sources","people","choices"])assert.deepEqual(restored[key],raw[key]);
+ for(const key of ["sources","people","choices"])assert.deepEqual(restored[key],updated[key]);
 }finally{await storage.close();await tmp.remove()}
