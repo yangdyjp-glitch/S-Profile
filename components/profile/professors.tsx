@@ -156,6 +156,7 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
         {current.personalRoute==="missing"&&<small>待补个人邮箱或个人主页</small>}
         {current.personalHomepage&&<a href={current.personalHomepage} target="_blank" rel="noreferrer">个人主页 ↗</a>}
         <MailboxLabel p={current} explain />
+        {current.publicEmail&&<small>校方公开的个人邮箱　{current.publicEmail}　<a href={current.publicEmailUrl} target="_blank" rel="noreferrer">来源 ↗</a></small>}
         {current.schoolProof && <small>{current.schoolProof === "pending" ? "原表缺少有效校名，待核实" :
           current.schoolProof === "universitySite" ? "校名依据校方网页与邮箱域名补显" : "校名依据原始资料与邮箱域名补显"}</small>}
       </div>
@@ -591,7 +592,7 @@ export function ProfessorTable({people, openProfile, action}: {people: Professor
             </td>
             <td>{p.major}</td>
             <td>{p.keywords}</td>
-            <td>{p.email||"未填写"}<small><MailboxLabel p={p}/></small></td>
+            <td>{p.publicEmail&&<div>{p.publicEmail}<small>校方公布的个人邮箱</small></div>}{p.email||(p.publicEmail?"":"未填写")}{(!p.publicEmail||p.email)&&<small><MailboxLabel p={p}/></small>}</td>
             <td onClick={(e) => e.stopPropagation()}>
               {p.personalHomepage&&<div><a target="_blank" rel="noreferrer" href={p.personalHomepage}>个人主页 ↗</a></div>}
               {p.reference && p.reference!==p.personalHomepage && (

@@ -59,7 +59,7 @@ export function channel(p,person,rules){
     const owner=index?.shared.get(normalized(url));
     return owner===undefined||owner===p.id;
   });
-  const email=p.emailType==="personal"&&["verified","unverified"].includes(p.emailState)&&
+  const email=!!keyOf(p.publicEmail)||p.emailType==="personal"&&["verified","unverified"].includes(p.emailState)&&
     !!keyOf(p.email)&&!/[.]{2}|^\.|\.@|@[-.]|\.invalid$/i.test(p.email);
   return {homepage,route:email?(homepage?"both":"email"):(homepage?"homepage":"missing")};
 }

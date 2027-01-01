@@ -37,6 +37,22 @@ function evidence(p,page,kind,lines,ref,emails){
     schoolShown:!!p.school&&!!page.schoolText?.includes(p.school),
     role:titles.length===1?titles[0]:"",ambiguous:titles.length>1,
     mailConflict:!!p.mail&&addresses.length>0&&!exactMail};
+  // Only the private refresh job collects labelled fields from an exact profile.
+  if(p.refresh&&h.role&&!h.ambiguous&&personal&&addresses.length===1&&
+     !/(?:共用|共同|事務|広報|教務|連絡窓口|代表|秘書|入試|office|secretary)/i.test(text)&&
+     (emails.length===1||/(?:メール|e-?mail|電子郵便)/i.test(text)||kind==="directory"&&currentUnit))
+    h.address=addresses[0];
+  if(p.refresh&&kind==="profile"&&h.role&&!h.ambiguous){
+    h.noOtherUnit=!/(研究科|研究院|学府|学院|学術院|教育部|専攻|学位プログラム|graduate school|退任|離任|元所属)/i.test(text);
+    const affiliation=profileAffiliation(lines,{school:p.rawSchool,faculty:p.faculty,major:p.major});
+    if(affiliation){h.faculty=affiliation.faculty;h.major=affiliation.major}
+    const labels=lines.map((line,i)=>{
+      const label=line.match(/^(研究キーワード|研究分野|専門分野)\s*[:：]?\s*(.*)$/u);
+      return label&&(label[2]||lines[i+1]);
+    }).filter(s=>s&&/^[\p{L}\p{M}・、 ,ー／()（）-]{2,100}$/u.test(s)&&
+      !/学歴|教授|助教|講師|大学|所属|経歴|論文|キーワード|専門分野|研究分野|連絡|電子|メール|研究室|業績|受賞|担当科目|学会/.test(s));
+    if(labels.length===1)h.keywords=labels[0];
+  }
   if(!p.major&&department&&!h.mailConflict){
     const expected={...p,school:p.rawSchool};
     const a=profileAffiliation(lines,expected)||lines.map(s=>currentAffiliation(s,expected)).find(Boolean);

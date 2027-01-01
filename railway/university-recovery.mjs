@@ -37,6 +37,9 @@ export async function acquirePerson100(dir,start,cutoff,closed){
 export function acquireIndividual(dir,start,cutoff,closed){
   return lock(join(dir,".individual-v1"),start,cutoff,closed);
 }
+export function acquireRefresh(dir,start,cutoff,closed){
+  return lock(join(dir,".faculty-refresh-20270101"),start,cutoff,closed);
+}
 export function acquireFour(dir,start,cutoff,closed){
   return lock(join(dir,".faculty-four-v1"),start,cutoff,closed);
 }

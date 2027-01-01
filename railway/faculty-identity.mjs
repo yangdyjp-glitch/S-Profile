@@ -14,6 +14,10 @@ export function verification(p,person){
     p.identityBasis=check.basis;
     p.identityUrl=check.url;
     p.identityDate=check.date;
+    if(check.state==="confirmed"&&check.originalEmail===mail&&check.publicEmail&&check.publicEmailUrl&&(!p.email||["lab","office","pending"].includes(p.emailType)&&check.contact!=="conflict")){
+      p.publicEmail=check.publicEmail;
+      p.publicEmailUrl=check.publicEmailUrl;
+    }
   }else if(check)p.identityBasis="姓名、学校或研究科已变化，需重新核对";
   const contact=current&&check.address&&mail&&check.address===mail?check.contact:null;
   const directory=person.facultyContact;

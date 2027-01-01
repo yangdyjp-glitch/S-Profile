@@ -625,6 +625,22 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
     identityTimer.unref();
   }
   scheduleIdentity(25000);
+  let refreshTimer;
+  async function startRefresh(){
+    if(closed||Date.now()>=Date.parse("2027-01-08T16:00:00Z"))return;
+    try{
+      const {runRefresh}=await import("./faculty-refresh-run.mjs");
+      await runRefresh({db,store,env,closed:()=>closed,info,busy:()=>!!working||!!identityWork});
+    }catch(e){
+      info("faculty-refresh-hold",{reason:e.publicStatus===409?"revision":
+        /^(lease|checkpoint|scope|visibility|shutdown|readback)$/.test(e.message)?e.message:"processing"});
+      if(!closed){refreshTimer=setTimeout(startRefresh,130000);refreshTimer.unref()}
+    }
+  }
+  if(hourly&&!adapters.manual){
+    refreshTimer=setTimeout(startRefresh,10000);
+    refreshTimer.unref();
+  }
   let individualTimer;
   async function startIndividual(){
     if(closed||Date.now()>=Date.parse("2027-01-08T16:00:00Z"))return;
@@ -663,6 +679,7 @@ export function catalogScanner(db, store, env = process.env, adapters = {}) {
       clearInterval(timer);
       clearTimeout(fourTimer);
       clearTimeout(individualTimer);
+      clearTimeout(refreshTimer);
       clearTimeout(identityTimer);
       clearTimeout(recovery);
       return identityWork?Promise.all([working,identityWork]):working;

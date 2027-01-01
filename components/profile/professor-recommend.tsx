@@ -31,6 +31,8 @@ export type Professor = {
   identityUrl?:string;
   identityDate?:string;
   emailProof?:string;
+  publicEmail?:string;
+  publicEmailUrl?:string;
   personalHomepage?:string;
   personalRoute?:"email"|"homepage"|"both"|"missing";
   labName: string;
@@ -168,7 +170,7 @@ function Recommend({ s }: { s: Service }) {
                 {p.name}　{schoolTableLabel(p.schoolDisplay || p.school, p.email)}
               </b>
               　{p.faculty}{" "}
-                {p.emailState&&<small> · {mailLabels[p.emailState]}</small>}
+                {p.publicEmail?<small> · 校方个人邮箱 {p.publicEmail}</small>:p.emailState&&<small> · {mailLabels[p.emailState]}</small>}
                 {p.personalHomepage&&<a href={p.personalHomepage} target="_blank" rel="noreferrer"> 个人主页 ↗</a>}
               {p.lab && (
                 <a href={p.lab} target="_blank" rel="noreferrer">

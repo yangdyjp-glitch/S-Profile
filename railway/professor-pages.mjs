@@ -76,7 +76,7 @@ async function reportCoverage(db, keys) {
   } catch { console.warn("school-coverage catalog unavailable"); }
 }
 
-const searchable = p => compact([p.name,p.title,schoolTerms(p.schoolDisplay || p.school,p.email),p.faculty,p.email,p.labName,p.keywords,p.major,p.field,p.intro].join(" "));
+const searchable = p => compact([p.name,p.title,schoolTerms(p.schoolDisplay || p.school,p.email),p.faculty,p.email,p.publicEmail,p.labName,p.keywords,p.major,p.field,p.intro].join(" "));
 function pageStart(input) {
   const page = Number(input.page);
   check(Number.isSafeInteger(page) && page>=0 && page<=1000000, "页码无效");
@@ -90,7 +90,7 @@ export function legacyPage(people, input) {
   const start = pageStart(input);
   const q = compact(university(input.q)?.label || input.q);
   const matches = people.filter(p=>(!input.school || schoolLabel(p.schoolDisplay || p.school,p.email)===schoolLabel(input.school)) &&
-    (!input.status || p.status===input.status) && (!input.emailType || p.emailType===input.emailType) && (!input.personalRoute || p.personalRoute===input.personalRoute) && (!input.identityState || p.identityState===input.identityState) && (!input.emailState || p.emailState===input.emailState) && (!q || searchable(p).includes(q)));
+    (!input.status || p.status===input.status) && (!input.emailType || p.emailType===input.emailType || !!p.publicEmail&&input.emailType==='personal') && (!input.personalRoute || p.personalRoute===input.personalRoute) && (!input.identityState || p.identityState===input.identityState) && (!input.emailState || p.emailState===input.emailState || !!p.publicEmail&&input.emailState==='verified') && (!q || searchable(p).includes(q)));
   return {total:people.length,count:matches.length,people:matches.slice(start,start+pageSize)};
 }
 const today = () => new Date().toISOString().slice(0,10);
@@ -140,7 +140,7 @@ export function catalogPages(db, store, formal=false) {
       for (const s of state.sources.values()) if (!s.historical) live.add(s.professor);
       for (const id of chunk) keys.delete(id);
       for (const {profile:p} of formalList(state,store,formal)) {
-        keys.set(p.id,{school:schoolLabel(p.schoolDisplay || p.school,p.email),original:p.school,proof:p.schoolProof,emailType:p.emailType,emailState:p.emailState,personalRoute:p.personalRoute,identityState:p.identityState,status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
+        keys.set(p.id,{school:schoolLabel(p.schoolDisplay || p.school,p.email),original:p.school,proof:p.schoolProof,hasPersonal:!!p.publicEmail,emailType:p.emailType,emailState:p.emailState,personalRoute:p.personalRoute,identityState:p.identityState,status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
       }
       await yieldTurn();
     }
@@ -186,8 +186,8 @@ export function catalogPages(db, store, formal=false) {
       count = 0;
       for (const id of ordered) {
         const p = keys.get(id);
-        if(input.emailType&&input.emailType!==p.emailType)continue;
-        if(input.emailState&&input.emailState!==p.emailState)continue;
+        if(input.emailType&&input.emailType!==p.emailType&&!(p.hasPersonal&&input.emailType==='personal'))continue;
+        if(input.emailState&&input.emailState!==p.emailState&&!(p.hasPersonal&&input.emailState==='verified'))continue;
         if(input.identityState&&input.identityState!==p.identityState)continue;
         if(input.personalRoute&&input.personalRoute!==p.personalRoute)continue;
         if ((school && school!==p.school) || (status && status!==p.status) || (q && !p.text.includes(q))) continue;
