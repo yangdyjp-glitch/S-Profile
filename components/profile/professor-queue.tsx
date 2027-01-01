@@ -61,7 +61,10 @@ function Comparison({profile}:{profile:ImportRow | Candidate}) {
     <span>{profile.email}</span>
   </span>;
 }
+type AutoMatch = {index:number;version:string;basis:string;email?:string};
 type ImportCheck = {
+  matched:(AutoMatch & {line:number})[];
+  checks:string[];
   student:string; service:string; filename:string; sheet:string; count:number; skipped:number;
   rows:Record<string,string>[]; rowNumbers:number[]; issues:ReviewRow[];
 };
@@ -139,7 +142,9 @@ function ProfessorQueue({target}:{target:Target}) {
       numbers.push(line);
       choices.push({id:choice.id,version:choice.version});
     }
-    if(rows.length) await save({workbookService:service,rows,choices},false,numbers,
+    const checks:(string|null)[]=plan.checks.slice();
+    while(checks.length<rows.length)checks.push(null);
+    if(rows.length) await save({workbookService:service,rows,choices,checks},false,numbers,
       plan.skipped,plan.issues.length-(rows.length-plan.rows.length));
   }
   async function importFile(files: FileList | null) {
@@ -154,13 +159,15 @@ function ProfessorQueue({target}:{target:Target}) {
     try {
       const parsed=await parseProfessorWorkbook(file,service);
       const {rows,rowNumbers,workbookService,sheet,count}=parsed;
-      const result:{ready:number[];skipped:number;issues:{index:number;reason:string;candidates?:Candidate[]}[]} = rows.length
+      const result:{matched?:AutoMatch[];ready:number[];skipped:number;issues:{index:number;reason:string;candidates?:Candidate[]}[]} = rows.length
         ? await postDirectory("queue-preview",{student,service,rows,workbookService})
         : {ready:[],skipped:0,issues:[]};
       const issues=[...parsed.issues,...result.issues.map(({index,reason,candidates})=>({
         line:rowNumbers[index],name:rows[index].name,reason,row:rows[index],candidates
       }))].sort((a,b)=>a.line-b.line);
-      const plan={student,service,filename:file.name,sheet,count,issues,skipped:result.skipped,
+      const matched=(result.matched||[]).map(m=>({...m,line:rowNumbers[m.index]}));
+      const versions=new Map(matched.map(m=>[m.index,m.version]));
+      const plan={student,service,matched,checks:result.ready.map(i=>versions.get(i)||"new"),filename:file.name,sheet,count,issues,skipped:result.skipped,
         rows:result.ready.map(i=>rows[i]),rowNumbers:result.ready.map(i=>rowNumbers[i])};
       if(parsed.needsConfirmation || issues.length || !plan.rows.length) setCheck(plan);
       else await confirmImport(plan);
@@ -209,6 +216,7 @@ function ProfessorQueue({target}:{target:Target}) {
         <div className="pf-note" role="status" style={{overflowWrap:"anywhere"}}>
           <b>{check.filename} · {check.sheet}</b>
           <div>识别 {check.count} 条，可导入 {total} 位，重复或已发 {check.skipped} 位，待核对 {check.issues.length-resolved} 位。</div>
+          {check.matched.length>0 && <div>已自动匹配 {check.matched.length} 位，无需逐条确认。展开下方名单可查看匹配依据和待发邮箱。</div>}
           <div>请核对目标学生 <b>{target.name}</b>，申请服务 {service}。当前尚未写入。</div>
         </div>
         {check.issues.length>0 && <details open>
@@ -237,9 +245,14 @@ function ProfessorQueue({target}:{target:Target}) {
         {!!total && <details>
           <summary>查看可导入的教授（{total}）</summary>
           <div className="pf-scroll" style={{maxHeight:245,overflow:"auto"}}><table>
-            <thead><tr><th>Excel 行号</th><th>教授</th><th>学校</th><th>邮箱</th></tr></thead>
-            <tbody>{check.rows.map((p,i)=><tr key={check.rowNumbers[i]}><td>{check.rowNumbers[i]}</td><td>{p.name}</td><td>{schoolTableLabel(p.school,p.email)}</td><td>{p.email}</td></tr>)}
-            {check.issues.map(({line,choice:c})=>c && <tr key={line}><td>{line}</td><td>{c.name}</td><td>{schoolTableLabel(c.school,c.email)}</td><td>{c.email}</td></tr>)}</tbody>
+            <thead><tr><th>Excel 行号</th><th>教授</th><th>学校</th><th>待发邮箱</th><th>匹配依据</th></tr></thead>
+            <tbody>{check.rows.map((p,i)=>{
+              const line=check.rowNumbers[i], auto=check.matched.find(m=>m.line===line);
+              return <tr key={line}><td>{line}</td><td>{p.name}</td><td>{schoolTableLabel(p.school,p.email)}</td>
+                <td>{auto?.email||p.email}{auto?.email && <div><small>表格原邮箱 {p.email}</small></div>}</td>
+                <td>{auto?.basis||"新建档案，待核实"}</td></tr>;
+            })}
+            {check.issues.map(({line,choice:c})=>c && <tr key={line}><td>{line}</td><td>{c.name}</td><td>{schoolTableLabel(c.school,c.email)}</td><td>{c.email}</td><td>手动确认</td></tr>)}</tbody>
           </table></div>
         </details>}
         <div className="pf-bar">
@@ -258,7 +271,7 @@ function ProfessorQueue({target}:{target:Target}) {
         <strong>{busy?"正在核对名单…":"拖入 Excel 文件，或点击选择"}</strong>
         <small>仅限 .xlsx · 每份 1–300 位 · 自动忽略空白行 · 最大 2 MB</small>
       </button>
-      <p>自动识别首行表头，忽略无关列。标准模板核对通过后自动导入，其他表格请先确认学生和名单。缺少个人邮箱或资料冲突的记录单独列出，服务编号不符时整份拦截。新教授同步到教授库并标为待核实。</p>
+      <p>自动核对姓名、个人邮箱和学校等资料。确认是同一人后复用教授库档案和邮箱，保留原资料。标准模板核对通过后自动导入，其他表格请先确认学生和名单。缺少个人邮箱或资料冲突的记录单独列出，服务编号不符时整份拦截。新教授同步到教授库并标为待核实。</p>
       </>}
       <details><summary>查看本服务的 Codex 制表指令</summary>
         <textarea aria-label="Codex 制表指令" rows={9} readOnly value={workbookPrompt(service)}/>

@@ -76,10 +76,16 @@ try {
   const db = new DatabaseSync(join(tmp.path,"profile.sqlite"));
   db.prepare("INSERT INTO professor_runs(id,started,data) VALUES('catalog:live',0,?)").run(
     JSON.stringify({scope:digest(["application-school-v1"])}));
+  const homepage="https://www.example.ac.jp/people/yamada";
+  if(!process.argv[2]){
+    const manual={school:"大学",faculty:"工学研究科",name:"山田 太郎（やまだ たろう）",email:"primary@example.org",reference:homepage};
+    db.prepare("INSERT INTO professor_people(id,data) VALUES(?,?)").run("known",
+      JSON.stringify({id:"known",manual,academicReview:{url:homepage,values:{}}}));
+  }
   db.close();
   const book = new ExcelJS.Workbook(), sheet = book.addWorksheet("工作表1");
   sheet.addRow(["学校","所属研究科","教授姓名","教授联系邮件","教授介绍链接"]);
-  sheet.addRow(["大学","工学研究科","山田 太郎","yamada@example.org","https://example.org/lab"]);
+  sheet.addRow(["大学","工学研究科","Taro Yamada","yamada@example.org",homepage]);
   sheet.addRow(["大学","工学研究科","田中 亮","未公开","https://example.org/lab2"]);
   // Optional local fixture: pass a workbook, expected row count and expected valid count.
   const sample = process.argv[2] ? readFileSync(process.argv[2]) : await book.xlsx.writeBuffer();
@@ -112,10 +118,17 @@ try {
     assert(summary.includes(file.name));
     assert(summary.includes("识别 "+count+" 条，可导入 "+valid+" 位"));
     assert(summary.includes("当前尚未写入"));
+    if(!process.argv[2]){
+      assert(summary.includes("已自动匹配 1 位"));
+      await panel.getByText(/查看可导入的教授/).click();
+      await panel.getByText(/同校姓名与个人主页一致/).waitFor();
+      await panel.getByText(/primary@example.org/).first().waitFor();
+    }
     console.log(mode,"preview ok");
   }
   await panel.getByRole("button",{name:/确认加入/}).click();
   await panel.getByText("加入 "+valid+" 位，").waitFor();
+  if(!process.argv[2])await panel.getByText(/复用 1 位/).waitFor();
   assert.deepEqual(errors,[]);
   console.log("isolated confirmation ok");
 } finally {

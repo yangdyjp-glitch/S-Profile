@@ -307,6 +307,26 @@ try {
     s.people.set(old.id,{...old,edits:{faculty:"変更後"}});
   });
   await api(manager,"queue-add",approved,409);
+  // A verified individual link can resolve a changed mailbox. The review is
+  // side-effect-free, and the commit pins the result to this profile.
+  const savedProfile={...original,name:"山中 健一（やまなか けんいち）",email:"kenichi@example.org"};
+  await change(db,await snapshot(db),{actor:"A",action:"test",reason:"queue evidence"},s=>{
+    s.people.set("proof",addFixture("proof",savedProfile));
+  });
+  const request={service:"b",workbookService:"b",rows:[{...savedProfile,name:"Kenichi Yamanaka",
+    email:"ken2@example.org",reference:"https://www.example.ac.jp/people/proof"}]};
+  const fresh=await api(manager,"queue-preview",request);
+  assert.deepEqual(fresh.ready,[0]);
+  assert.equal(fresh.matched[0].email,savedProfile.email);
+  assert.equal((await snapshot(db)).people.get("proof").queueEvidence,undefined);
+  await api(manager,"queue-add",{...request,checks:["stale"]},409);
+  assert.deepEqual(await api(manager,"queue-add",{...request,checks:[fresh.matched[0].version]}),
+    {added:1,created:0,skipped:0});
+  const proof=(await snapshot(db)).people.get("proof");
+  assert.equal(proof.manual.email,savedProfile.email);
+  assert.equal(proof.queueEvidence.length,1);
+  assert.equal(proof.queueEvidence[0].verifiedMail,"");
+  assert.equal((await api(manager,"queue-preview",request)).skipped,1);
   assert.equal(local.all("SELECT id FROM messages").length,1);
   console.log("Queue: 300 XLSX entries imported and deduplicated, invalid files, conflicts and service mismatch rejected, no mail sent");
 } finally {

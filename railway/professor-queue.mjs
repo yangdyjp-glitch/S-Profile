@@ -2,6 +2,7 @@ import { schoolLabel, schoolTerms } from "../lib/profile/universities.mjs";
 import { testSubject } from "./sync-checks.mjs";
 import { randomUUID } from "node:crypto";
 import { keywordLimit } from "./professor-keywords.mjs";
+import { mailKeys,queueContact } from "./queue-evidence.mjs";
 import { compact } from "./professor-ai.mjs";
 import { queueMatches, restricted } from "./professor-queue-match.mjs";
 import { listed, formalList } from "./professor-publication.mjs";
@@ -65,11 +66,11 @@ export async function queueRequest({db, store, scan, page, formal=false, manager
     JOIN links l ON l.contact=c.id JOIN messages m ON m.id=l.msg AND m.service=c.service
     WHERE c.student=? AND c.service=? AND m.kind='sent' AND m.dir='out' AND m.partial=0 AND EXISTS(SELECT 1 FROM json_each(m.recipients) WHERE value=c.address)`,service.student,service.id)
     .filter(r=>!testSubject.test(r.subject)).map(r => compact(r.address)).filter(Boolean));
-  const contacted = p => sent.has(compact(p.email));
+  const contacted = (p,source) => sent.size>0 && mailKeys(p,source.people?.get(p.id),source.rules).some(k=>sent.has(k));
   if (reading) {
     const {state,ids} = current;
-    const profiles = new Map(sorted(state,store,scan.catalog).map(({profile:p}) => [p.id,p]));
-    const pending = ids.map(id => profiles.get(id)).filter(p=>p && !contacted(p));
+    const profiles = new Map(sorted(state,store,scan.catalog).map(({profile:p}) => [p.id,queueContact(p,state.rules)]));
+    const pending = ids.map(id => profiles.get(id)).filter(p=>p && !contacted(p,state));
     return {allowed:true, count:pending.length, ...(action==="queue" && {people:pending})};
   }
   if (scan.catalog) check(await scan.baseline(), "教授库正在准备，请稍后重试",409);
@@ -87,6 +88,8 @@ export async function queueRequest({db, store, scan, page, formal=false, manager
     if (input.choices !== undefined) check(!preview && Array.isArray(input.choices) &&
       input.choices.length === input.rows?.length && input.choices.every(x => x === null ||
         (typeof x?.id === "string" && typeof x.version === "string")), "核对结果无效，请重新选择文件");
+    if (input.checks !== undefined) check(!preview && workbook && Array.isArray(input.checks) &&
+      input.checks.length === input.rows?.length && input.checks.every(v=>v===null || typeof v==="string"), "匹配结果无效，请重新选择文件");
     const limit = workbook ? 300 : 50;
     check(Array.isArray(input.rows) && input.rows.length && input.rows.length<=limit, "每批可录入 1–"+limit+" 位教授");
   }
@@ -103,34 +106,42 @@ export async function queueRequest({db, store, scan, page, formal=false, manager
     const profiles = q ? list.map(x=>x.profile).filter(p =>
       [p.name,schoolTerms(p.schoolDisplay || p.school, p.email),p.faculty,p.major,p.keywords,p.email,p.field].some(x=>compact(x).includes(q))) :
       rank(list,service,saved.words,[]).candidates;
-    return {people:profiles.filter(p=>!ids.has(p.id) && !contacted(p) &&
+    return {people:profiles.filter(p=>!ids.has(p.id) && !contacted(p,state) &&
       !["停止联系","暂停联系"].includes(p.status)).slice(0,60)};
   }
   check(!scan.running, "教授库正在同步，请稍后再试",409);
   check(remove || preview || action === "queue-add", "请求无效");
-  const additions = [], ready = [], issues = [];
+  const additions = [], ready = [], issues = [], matched = [], evidence = [];
   let added=0, skipped=0;
   if (remove) {
     check(typeof input.id === "string" && ids.has(input.id), "该教授已不在名单中",409);
     ids.delete(input.id);
   } else {
-    const byId = new Map(list.map(({profile:p})=>[p.id,p]));
+    const byId = new Map(list.map(({profile:p})=>[p.id,queueContact(p,state.rules)]));
     const addresses = new Set([...ids].map(id=>compact(byId.get(id)?.email)).filter(Boolean));
     const pick = (p, line="") => {
       check(p && !restricted(p),line+"档案不存在或已限制联系",409);
-      if (ids.has(p.id) || contacted(p) || addresses.has(compact(p.email))) { skipped++; return; }
+      if (ids.has(p.id) || contacted(p,state) || addresses.has(compact(p.email))) { skipped++; return; }
       if (p.email) addresses.add(compact(p.email));
       ids.add(p.id);
       added++;
     };
     if (input.rows !== undefined) {
       const matcher = queueMatches(byId.values(), p => byId.has(p.id) &&
-        (!formal || manager || listed(state.people.get(p.id),p,state.rules)),state.rules);
-      const consider = (row, i) => {
-        const p = publicRecord(row, i);
+        (!formal || manager || listed(state.people.get(p.id),p,state.rules)),state.rules,state.people);
+      const records=input.rows.map((row,i)=>{
+        try{return publicRecord(row,i);}
+        catch(e){if(!preview||![409,422].includes(e.publicStatus))throw e;return e;}
+      });
+      await matcher.prepare(records.filter(p=>!(p instanceof Error)));
+      const consider = i => {
+        const p = records[i];
+        if(p instanceof Error)throw p;
         const line = "第 "+(i+1)+" 条";
         const match = matcher.find(p);
         const choice = input.choices?.[i];
+        const expected=input.checks?.[i];
+        if(expected)check((match.version||"new")===expected,line+"自动匹配结果已变化，请重新预览",409);
         if (choice) {
           // Recompute eligibility on the current snapshot, including the actor's access.
           const selected = match.candidates?.find(c => c.id === choice.id && c.version === choice.version);
@@ -139,28 +150,35 @@ export async function queueRequest({db, store, scan, page, formal=false, manager
           return;
         }
         if (match.reuse) {
+          if(contacted(p,state)){skipped++;return;}
+          const before=added;
           pick(match.reuse,line);
+          if(added>before){
+            if(preview)matched.push({index:i,version:match.version,basis:match.basis,
+              ...(compact(p.email)!==compact(match.reuse.email)&&{email:match.reuse.email})});
+            else if(match.record)evidence.push({id:match.reuse.id,record:match.record});
+          }
           return;
         }
         if (match.reason) {
           if (!preview) check(false,line+match.reason+"，请重新预览",409);
-          const candidates = match.candidates?.filter(c=>!contacted(c) && !addresses.has(compact(c.email)));
+          const candidates = match.candidates?.filter(c=>!contacted(byId.get(c.id),state) && !addresses.has(compact(c.email)));
           if (match.candidates?.length && !candidates.length) { skipped++; return; }
           const reason = candidates && !candidates.length ? match.reason+"，暂无可选档案，请联系管理员核对" : match.reason;
           issues.push({index:i,reason,...(candidates?.length ? {candidates} : {})});
           return;
         }
-        if (contacted(p)) { skipped++; return; }
+        if (contacted(p,state)) { skipped++; return; }
         const id = randomUUID();
         additions.push({id,manual:p});
         const profile = {...p,id};
         matcher.register(profile);
         pick(profile);
       };
-      for (const [i,row] of input.rows.entries()) {
+      for (const i of records.keys()) {
         const before = added;
         try {
-          consider(row,i);
+          consider(i);
           if (preview && added > before) ready.push(i);
         } catch (e) {
           if (!preview || ![409,422].includes(e.publicStatus)) throw e;
@@ -172,9 +190,14 @@ export async function queueRequest({db, store, scan, page, formal=false, manager
     }
     check(ids.size<=300,"该服务最多保存 300 位候选教授");
   }
-  if (preview) return {ready, issues, skipped};
+  if (preview) return {ready, issues, skipped, matched};
   if (remove || added) await change(db,state,{actor:actorId,action:remove?"移出待发教授":"加入待发教授",reason:service.id}, s=>{
     for (const p of additions) s.people.set(p.id,p);
+    for(const {id,record} of evidence){
+      const person=s.people.get(id);
+      const prior=(person.queueEvidence||[]).filter(e=>e.anchor===record.anchor&&e.key!==record.key);
+      s.people.set(id,{...person,queueEvidence:[...prior.slice(-11),{...record,at:Date.now()}]});
+    }
     s.choices.set(service.id,{...saved,ids:[...ids]});
   });
   return {added,created:additions.length,skipped};
