@@ -45,9 +45,9 @@ type IdentityResult={token?:string;done?:boolean;active:number;formal:number;arc
   held:unknown[];unresolved:unknown[]};
 type RosterResult=Omit<IdentityResult,"unresolved"|"bad"|"lists">&{filled:number;hints:unknown[]}
 type SharedResult=Omit<RosterResult,"filled"|"hints">&{withdrawn:number};
-function ContactReview({individual=false}:{individual?:boolean}){
- const action=individual?"reviewIndividualAddresses":"reviewFacultyContacts";
- const title=individual?"逐人邮箱复核":"名录更正";
+function ContactReview({individual=false,overlap=false}:{individual?:boolean;overlap?:boolean}){
+ const action=overlap?"reviewOccupiedIndividuals":individual?"reviewIndividualAddresses":"reviewFacultyContacts";
+ const title=overlap?"同人归并":individual?"逐人邮箱复核":"名录更正";
  const [list,write]=useState(""),[r,set]=useState<SharedResult>(),[busy,lock]=useState(false),[error,fail]=useState("");
  async function run(mode:"read"|"preview"|"commit"){
    if(busy||mode==="commit"&&!r?.token)return;
@@ -61,17 +61,17 @@ function ContactReview({individual=false}:{individual?:boolean}){
    {error&&<p role="alert">{error}</p>}
    {busy&&<p role="status">正在逐人核对姓名、地址与来源…</p>}
    {!r?.done&&<>
-     {individual&&<label>选择逐人复核文件<input type="file" accept=".json" disabled={busy} onChange={async e=>{
+     {individual&&<label>{overlap?"选择归并复核文件":"选择逐人复核文件"}<input type="file" accept=".json" disabled={busy} onChange={async e=>{
        const file=e.target.files?.[0];set(undefined);write("");fail("");
        if(!file)return;
        if(file.size>65536){fail("文件过大");return}
        lock(true);
        try{write(await file.text())}catch{fail("文件读取失败")}finally{lock(false)}
      }}/></label>}
-     <textarea aria-label={individual?"逐人复核清单":"校方名录复核清单"} rows={2} style={{width:"100%"}} disabled={busy} value={list} onChange={e=>{write(e.target.value);set(undefined)}}/>
+     <textarea aria-label={overlap?"归并复核清单":individual?"逐人复核清单":"校方名录复核清单"} rows={2} style={{width:"100%"}} disabled={busy} value={list} onChange={e=>{write(e.target.value);set(undefined)}}/>
      <button className="btn" disabled={busy||!list.trim()} onClick={()=>run("preview")}>预览{title}</button></>}
    {r&&<><h3>{r.done?"已回读"+title:title+"预览"}</h3>
-    <p>档案 {r.active} · 正式 {r.formal} · 同邮箱 {r.remaining} 组 / {r.remaining+r.extra} 份 · 缺邮箱 {r.invalid}</p>
+    <p>档案 {r.active} · 有任教复核记录 {r.formal} · 同邮箱 {r.remaining} 组 / {r.remaining+r.extra} 份 · 缺邮箱 {r.invalid}</p>
     <p>未处理项 {JSON.stringify(r.held)}</p>
     <details open={!r.done}><summary>{title}清单 {r.events.length}</summary>
      {r.events.map((e,i)=><p key={i}>{e.n} {e.kind} {e.school} {e.name} {e.alias} {e.old||"空缺"} → {e.next} {individual&&e.url&&<a href={e.url} target="_blank" rel="noreferrer">查看署名依据</a>}</p>)}</details>
@@ -293,7 +293,7 @@ export default function PairReview(){
     actions={<button className="btn" disabled={saving} onClick={()=>go("professors")}>返回教授库</button>}/>
    {error&&<p role="alert">{error} <button className="btn" onClick={()=>load(t=>t+1)}>重新加载</button></p>}
    {!data&&!error&&<p role="status">正在读取核对进度…</p>}
-   {data&&<><ContactReview individual/><ContactReview/><SharedReview/><RosterReview/><Identities/><Variants/><Mailboxes/><Resolution/><div className="panel pr-review">
+   {data&&<><ContactReview individual overlap/><ContactReview individual/><ContactReview/><SharedReview/><RosterReview/><Identities/><Variants/><Mailboxes/><Resolution/><div className="panel pr-review">
     <div className="pr-line"><span>2026 年 12 月 31 日快照 · 选择后自动保存到当前账号，不会合并档案。</span>
      <span aria-live="polite">{saving?"正在保存…":last!==undefined?"第 "+(last+1)+" 组已保存":""}</span></div>
     <progress value={n-left} max={n} aria-label="核对进度"/>

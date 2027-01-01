@@ -26,7 +26,7 @@ export function verification(p,person){
   }else if(p.emailType==="office"||p.emailType==="lab")p.emailState=p.emailType;
   else if(p.emailType==="personal"&&(contact==="verified"||corrected)){
     p.emailState="verified";
-    p.emailBasis=corrected&&directory.batch==="faculty-individual-20270101-v1"
+    p.emailBasis=corrected&&directory.batch?.startsWith("faculty-individual-")
       ?"已核对公开署名与邮箱，未验证投递或招生用途":"校方资料与个人邮箱一致，未验证投递";
     p.emailProof=corrected?directory.url:check.contactUrl;
   }else if(p.emailType==="personal"&&p.emailBasis?.includes("已核对公开署名及校方联系资料"))p.emailState="verified";

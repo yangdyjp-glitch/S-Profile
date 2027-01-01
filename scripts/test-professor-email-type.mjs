@@ -7,6 +7,7 @@ import {snapshot,change,directory,rollback} from "../railway/professor-store.mjs
 import {mailbox,annotate,keyOf,rulesFor} from "../railway/professor-email-type.mjs";
 import {initMailboxTypes,reviewedType} from "../railway/professor-email-registry.mjs";
 import {catalogPages} from "../railway/professor-pages.mjs";
+import {planOverlaps} from "../railway/professor-individual-overlap.mjs";
 import {planContacts,planIndividuals,contactRequest} from "../railway/professor-contact-review.mjs";
 import {identify} from "../railway/professor-records.mjs";
 import {queueMatches} from "../railway/professor-queue-match.mjs";
@@ -67,6 +68,18 @@ try{
    assert.equal(planIndividuals(state,store,[invalid]).report.events.length,0);
  }
  await assert.rejects(contactRequest(db,store,{role:"admin",id:"qa"},{action:"reviewIndividualAddresses",list:JSON.stringify(review)},false),/清单不符/);
+ const dup={...state,people:new Map(state.people),sources:new Map(state.sources)};
+ dup.people.set("xx",{id:"xx"});
+ const addTarget=n=>dup.sources.set("xx",{...dup.sources.get("b"),id:"xx",professor:"xx",name:n,email:review[0][4]});
+ const overlaps=s=>planOverlaps(s,store,review,{held:[[27,p.name,"新邮箱已有归属"]]});
+ addTarget("甲甲");
+ assert.equal(overlaps(dup).report.events.length,0);
+ addTarget(p.name.replace(/\s/g,""));
+ assert.equal(overlaps({...dup,choices:new Map([["s",{ids:["b"]}]])}).report.events.length,0);
+ const joined=overlaps(dup);
+ assert.equal(joined.report.events.length,1);assert.equal(joined.work.people.get("b").merged,"xx");
+ assert.equal(joined.work.sources.get("b").professor,"xx");assert.equal(dup.sources.get("b").professor,"b");
+ assert.equal(joined.work.people.get("xx").edits.email,review[0][4]);
  const {work,report}=planContacts(state,store,previous,items);
  assert.equal(report.events.length,3);assert.equal(report.remaining,0);
  await change(db,state,{actor:"qa",action:"refresh",reason:"test",batch:"refresh"},s=>Object.assign(s,work));
