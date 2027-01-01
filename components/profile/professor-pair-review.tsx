@@ -2,6 +2,7 @@
 import {useEffect,useState} from "react";
 import {ArrowUpRight,Check,ChevronLeft,ChevronRight} from "lucide-react";
 import {getDirectory,postDirectory} from "./professor-recommend";
+import FormalDedup from "./formal-dedup";
 import {useSite} from "./ui";
 import {PageHead} from "./workbench";
 import "./professor-pair-review.css";
@@ -293,7 +294,7 @@ export default function PairReview(){
     actions={<button className="btn" disabled={saving} onClick={()=>go("professors")}>返回教授库</button>}/>
    {error&&<p role="alert">{error} <button className="btn" onClick={()=>load(t=>t+1)}>重新加载</button></p>}
    {!data&&!error&&<p role="status">正在读取核对进度…</p>}
-   {data&&<><ContactReview individual overlap/><ContactReview individual/><ContactReview/><SharedReview/><RosterReview/><Identities/><Variants/><Mailboxes/><Resolution/><div className="panel pr-review">
+   {data&&<><FormalDedup/><ContactReview individual overlap/><ContactReview individual/><ContactReview/><SharedReview/><RosterReview/><Identities/><Variants/><Mailboxes/><Resolution/><div className="panel pr-review">
     <div className="pr-line"><span>2026 年 12 月 31 日快照 · 选择后自动保存到当前账号，不会合并档案。</span>
      <span aria-live="polite">{saving?"正在保存…":last!==undefined?"第 "+(last+1)+" 组已保存":""}</span></div>
     <progress value={n-left} max={n} aria-label="核对进度"/>
