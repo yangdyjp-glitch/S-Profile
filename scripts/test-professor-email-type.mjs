@@ -7,7 +7,7 @@ import {snapshot,change,directory,rollback} from "../railway/professor-store.mjs
 import {mailbox,annotate,keyOf,rulesFor} from "../railway/professor-email-type.mjs";
 import {initMailboxTypes,reviewedType} from "../railway/professor-email-registry.mjs";
 import {catalogPages} from "../railway/professor-pages.mjs";
-import {planContacts,contactRequest} from "../railway/professor-contact-review.mjs";
+import {planContacts,planIndividuals,contactRequest} from "../railway/professor-contact-review.mjs";
 import {identify} from "../railway/professor-records.mjs";
 import {queueMatches} from "../railway/professor-queue-match.mjs";
 import {matcher} from "../railway/direct-store.mjs";
@@ -55,6 +55,18 @@ try{
  const items=[[event.name,addr("new1")],[p.name,addr("new2")],["丙田太郎",addr("new3")]];
  const protectedState={...state,choices:new Map([["s",{ids:["c"]}]])};
  assert.equal(planContacts(protectedState,store,previous,items).report.held.length,1);
+ const review=[[27,p.school,p.name,old,addr("new2"),"https://example.org/evidence"],
+   [27,p.school,"丙田太郎",old,addr("new3"),"https://example.org/other"]];
+ const subset=planIndividuals(protectedState,store,review);
+ assert.equal(subset.report.events.length,1);assert.equal(subset.report.held.length,1);
+ assert.equal(subset.work.people.get("b").edits.status,"待核实");
+ assert.equal(subset.work.people.get("b").facultyContact.url,review[0][5]);
+ assert.equal(state.people.get("b").edits,undefined);
+ for(const [index,bad] of [[2,"另一个人"],[3,addr("other")],[4,next],[4,addr("office")],[1,"其他大学"]]){
+   const invalid=review[0].slice();invalid[index]=bad;
+   assert.equal(planIndividuals(state,store,[invalid]).report.events.length,0);
+ }
+ await assert.rejects(contactRequest(db,store,{role:"admin",id:"qa"},{action:"reviewIndividualAddresses",list:JSON.stringify(review)},false),/清单不符/);
  const {work,report}=planContacts(state,store,previous,items);
  assert.equal(report.events.length,3);assert.equal(report.remaining,0);
  await change(db,state,{actor:"qa",action:"refresh",reason:"test",batch:"refresh"},s=>Object.assign(s,work));

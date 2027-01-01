@@ -45,7 +45,7 @@ function MailboxLabel({p,explain=false}:{p:Professor;explain?:boolean}){
   return <span className={"pf-mail-kind pf-kind-"+(p.emailState||p.emailType)} title={p.emailBasis}>
     {p.emailState?mailLabels[p.emailState]:types[p.emailType]+(inferred?"（推定）":"")}
     {explain&&p.emailBasis&&p.emailState!=="missing"?" · "+p.emailBasis:""}
-    {explain&&p.emailProof&&<a href={p.emailProof} target="_blank" rel="noreferrer"> 校方来源 ↗</a>}
+    {explain&&p.emailProof&&<a href={p.emailProof} target="_blank" rel="noreferrer"> 核实来源 ↗</a>}
   </span>;
 }
 const status = ["可联系", "待核实", "暂停联系", "停止联系"];
