@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { keywordLimit } from "./professor-keywords.mjs";
 import { compact } from "./professor-ai.mjs";
 import { queueMatches, restricted } from "./professor-queue-match.mjs";
-import { official, formalList } from "./professor-publication.mjs";
+import { listed, formalList } from "./professor-publication.mjs";
 import { change, snapshot, requireValue as check } from "./professor-store.mjs";
 import { emailOf, rank, shared, web } from "./professor-records.mjs";
 import { readProfiles, sortCatalog } from "./professor-pages.mjs";
@@ -125,7 +125,7 @@ export async function queueRequest({db, store, scan, page, formal=false, manager
     };
     if (input.rows !== undefined) {
       const matcher = queueMatches(byId.values(), p => byId.has(p.id) &&
-        (!formal || manager || official(state.people.get(p.id))),state.rules);
+        (!formal || manager || listed(state.people.get(p.id),p,state.rules)),state.rules);
       const consider = (row, i) => {
         const p = publicRecord(row, i);
         const line = "第 "+(i+1)+" 条";

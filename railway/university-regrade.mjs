@@ -5,7 +5,7 @@ import {university} from "../lib/profile/universities.mjs";
 import {schoolKey} from "./professor-names.mjs";
 import {directory,snapshot,change} from "./professor-store.mjs";
 import {sortCatalog} from "./professor-pages.mjs";
-import {official} from "./professor-publication.mjs";
+import {official,listed} from "./professor-publication.mjs";
 import {binding} from "./faculty-identity.mjs";
 import {keyOf} from "./professor-email-type.mjs";
 import {nameOf} from "./university-pending-scan.mjs";
@@ -38,6 +38,7 @@ export function decide(r,p,unique,mailUnique){
       (mapped?related(domain):teaching||h.schoolShown===true);
   }
   const hits=(r.evidence||[]).filter(h=>trusted(h));
+  const homepage=hits.find(h=>h.kind==="profile"&&!h.ambiguous)?.url;
   const proof=hits.find(h=>h.currentUnit&&h.role&&!h.ambiguous);
   const staff=hits.find(h=>h.role&&!h.ambiguous);
   const same=unique&&validName(nameOf(r.name))&&!!d;
@@ -50,7 +51,7 @@ export function decide(r,p,unique,mailUnique){
   const contact=conflict?"conflict":consistent&&same&&mailUnique&&contactUrl&&
     p.emailType==="personal"?"verified":undefined;
   const result=(state,basis,h)=>({state,basis,url:h?.url,kind:h?.kind,page:h?.page,
-    at:h?.at,cached:h?.cached||undefined,binding:binding(p),
+    homepage,at:h?.at,cached:h?.cached||undefined,binding:binding(p),
     ...(contact?{contact,address,contactUrl:contact==="verified"?contactUrl:undefined}:{})});
   if(!unique)return result("conflict","同校同名，需区分档案");
   if(!same)return result("pending","姓名或学校信息不完整");
@@ -114,8 +115,8 @@ export async function commitChecks(db,state,rows,tag,info,closed){
   const previous=await receipt();
   if(previous){info("identity-saved",JSON.parse(previous.data).stats);return}
   const now=Date.now(),{updates,stats}=planChecks(state,rows,now,tag);
-  const totals=s=>[...s.people.values()].filter(x=>!x.merged).reduce((a,p)=>{
-    a[official(p)?"formal":"pending"]++;return a;
+  const totals=s=>directory(s,store).reduce((a,{profile:p})=>{
+    a[listed(s.people.get(p.id),p,s.rules)?"formal":"pending"]++;return a;
   },{formal:0,pending:0});
   Object.assign(stats,{tag,before:totals(state),modified:updates.size});
   info("identity-check",stats);
@@ -124,21 +125,22 @@ export async function commitChecks(db,state,rows,tag,info,closed){
   const marker=db.prepare("INSERT INTO professor_runs(id,started,data) VALUES(?,?,?)").bind(tag,now,data);
   assert(!closed(),"shutdown");
   await change(db,state,{actor:"system",batch:tag,action:"任教身份和邮箱独立复核",
-    reason:"复用校方资料，新增正式档案 "+(stats.identity.confirmed||0)+" 份，保留原始联系方式及人工修改",extra:[marker]},
+    reason:"复用校方资料，确认任教身份 "+(stats.identity.confirmed||0)+" 份，保留原始联系方式及人工修改",extra:[marker]},
     s=>{for(const [id,p] of updates)s.people.set(id,p)});
   const saved=sortCatalog(await snapshot(db));
   assert((await receipt())?.data===data,"receipt");
   const view=new Map(directory(saved,store).map(x=>[x.profile.id,x.profile]));
   const email={};
+  let added=0;
   for(const [id,p] of updates){
     const stored=saved.people.get(id),profile=view.get(id);
     assert(JSON.stringify(stored)===JSON.stringify(p)&&profile&&
       profile.identityState===p.identityCheck.state&&official(stored)===(profile.identityState==="confirmed"),"readback");
-    if(profile.identityState==="confirmed")add(email,profile.emailState);
+    if(listed(stored,profile,saved.rules)){added++;add(email,profile.emailState)}
   }
-  const after=totals(saved),added=stats.identity.confirmed||0;
+  const after=totals(saved);
   assert(after.formal===stats.before.formal+added&&after.pending===stats.before.pending-added,"totals");
-  info("identity-finish",{...stats,after,publishedMail:email,readback:updates.size});
+  info("identity-finish",{...stats,after,added,publishedMail:email,readback:updates.size});
 }
 
 export async function regrade({db,env,info,closed}){

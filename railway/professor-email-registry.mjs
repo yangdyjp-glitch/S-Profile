@@ -96,6 +96,9 @@ export async function initMailboxTypes(db){
   }
   setRules(db,rules);
   state.rules=rules;
-  for(const {profile:p} of directory(state,store))counts[p.emailType]=(counts[p.emailType]||0)+1;
+  const current=directory(state,store);
+  for(const {profile:p} of current)counts[p.emailType]=(counts[p.emailType]||0)+1;
   console.info("faculty-email-types ready",JSON.stringify({reviewed,active:rows.length,counts}));
+  const {channelAudit}=await import("./faculty-channel-audit.mjs");
+  console.info("faculty-channel coverage",JSON.stringify(await channelAudit(state,current,process.env.RAILWAY_VOLUME_MOUNT_PATH)));
 }

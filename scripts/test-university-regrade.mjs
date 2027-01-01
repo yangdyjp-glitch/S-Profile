@@ -45,9 +45,14 @@ try{
   assert.equal((await snapshot(db)).seq,saved.seq);
   const all=directory(saved,store).map(x=>x.profile);
   assert(all.every(p=>p.status==="停止联系"));
-  for(const emailState of ["verified","office","missing","conflict"]){
-    assert.equal((await page({page:0,identityState:"confirmed",emailState})).count,1);
+  assert.equal((await page({page:0,identityState:"confirmed",emailState:"verified"})).count,1);
+  for(const emailState of ["office","missing","conflict"]){
+    assert.equal((await page({page:0,identityState:"confirmed",emailState})).count,0);
+    const held=await waiting({page:0,identityState:"confirmed",emailState});
+    assert.equal(held.count,1);
+    assert.equal(held.people[0].personalRoute,"missing");
   }
+  assert.equal((await waiting({page:0,personalRoute:"missing"})).count,3);
   assert.equal((await waiting({page:0,identityState:"basic"})).count,1);
   assert.equal((await waiting({page:0,identityState:"conflict"})).count,2);
   saved.people.get("3").edits.email="new@u-tokyo.ac.jp";

@@ -90,7 +90,7 @@ export function legacyPage(people, input) {
   const start = pageStart(input);
   const q = compact(university(input.q)?.label || input.q);
   const matches = people.filter(p=>(!input.school || schoolLabel(p.schoolDisplay || p.school,p.email)===schoolLabel(input.school)) &&
-    (!input.status || p.status===input.status) && (!input.emailType || p.emailType===input.emailType) && (!input.identityState || p.identityState===input.identityState) && (!input.emailState || p.emailState===input.emailState) && (!q || searchable(p).includes(q)));
+    (!input.status || p.status===input.status) && (!input.emailType || p.emailType===input.emailType) && (!input.personalRoute || p.personalRoute===input.personalRoute) && (!input.identityState || p.identityState===input.identityState) && (!input.emailState || p.emailState===input.emailState) && (!q || searchable(p).includes(q)));
   return {total:people.length,count:matches.length,people:matches.slice(start,start+pageSize)};
 }
 const today = () => new Date().toISOString().slice(0,10);
@@ -140,7 +140,7 @@ export function catalogPages(db, store, formal=false) {
       for (const s of state.sources.values()) if (!s.historical) live.add(s.professor);
       for (const id of chunk) keys.delete(id);
       for (const {profile:p} of formalList(state,store,formal)) {
-        keys.set(p.id,{school:schoolLabel(p.schoolDisplay || p.school,p.email),original:p.school,proof:p.schoolProof,emailType:p.emailType,emailState:p.emailState,identityState:p.identityState,status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
+        keys.set(p.id,{school:schoolLabel(p.schoolDisplay || p.school,p.email),original:p.school,proof:p.schoolProof,emailType:p.emailType,emailState:p.emailState,personalRoute:p.personalRoute,identityState:p.identityState,status:p.status,text:searchable(p),profile:live.has(p.id)?null:p});
       }
       await yieldTurn();
     }
@@ -170,7 +170,7 @@ export function catalogPages(db, store, formal=false) {
     const q = compact(university(input.q)?.label || input.q), school = schoolLabel(input.school), status = input.status || "";
     const start = pageStart(input);
     let ids, total, count;
-    if (!formal && !q && !school && !status && !input.emailType && !input.identityState && !input.emailState) {
+    if (!formal && !q && !school && !status && !input.emailType && !input.identityState && !input.emailState && !input.personalRoute) {
       // The first page must be available even before the index is warm.
       const active = ` FROM professor_people WHERE data NOT LIKE '%"merged":%'`;
       const [size, rows] = await db.batch([
@@ -189,6 +189,7 @@ export function catalogPages(db, store, formal=false) {
         if(input.emailType&&input.emailType!==p.emailType)continue;
         if(input.emailState&&input.emailState!==p.emailState)continue;
         if(input.identityState&&input.identityState!==p.identityState)continue;
+        if(input.personalRoute&&input.personalRoute!==p.personalRoute)continue;
         if ((school && school!==p.school) || (status && status!==p.status) || (q && !p.text.includes(q))) continue;
         if (count>=start && ids.length<pageSize) ids.push(id);
         count++;

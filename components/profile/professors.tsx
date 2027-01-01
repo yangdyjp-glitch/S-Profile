@@ -153,6 +153,8 @@ export function Profile({ p, list, reload }: { p: Professor; list: List; reload:
         </h3>
         <Badge text={current.status} />
         <IdentityLabel p={current} explain />
+        {current.personalRoute==="missing"&&<small>待补个人邮箱或个人主页</small>}
+        {current.personalHomepage&&<a href={current.personalHomepage} target="_blank" rel="noreferrer">个人主页 ↗</a>}
         <MailboxLabel p={current} explain />
         {current.schoolProof && <small>{current.schoolProof === "pending" ? "原表缺少有效校名，待核实" :
           current.schoolProof === "universitySite" ? "校名依据校方网页与邮箱域名补显" : "校名依据原始资料与邮箱域名补显"}</small>}
@@ -356,7 +358,7 @@ export default function Professors() {
     const controller = new AbortController();
     let live=true;
     const read = async () => {
-      const args = {pool, page:String(page), q:term, school, status:stage,emailState,identityState};
+      const args = {pool, page:String(page), q:term, school, status:stage,emailState,identityState:identityState==="needsContact"?"":identityState,personalRoute:identityState==="needsContact"?"missing":""};
       try {
         return await getDirectory<List>("list",args,AbortSignal.any([controller.signal,AbortSignal.timeout(6000)]));
       } catch (e) {
@@ -470,7 +472,8 @@ export default function Professors() {
                 </select>
                 <select aria-label="任教身份" value={identityState} onChange={e=>{setIdentityState(e.target.value);turn(0)}}>
                   <option value="">全部任教身份</option>
-                  {Object.entries(identityLabels).filter(([k])=>pending?["basic","pending","conflict"].includes(k):["confirmed","legacy","pending"].includes(k)).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+                  {pending&&<option value="needsContact">待补个人邮箱或个人主页</option>}
+                  {Object.entries(identityLabels).filter(([k])=>pending||["confirmed","legacy"].includes(k)).map(([key,label])=><option key={key} value={key}>{label}</option>)}
                 </select>
                 <select aria-label="邮箱核实状态" value={emailState} onChange={e=>{setEmailState(e.target.value);turn(0)}}>
                   <option value="">全部邮箱状态</option>
@@ -521,7 +524,7 @@ export default function Professors() {
                 </div>
               )}
               <div className="pf-bar">
-                <small>共 {count} 位 · 任教身份和邮箱分别核实。联系前请确认地址用途及联系限制。</small>
+                <small>共 {count} 位 · 正式库须有个人邮箱或个人主页。待核实的邮箱请先确认归属。</small>
                 {count > 40 && (
                   <>
                     <button className="btn" disabled={waiting || !page} onClick={() => turn(page - 1)}>
@@ -578,6 +581,7 @@ export function ProfessorTable({people, openProfile, action}: {people: Professor
               {p.name && (p as Professor & {needsNameReview?:boolean}).needsNameReview && <small>姓与名待核对</small>}
               <small>{p.title}</small>
               <IdentityLabel p={p} />
+              {p.personalRoute==="missing"&&<small>待补个人邮箱或个人主页</small>}
               {p.mailSource && <small>联系 {p.contacts} 人 · 发 {p.sentCount||0} / 回 {p.replyCount||0}</small>}
               {p.reviewDate && <small>资料复核 {p.reviewDate}</small>}
             </td>
@@ -589,7 +593,8 @@ export function ProfessorTable({people, openProfile, action}: {people: Professor
             <td>{p.keywords}</td>
             <td>{p.email||"未填写"}<small><MailboxLabel p={p}/></small></td>
             <td onClick={(e) => e.stopPropagation()}>
-              {p.reference && (
+              {p.personalHomepage&&<div><a target="_blank" rel="noreferrer" href={p.personalHomepage}>个人主页 ↗</a></div>}
+              {p.reference && p.reference!==p.personalHomepage && (
                 <a target="_blank" rel="noreferrer" href={p.reference}>
                   教授介绍 ↗
                 </a>

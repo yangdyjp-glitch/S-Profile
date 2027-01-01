@@ -74,7 +74,7 @@ try {
   assert.equal(p.status,"待核实");
   await publishFixtures();
   assert.equal(p.identityState,"pending");
-  assert.deepEqual((await api(manager,"detail",{id:p.id})).profile,{...p,identityState:"legacy",extra:[]});
+  assert.deepEqual((await api(manager,"detail",{id:p.id})).profile,{...p,identityState:"legacy",personalRoute:"email",extra:[]});
   assert.equal((await api(manager,"queue-find",{q:"山田",service:"b"})).people[0].id,p.id);
   assert.equal((await api(manager,"queue-count",{service:"b"})).count,0);
   assert.deepEqual(await api(other,"queue-add",{rows:[row],service:"b"}),{added:1,created:0,skipped:0});
@@ -262,7 +262,8 @@ try {
   const imported={...original,name:"泽田 广志 教授",school:"东京大学"};
   const ambiguous={...original,name:"佐藤 剛",email:"sato@example.org"};
   const off={...original,name:"田中 宏",email:"tanaka@example.org"};
-  const addFixture = (id,manual,edits={})=>({id,manual,edits,academicReview:{url:row.lab,values:{}}});
+  // Shared addresses cannot qualify a professor for listing on their own.
+  const addFixture = (id,manual,edits={})=>({id,manual:{...manual,reference:"https://www.example.ac.jp/people/"+id},edits,academicReview:{url:row.lab,values:{}}});
   await change(db,await snapshot(db),{actor:"A",action:"test",reason:"overlaps"},s=>{
     for(const person of [
       addFixture("match",original),addFixture("another",{...original,name:"青木 一郎"}),
