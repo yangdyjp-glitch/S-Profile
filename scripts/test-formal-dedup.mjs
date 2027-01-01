@@ -55,11 +55,19 @@ try{
  await change(db,await snapshot(db),{actor:"qa",action:"conflict",reason:"test"},s=>{
    s.people.set("j",{id:"j",identityCheck:{state:"conflict",basis:"同校同名，需区分档案",binding:binding(who)}});
  });
- const updated=await snapshot(db);
+
  const proposal={...opt,name:"",mail:"extra@example.ac.jp"};
  await assert.rejects(call({decisions:[{...proposal,proof:"https://other.invalid/staff/mori"}]}),/占用/);
  const vetted=await call({decisions:[proposal]});
  assert.equal(vetted.events.length,2);
+ await change(db,await snapshot(db),{actor:"qa",action:"duplicate",reason:"test"},s=>{
+   s.sources.set("j",{...s.sources.get("j"),ambiguous:true,lab:"https://group.example.ac.jp/lab/"});
+ });
+ const updated=await snapshot(db);
+ await assert.rejects(call({decisions:[proposal]}),/名录佐证/);
+ await assert.rejects(call({decisions:[{...proposal,labProof:"https://group.example.ac.jp/different/members"}]}),/名录佐证/);
+ const accepted=await call({decisions:[{...proposal,labProof:"https://group.example.ac.jp/lab/members"}]});
+ assert.equal(accepted.events.length,2);
  const decisions=[{key:c.fingerprint,side:"A"}];
  const preview=await call({decisions});
  assert.equal(preview.after.formal,6);

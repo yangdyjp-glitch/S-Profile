@@ -176,7 +176,7 @@ export function planFormal(state,store,audit,decisions){
   const reserved=new Set(),held=[];
   const picked=new Set([...state.choices.values()].flatMap(c=>c.ids));
   const published=new Set(audit.entries.map(e=>e.p.id));
-  for(const {key,side,proof,mail="",name=""} of decisions){
+  for(const {key,side,proof,mail="",name="",labProof=""} of decisions){
     const item=audit.candidates.find(c=>c.fingerprint===key);
     guard(item&&!item.reason&&["A","B"].includes(side),"候选已变化或无法合并，请重新检查");
     const [a,b]=side==="A"?[item.a,item.b]:[item.b,item.a];
@@ -219,12 +219,19 @@ export function planFormal(state,store,audit,decisions){
             compact(p.faculty)===compact(other.p.faculty)&&p.title&&p.title===other.p.title&&
             matchesCampus(proof)&&a.pages.length&&overlap(a.pages,b.pages)&&
             a.urls.some(matchesCampus)&&b.urls.some(matchesCampus)&&proof!==a.p.personalHomepage;
+          // Historical imports flag same-name rows with different addresses as ambiguous.
+          // Resolve that flag only for a single matching source and a separately reviewed
+          // membership page under the lab URL already present on the pending profile.
+          const lab=canonical(other.p.lab),member=canonical(labProof);
+          const reviewedLab=duplicateOnly&&lab&&labProof.startsWith("https://")&&
+            member===lab+"/members"&&labProof!==proof&&other.row.sources.length===1&&
+            other.row.sources.every(s=>personKey(s.name)===personKey(p.name)&&institution(s)===a.school);
           if(owners.length!==1||published.has(id)||redirect.has(id)||other.reasons.length||
             other.school!==a.school||!other.personal||(other.p.identityState==="conflict"&&!duplicateOnly)||other.mail!==mail||
             !personKey(p.name)||personKey(p.name)!==personKey(other.p.name)||name||
-            other.row.sources.some(s=>s.invalidEmail||s.ambiguous||address(s.email)!==mail)||
+            other.row.sources.some(s=>s.invalidEmail||(s.ambiguous&&!reviewedLab)||address(s.email)!==mail)||
             (a.ids.length&&other.ids.length&&!overlap(a.ids,other.ids))){
-            held.push(a.name+" 更正邮箱已占用，需另核 "+owners.map(r=>r.profile.school+" "+r.profile.name).join("、")+" "+other.reasons.join("、"));
+            held.push(a.name+" 更正邮箱已占用，需另核 "+owners.map(r=>r.profile.school+" "+r.profile.name).join("、")+" "+[...other.reasons,other.school!==a.school&&"学校差异",!other.personal&&"非个人邮箱",!duplicateOnly&&other.p.identityState==="conflict"&&"身份依据不足",other.row.sources.some(s=>s.ambiguous)&&!reviewedLab&&"缺少名录佐证",other.row.sources.some(s=>s.invalidEmail||address(s.email)!==mail)&&"来源地址差异"].filter(Boolean).join("、"));
             continue;
           }
           if(duplicateOnly){
@@ -232,10 +239,10 @@ export function planFormal(state,store,audit,decisions){
             if(!edits.lab&&other.p.lab)edits.lab=other.p.lab;
             if(!edits.labName&&other.p.labName)edits.labName=other.p.labName;
           }
-          previous.push({from:id,alias:other.name,old:mail,proof,basis:["同校同名待核实档案","公开邮箱"]});
+          previous.push({from:id,alias:other.name,old:mail,proof,labProof:reviewedLab?labProof:"",basis:["同校同名待核实档案","公开邮箱"]});
           work.people.set(id,{...old,merged:keep,addressArchive:true,formalArchive:kind});
           redirect.set(id,keep);
-          events.push({keep,from:id,key,side,name:a.name,alias:other.name,school:p.school,mail,priorMail:a.mail,other:mail,proof,pending:true});
+          events.push({keep,from:id,key,side,name:a.name,alias:other.name,school:p.school,mail,priorMail:a.mail,other:mail,proof,labProof:reviewedLab?labProof:"",pending:true});
         }
         reserved.add(mail);
         edits.email=mail;edits.status="待核实";

@@ -24,10 +24,10 @@ export default function FormalDedup(){
    if(mode==="scan"){set(await getDirectory<Audit>(action));input("");result(undefined);search("");return}
    if(mode==="receipt"||mode==="initial"){result(await getDirectory<Result>(action,{receipt:mode==="initial"?"1":"2"}));return}
    const decisions=lines.trim().split(/\n/).map(line=>{
-     const m=/^(#[a-f0-9]{16}|\d+)\s*([AB])(?:\s+(https:\/\/\S+))?(?:\s+mail=(\S+))?(?:\s+name=(.+))?$/i.exec(line.trim());
+     const m=/^(#[a-f0-9]{16}|\d+)\s*([AB])(?:\s+(https:\/\/\S+))?(?:\s+mail=(\S+))?(?:\s+lab=(https:\/\/\S+))?(?:\s+name=(.+))?$/i.exec(line.trim());
      const pair=m&&(m[1].startsWith("#")?audit?.pairs.find(x=>x.key===m[1].slice(1)):audit?.pairs[Number(m[1])-1]);
      if(!m||!pair)throw Error("每行输入编号及保留侧，如 12A，必要时附来源链接");
-     return {key:pair.key,side:m[2].toUpperCase(),proof:m[3]||"",mail:m[4]||"",name:m[5]||""};
+     return {key:pair.key,side:m[2].toUpperCase(),proof:m[3]||"",mail:m[4]||"",labProof:m[5]||"",name:m[6]||""};
    });
    const r=await postDirectory(action,{decisions,commit:mode==="commit"?res?.token:undefined}) as Result;
    result(r);
@@ -60,7 +60,7 @@ export default function FormalDedup(){
      <Profile side="A" p={pair.a}/><Profile side="B" p={pair.b}/>
     </article>)}</details>
    {!res?.done&&<>
-   <p>只填写已确认的同一人。每行如 12A 表示保留第 12 对的 A 档，空格后可附公开核实链接。也可用 #加明细中的 key 代替编号。需要同时纠正主档时在链接后按顺序附 mail=邮箱 或 name=姓名。归档后保留原始来源，受保护的记录不得归档。</p>
+   <p>只填写已确认的同一人。每行如 12A 表示保留第 12 对的 A 档，空格后可附公开核实链接。也可用 #加明细中的 key 代替编号。需要同时纠正主档时在链接后按顺序附 mail=邮箱、lab=研究室成员页 或 name=姓名。归档后保留原始来源，受保护的记录不得归档。</p>
    <textarea rows={3} aria-label="正式库归并清单" style={{width:"100%"}} disabled={busy} value={lines} onChange={e=>{input(e.target.value);result(undefined)}}/>
    <button className="btn" disabled={busy||!lines.trim()} onClick={()=>run("preview")}>预览正式库归并</button></>}
   </>}
