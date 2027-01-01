@@ -88,18 +88,69 @@ export function extract(job,page){
   scan(site,proof,{labs:[]},(url,n,id,kind)=>{
     if(id===p.id&&kind!=="map"&&publicURL(url,d))links.push(url);
   },(_,h)=>{
-    if(!known&&!h.schoolShown)return;
+    if(!known&&!h.schoolShown){if(h.address||h.contactOnly)proof.mailFlags.school=true;return}
+    if(h.contactOnly){
+      if(known&&h.exactMail&&h.currentUnit&&h.personal&&!job.ambiguous&&
+         (h.kind==="directory"||profileLink(h.url,true)))hits.push(h);
+      else proof.mailFlags.role=true;
+      return;
+    }
     const reviewed=p.confirmed&&known&&p.faculty&&h.kind==="profile"&&h.url===p.verifiedProfile&&h.noOtherUnit;
-    if(!h.role||h.ambiguous||!(h.currentUnit||(!p.faculty&&h.faculty)||reviewed))return;
-    if(h.kind==="profile"&&!profileLink(h.url,true))return;
+    if(!h.role||h.ambiguous||!(h.currentUnit||(!p.faculty&&h.faculty)||reviewed)){
+      if(h.address)proof.mailFlags.unit=true;
+      return;
+    }
+    if(h.kind==="profile"&&!profileLink(h.url,true)){if(h.address)proof.mailFlags.pageType=true;return}
     hits.push(h);
   });
-  return {hits,links,mailOnPage:!!proof.mailOnPage,mailInBlock:!!proof.mailInBlock};
+  return {hits,links,mailOnPage:!!proof.mailOnPage,mailInBlock:!!proof.mailInBlock,mailFlags:proof.mailFlags};
+}
+
+// One outcome per person, even when several pages or blocks contain addresses.
+// A name in page text is a diagnostic only and never a basis for assignment.
+export function mailOutcome(r){
+  if(!r.mailOnPage)return "noPageMail";
+  if(r.hits.some(h=>h.personal&&(h.address||h.exactMail)))return "matched";
+  const f=r.mailFlags||{};
+  if(!r.mailInBlock)return f.nameSeen?"outsideBlock":"noNameOnMailPage";
+  return ["unit","school","pageType","role","label","conflict","domain","shared","multiple"].find(k=>f[k])||"other";
+}
+function collect(r,parsed){
+  r.mailOnPage||=parsed.mailOnPage;
+  r.mailInBlock||=parsed.mailInBlock;
+  if(parsed.mailFlags)Object.assign(r.mailFlags??={},parsed.mailFlags);
+  r.hits.push(...parsed.hits);
+}
+function bestHits(hits,limit){
+  if(hits.length<=limit)return hits;
+  const rank=h=>h.mailConflict||h.address||h.exactMail?0:1;
+  return hits.sort((a,b)=>rank(a)-rank(b)).slice(0,limit);
+}
+
+// Revisit only recorded campus links. No search endpoint, API key, catalog
+// mutation or raw page retention. The original per-person results were transient.
+export async function auditMail(job,client,replay,stop){
+  const q=terms(job),d=job.domain;
+  if(job.ambiguous||!q?.school||!d)return "unavailable";
+  const input=["site:"+d,q.school,q.name,unit(job.faculty)||"大学院","メール Email 教員紹介"].join(" ");
+  const urls=unique([job.links[0],...(replay(input,d)?.urls||[]),...job.links]
+    .map(s=>publicURL(s,d))).slice(0,4);
+  if(!urls.length)return "noStoredURL";
+  const r={hits:[]};
+  let read=false;
+  for(const url of urls){
+    if(stop())return;
+    const page=await client.read(url,d,{});
+    if(!page)continue;
+    read=true;
+    collect(r,extract(job,page));
+  }
+  return read?mailOutcome(r):"unreadable";
 }
 
 export async function freeJob(job,client,stop,academic){
   const q=terms(job),d=job.domain,seen=new Set(),queue=[...job.links],hits=[];
-  const outcome={id:job.id,signature:job.signature,priority:job.priority,read:0,attempts:0};
+  const outcome={id:job.id,signature:job.signature,priority:job.priority,read:0,attempts:0,hits};
   const wantsMail=job.gaps.includes("personalEmail")||job.gaps.includes("emailProof");
   const foundMail=()=>hits.some(h=>h.personal&&(h.exactMail||
     h.address&&personal(h.address)&&campus(h.address)===d));
@@ -113,9 +164,7 @@ export async function freeJob(job,client,stop,academic){
       return;
     }
     const parsed=extract(job,page);
-    outcome.mailOnPage||=parsed.mailOnPage;
-    outcome.mailInBlock||=parsed.mailInBlock;
-    hits.push(...parsed.hits);
+    collect(outcome,parsed);
     queue.unshift(...parsed.links.filter(u=>!seen.has(u)).slice(0,2));
   };
   const run=async n=>{
@@ -157,7 +206,7 @@ export async function freeJob(job,client,stop,academic){
     }
     await run(2);
   }
-  outcome.hits=hits.slice(0,10);
+  outcome.hits=bestHits(hits,10);
   outcome.seen=[...seen];
   return outcome;
 }
@@ -191,13 +240,11 @@ export async function finishJob(job,r,client,web,budget,stop){
     if(!page)continue;
     r.read++;
     const parsed=extract(job,page);
-    r.mailOnPage||=parsed.mailOnPage;
-    r.mailInBlock||=parsed.mailInBlock;
-    r.hits.push(...parsed.hits);
+    collect(r,parsed);
     queue.unshift(...parsed.links.slice(0,2));
     if(!shouldPay(job,r))break;
   }
-  r.hits=r.hits.slice(0,16);
+  r.hits=bestHits(r.hits,16);
   return r;
 }
 
@@ -210,7 +257,7 @@ export function additions(state,results,tag,now){
   const updates=new Map(),stats={examined:results.length,updated:0,fields:{},held:0,conflicts:0,newIdentities:0};
   const date=new Date(now+9*3600000).toISOString().slice(0,10);
   for(const r of results)for(const h of r.hits){
-    if(h.kind==="profile")own(pages,h.url,r.id);
+    if(h.kind==="profile"&&!h.contactOnly)own(pages,h.url,r.id);
     if(h.address)own(mails,keyOf(h.address),r.id);
   }
   for(const r of results){
@@ -219,7 +266,20 @@ export function additions(state,results,tag,now){
       p.identityState==="conflict"||person.identityCheck&&person.identityCheck.binding!==binding(p)){
       stats.held++;continue;
     }
-    const hits=r.hits;
+    const hits=r.hits.filter(x=>!x.contactOnly);
+    const contact=r.hits.find(x=>x.contactOnly&&x.exactMail&&x.personal&&x.currentUnit&&
+      !x.ambiguous&&!x.mailConflict&&campus(p.email)===webDomain(x.url));
+    // An exact contact can corroborate the original address only. It cannot
+    // establish a new identity, title, homepage or a different email address.
+    if(contact&&!hits.length){
+      if(!official(person)||!["confirmed","legacy"].includes(p.identityState)||
+         p.emailState!=="unverified"||p.emailType!=="personal"||person.facultyContact||
+         mails.get(keyOf(p.email))!==p.id||Object.hasOwn(person.edits||{},"email"))continue;
+      updates.set(p.id,{...person,facultyContact:{batch:tag,name:p.name,school:p.school,
+        old:p.email,next:p.email,url:contact.url,at:contact.at}});
+      bump(stats.fields,"emailProof");
+      continue;
+    }
     const h=hits.find(h=>h.kind==="profile")||hits[0];
     if(!h)continue;
     const faculty=p.faculty||one(hits.map(h=>h.faculty));
@@ -248,8 +308,9 @@ export function additions(state,results,tag,now){
     if(home&&!existing&&!check.homepage){
       check.homepage=home;fields.push("homepage");
     }
-    if(p.emailType==="personal"&&p.emailState==="unverified"&&mails.get(keyOf(p.email))===p.id&&hits.some(x=>x.exactMail&&x.personal)){
-      check.address=keyOf(p.email);check.contact="verified";check.contactUrl=hits.find(x=>x.exactMail&&x.personal).url;
+    const proof=hits.find(x=>x.exactMail&&x.personal)||(official(person)&&contact);
+    if(p.emailType==="personal"&&p.emailState==="unverified"&&mails.get(keyOf(p.email))===p.id&&proof&&!Object.hasOwn(person.edits||{},"email")){
+      check.address=keyOf(p.email);check.contact="verified";check.contactUrl=proof.url;
       fields.push("emailProof");
     }
     if(addr&&mails.get(addr)===p.id&&(!state.rules?.get(addr)?.[2]||state.rules.get(addr)[2]===p.id)&&personal(addr,state.rules)&&campus(addr)===webDomain(h.url)&&

@@ -2,7 +2,7 @@ import {readFile,writeFile,rename} from "node:fs/promises";
 import {join} from "node:path";
 import {setTimeout as wait} from "node:timers/promises";
 import {acquireRefresh} from "./university-recovery.mjs";
-import {inspectJob,finishJob,applyBatch} from "./faculty-refresh.mjs";
+import {inspectJob,finishJob,applyBatch,mailOutcome,auditMail} from "./faculty-refresh.mjs";
 import {bridge} from "./faculty-refresh-bridge.mjs";
 import {balance,paidEnd} from "./faculty-refresh-budget.mjs";
 import {sources} from "./university-individual-search.mjs";
@@ -34,8 +34,12 @@ export async function runRefresh({db,store,env,closed,info,busy}){
   try{if(env.MAIL_AI_CIPHERTEXT||env.OPENAI_API_KEY)key=mailCredential(store,env).key}catch{}
   const web=discovery(key,{},stop,fetch,budget),academic=sources(stop),client=reader(stop,2500,true);
   const remote=bridge(env.FACULTY_REFRESH_KEY,stop);
+  const mailReview=data.mailReview??={};
+  // The 1,019 and 1,909 observations can each include out-of-order
+  // completions. Cover both full boundary batches, separate from live totals.
+  const mailAudit=data.mailAudit??={first:956,end:2036,checked:0,outcomes:{}};
   const report=()=>({started:data.started,at:Date.now(),sample:jobs.length,processed:data.cursor+results.size,
-    remaining:jobs.length-data.cursor-results.size,...totals,applied,
+    remaining:jobs.length-data.cursor-results.size,...totals,applied,mailReview,mailAudit,
     workerEnabled:!!remote,paid:{meter:budget.metrics(),enabled:!!key&&budget.available("person"),held:budget.status.held,calls:budget.status.calls,
       capUsd:budget.status.cap/1e6,reservedUsd:budget.status.reserved/1e6}});
   function save(log=false){
@@ -51,6 +55,23 @@ export async function runRefresh({db,store,env,closed,info,busy}){
   info(lease.state?"faculty-refresh-resume":"faculty-refresh-start",{...report(),counts});
   let lastSave=Date.now();
   const timer=setInterval(()=>save(true),40000);
+  // One read-only lane shares the existing campus rate limiter and checkpoint.
+  // Never delay completion of the main queue or hold up the first batch.
+  let stoppingAudit=false;
+  const auditStop=()=>stoppingAudit||stop();
+  async function audit(){
+    while(!auditStop()&&data.cursor>=mailAudit.end&&mailAudit.first+mailAudit.checked<mailAudit.end){
+      const j=jobs[mailAudit.first+mailAudit.checked];
+      let reason;
+      try{reason=await auditMail(j,client,budget.replay,auditStop)}
+      catch{reason="error"}
+      if(auditStop()||!reason)break;
+      sum(mailAudit.outcomes,{[reason]:1});
+      mailAudit.checked++;
+      if(mailAudit.checked%10===0)await wait(500);
+    }
+  }
+  const auditTask=jobs[mailAudit.first]?.domain?audit():Promise.resolve();
   try{
     while(data.cursor<jobs.length&&!stop()){
       let next=data.cursor;
@@ -78,6 +99,7 @@ export async function runRefresh({db,store,env,closed,info,busy}){
           catch{r={id:job.id,signature:job.signature,hits:[],error:true}}
           if(stop())return;
           results.set(i,r);
+          if(r.mailOnPage)sum(mailReview,{[mailOutcome(r)]:1});
           const searched=r.named||r.paid==="ok";
           sum(totals,{searched:+!!searched,read:+!!r.read,paidOk:+(r.paid==="ok"),paidFailed:+(r.paid==="failed"),
             reusedPaid:+(r.paid==="recovered"),workerDone:+!!r.worker,mailOnPage:+!!r.mailOnPage,mailInBlock:+!!r.mailInBlock,
@@ -101,7 +123,7 @@ export async function runRefresh({db,store,env,closed,info,busy}){
       results.clear();
       await save(true);
     }
-  }finally{clearInterval(timer);await pending}
+  }finally{stoppingAudit=true;clearInterval(timer);await pending;await auditTask}
   if(stop()){
     if(closed())return;
     throw Error(failed?"checkpoint":"lease");
