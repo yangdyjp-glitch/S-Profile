@@ -1,12 +1,12 @@
 import { labelOf, catalogOptionLabel, schoolChoices, similarSchool } from "../lib/profile/model.ts";
 import { placeholderSchool } from "../railway/professor-store.mjs";
-import { universityRows, schoolLabel, schoolTableLabel, schoolMatches, schoolContains, university } from "../lib/profile/universities.mjs";
+import { universityRows, vocationalRows, schoolLabel, schoolTableLabel, schoolMatches, schoolContains, university } from "../lib/profile/universities.mjs";
 import { legacyPage, coverage } from "../railway/professor-pages.mjs";
 
 function check(ok, description) {
   if (!ok) throw Error(description);
 }
-for (const [ja, zh, ...other] of universityRows) {
+for (const [ja, zh, ...other] of [...universityRows, ...vocationalRows]) {
   check(!/[ぁ-ヿ]/.test(zh), ja);
   for (const alias of [ja, zh, ...other, zh+"（"+ja+"）", ja+" / "+zh]) {
     check(schoolTableLabel(alias) === zh, "table " + alias);
@@ -94,4 +94,12 @@ check(schoolChoices(catalog,"0")[0].id==="0","preserve existing link");
 check(!schoolContains(grouped[0],"TMDU") && !similarSchool({school:"0"},{school:"1"},catalog),"independent medical school");
 check(similarSchool({school:"0"},{school:"2"},catalog) &&
   !similarSchool({school:"0",faculty:"医学"},{school:"2",faculty:"工学"},catalog),"applications");
-console.log("school checks passed", universityRows.length);
+const additions = ["东京MODO学园（专门学校）", "青山ファッションカレッジ", "桃山学园大学"];
+const labels = additions.map(name => schoolTableLabel(name));
+check(labels.join("|") === "东京MODE学园|青山时装专门学校|桃山学院大学", "catalog display");
+const updated = coverage(additions.concat(labels));
+check(updated.known === 6 && updated.unresolved === 0 && updated.groups === 3, "catalog aliases");
+check(schoolContains({name:"桃山学院大学"}, "桃山学园大学"), "original spelling remains searchable");
+check(!schoolMatches({name:"青山学院大学"}, additions[1]), "separate Aoyama schools");
+check(!university("大阪モード学園") || university("大阪モード学園") !== university(additions[0]), "Tokyo campus only");
+console.log("school checks passed", universityRows.length, "vocational", vocationalRows.length);
