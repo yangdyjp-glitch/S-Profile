@@ -82,10 +82,11 @@ export function extract(job,page){
   if(!publicURL(page.url,d)||known&&known!==d)return {hits:[],links:[]};
   const p={...job,key:nameOf(job.name),rawSchool:job.school,school,refresh:true,unique:true,
     campusMail:!!job.mail&&campus(job.mail)===d};
-  const site={domain:d,four:true,names:new Map([[p.key,[p]]]),ids:new Map([[p.id,p]]),faculties:new Set()};
+  const site={domain:d,refresh:true,four:true,names:new Map([[p.key,[p]]]),ids:new Map([[p.id,p]]),faculties:new Set()};
   const links=[],hits=[];
-  scan(site,{...page},{labs:[]},(url,n,id,kind)=>{
-    if(id===p.id&&kind!=="map"&&kind!=="lab"&&publicURL(url,d))links.push(url);
+  const proof={...page};
+  scan(site,proof,{labs:[]},(url,n,id,kind)=>{
+    if(id===p.id&&kind!=="map"&&publicURL(url,d))links.push(url);
   },(_,h)=>{
     if(!known&&!h.schoolShown)return;
     const reviewed=p.confirmed&&known&&p.faculty&&h.kind==="profile"&&h.url===p.verifiedProfile&&h.noOtherUnit;
@@ -93,10 +94,10 @@ export function extract(job,page){
     if(h.kind==="profile"&&!profileLink(h.url,true))return;
     hits.push(h);
   });
-  return {hits,links};
+  return {hits,links,mailOnPage:!!proof.mailOnPage,mailInBlock:!!proof.mailInBlock};
 }
 
-export async function inspectJob(job,client,web,budget,stop,academic){
+export async function freeJob(job,client,stop,academic){
   const q=terms(job),d=job.domain,seen=new Set(),queue=[...job.links],hits=[];
   const outcome={id:job.id,signature:job.signature,priority:job.priority,read:0,attempts:0};
   const wantsMail=job.gaps.includes("personalEmail")||job.gaps.includes("emailProof");
@@ -112,6 +113,8 @@ export async function inspectJob(job,client,web,budget,stop,academic){
       return;
     }
     const parsed=extract(job,page);
+    outcome.mailOnPage||=parsed.mailOnPage;
+    outcome.mailInBlock||=parsed.mailInBlock;
     hits.push(...parsed.hits);
     queue.unshift(...parsed.links.filter(u=>!seen.has(u)).slice(0,2));
   };
@@ -139,28 +142,67 @@ export async function inspectJob(job,client,web,budget,stop,academic){
     outcome.named=!!result;
     await visit(result);await run(2);
   }
-  if(!stop()&&job.gaps.length&&(wantsMail?!foundMail():!enough())&&budget.available("person")&&web.personal){
-    const result=await web.personal(q,unit(job.faculty)||"大学院",d);
-    if(result){
-      outcome.paid=result.status;
-      queue.unshift(...result.urls);await run(4);
-    }
-  }
-  if(!stop()&&academic&&!outcome.named&&outcome.paid!=="ok"){
+  // Free exact-name discovery precedes any paid request. Never use a
+  // third-party identity or snippet as evidence of a current appointment.
+  if(!stop()&&academic&&!outcome.named){
     const works=await academic.authors(q);
     outcome.named=!!works;outcome.citation=!!works?.some(w=>w.school);
-    if(!enough()&&!stop()){
-      const ids=await academic.identities(q);
-      outcome.named||=!!ids;
-      for(const id of ids||[])for(const raw of id.site||[]){
-        const link=publicURL(raw,d);
-        if(link)queue.push(link);
-      }
-      await run(2);
+  }
+  if(!enough()&&!stop()&&academic){
+    const ids=await academic.identities(q);
+    outcome.named||=!!ids;
+    for(const id of ids||[])for(const raw of id.site||[]){
+      const link=publicURL(raw,d);
+      if(link)queue.push(link);
     }
+    await run(2);
   }
   outcome.hits=hits.slice(0,10);
+  outcome.seen=[...seen];
   return outcome;
+}
+
+export function shouldPay(job,r){
+  if(job.ambiguous||!job.domain||r.manual||r.error||!job.faculty||!terms(job)?.school||
+    r.hits.some(h=>h.mailConflict||h.ambiguous))return false;
+  const missingMail=job.gaps.includes("personalEmail");
+  const missingPage=job.gaps.includes("homepage")&&!r.hits.some(h=>h.kind==="profile");
+  const mail=r.hits.some(h=>h.personal&&(h.exactMail||
+    h.address&&personal(h.address)&&campus(h.address)===job.domain));
+  if(mail)return false;
+  // Spend on missing addresses or unresolved profile/appointment pairs.
+  // Existing addresses needing only proof stay on the free path.
+  return missingMail||missingPage&&job.gaps.includes("identity")&&!!(r.citation||r.hits.length||job.links.length);
+}
+
+export async function finishJob(job,r,client,web,budget,stop){
+  const seen=new Set(r.seen);
+  delete r.seen;
+  if(stop()||!shouldPay(job,r)||(!budget.available("person")&&!budget.replay)||!web.personal)return r;
+  const result=await web.personal(terms(job),unit(job.faculty)||"大学院",job.domain);
+  if(!result)return r;
+  r.paid=result.status;
+  const queue=[...result.urls];
+  for(let i=0;i<4&&queue.length&&!stop();){
+    const url=queue.shift();
+    if(seen.has(url)||!publicURL(url,job.domain))continue;
+    seen.add(url);i++;r.attempts++;
+    const page=await client.read(url,job.domain,{});
+    if(!page)continue;
+    r.read++;
+    const parsed=extract(job,page);
+    r.mailOnPage||=parsed.mailOnPage;
+    r.mailInBlock||=parsed.mailInBlock;
+    r.hits.push(...parsed.hits);
+    queue.unshift(...parsed.links.slice(0,2));
+    if(!shouldPay(job,r))break;
+  }
+  r.hits=r.hits.slice(0,16);
+  return r;
+}
+
+export async function inspectJob(job,client,web,budget,stop,academic){
+  return finishJob(job,await freeJob(job,client,stop,academic),client,web,budget,stop);
 }
 
 export function additions(state,results,tag,now){

@@ -2,9 +2,8 @@ import {readFile,writeFile,rename} from "node:fs/promises";
 import {join} from "node:path";
 import {setTimeout as wait} from "node:timers/promises";
 import {acquireRefresh} from "./university-recovery.mjs";
-import {snapshot} from "./professor-store.mjs";
-import {sortCatalog} from "./professor-pages.mjs";
-import {inventory,inspectJob,applyBatch} from "./faculty-refresh.mjs";
+import {inspectJob,finishJob,applyBatch} from "./faculty-refresh.mjs";
+import {bridge} from "./faculty-refresh-bridge.mjs";
 import {balance,paidEnd} from "./faculty-refresh-budget.mjs";
 import {sources} from "./university-individual-search.mjs";
 import {reader} from "./university-http.mjs";
@@ -13,15 +12,11 @@ import {mailCredential} from "./professor-credential.mjs";
 
 const start=Date.parse("2027-01-01T09:10:00Z");
 const sum=(a,b)=>{for(const [k,v] of Object.entries(b))if(typeof v==="number")a[k]=(a[k]||0)+v};
-async function prepare(db,dir,lease,stop){
+async function prepare(dir,lease,stop){
   const prior=JSON.parse(await readFile(join(dir,".individual-v1.json"),"utf8"));
-  const budget=await balance(dir,prior.report,stop);
-  if(lease.state)return {budget,data:lease.state.data};
-  const {jobs,counts}=inventory(sortCatalog(await snapshot(db)),prior.rows);
-  if(!jobs.length||counts.active!==counts.manual+jobs.length)throw Error("scope");
-  return {budget,data:{started:Date.now(),jobs,counts,cursor:0,results:new Map(),
-    totals:{searched:0,read:0,paidOk:0,paidFailed:0,hits:0,mailHits:0,manual:0,failed:0},
-    applied:{updated:0,newFormal:0,fields:{}}}};
+  if(!lease.state||lease.state.data.started!==1798795223228||lease.state.data.jobs.length!==22241)throw Error("scope");
+  const budget=await balance(dir,prior.report,stop,Date.now,Math.max(690,lease.state.data.holds||0));
+  return {budget,data:lease.state.data};
 }
 
 export async function runRefresh({db,store,env,closed,info,busy}){
@@ -34,17 +29,19 @@ export async function runRefresh({db,store,env,closed,info,busy}){
   if(!lease)return;
   let failed=false,pending=Promise.resolve(),key;
   const stop=()=>failed||closed()||!lease.valid()||Date.now()>=paidEnd-60000;
-  const {budget,data}=await prepare(db,dir,lease,stop);
+  const {budget,data}=await prepare(dir,lease,stop);
   const {jobs,counts,results,totals,applied}=data;
   try{if(env.MAIL_AI_CIPHERTEXT||env.OPENAI_API_KEY)key=mailCredential(store,env).key}catch{}
   const web=discovery(key,{},stop,fetch,budget),academic=sources(stop),client=reader(stop,2500,true);
+  const remote=bridge(env.FACULTY_REFRESH_KEY,stop);
   const report=()=>({started:data.started,at:Date.now(),sample:jobs.length,processed:data.cursor+results.size,
     remaining:jobs.length-data.cursor-results.size,...totals,applied,
-    paid:{enabled:!!key&&budget.available("person"),held:budget.status.held,calls:budget.status.calls,
+    workerEnabled:!!remote,paid:{meter:budget.metrics(),enabled:!!key&&budget.available("person"),held:budget.status.held,calls:budget.status.calls,
       capUsd:budget.status.cap/1e6,reservedUsd:budget.status.reserved/1e6}});
   function save(log=false){
     pending=pending.then(async()=>{
       if(failed)return;
+      data.holds=Math.max(data.holds||0,budget.status.calls);
       await lease.save({data});
       if(log)info("faculty-refresh-progress",report());
     }).catch(()=>{failed=true});
@@ -52,25 +49,41 @@ export async function runRefresh({db,store,env,closed,info,busy}){
   }
   await lease.save({data});
   info(lease.state?"faculty-refresh-resume":"faculty-refresh-start",{...report(),counts});
+  let lastSave=Date.now();
   const timer=setInterval(()=>save(true),40000);
   try{
     while(data.cursor<jobs.length&&!stop()){
       let next=data.cursor;
       const end=Math.min(jobs.length,next+(next===0?6:next<50?50:180));
+      let offline=false;
+      if(remote){
+        const todo=jobs.slice(data.cursor,end).filter((_,i)=>!results.has(data.cursor+i));
+        try{await remote.prime(todo)}catch{offline=true;sum(totals,{workerFallbackBatches:1})}
+      }
       async function worker(){
         while(!stop()&&next<end){
           const i=next++,job=jobs[i];
           if(results.has(i))continue;
           let r;
-          try{r=await inspectJob(job,client,web,budget,stop,academic)}
+          try{
+            let free;
+            if(remote&&!offline){
+              try{free=await remote.get(job)}
+              catch{if(!stop())sum(totals,{workerFallback:1})}
+            }
+            r=free?await finishJob(job,free,client,web,budget,stop):
+              await inspectJob(job,client,web,budget,stop,academic);
+            r.worker=!!free;
+          }
           catch{r={id:job.id,signature:job.signature,hits:[],error:true}}
           if(stop())return;
           results.set(i,r);
           const searched=r.named||r.paid==="ok";
           sum(totals,{searched:+!!searched,read:+!!r.read,paidOk:+(r.paid==="ok"),paidFailed:+(r.paid==="failed"),
-            hits:+!!r.hits.length,mailHits:+r.hits.some(h=>h.address||h.exactMail),
+            reusedPaid:+(r.paid==="recovered"),workerDone:+!!r.worker,mailOnPage:+!!r.mailOnPage,mailInBlock:+!!r.mailInBlock,
+            hits:+!!r.hits.length,mailHits:+r.hits.some(h=>h.personal&&(h.address||h.exactMail)),
             manual:+!!r.manual,failed:+!!(r.error||!searched&&!r.read)});
-          if(data.cursor===0&&results.size===1)await save(true);
+          if(Date.now()-lastSave>=15000){lastSave=Date.now();await save()}
         }
       }
       await Promise.all(Array.from({length:5},worker));

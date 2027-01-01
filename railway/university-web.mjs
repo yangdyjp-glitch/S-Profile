@@ -31,6 +31,7 @@ export function discovery(key,state,stop,http=fetch,budget){
       if(!await budget.reserve(kind,params)||stop()||!budget.active())return;
       usage[type]++;
     }
+    if(budget?.dispatch&&!await budget.dispatch(params))return;
     try{
       const response=await http("https://api.openai.com/v1/responses",{method:"POST",redirect:"error",
         signal:AbortSignal.timeout(35000),headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
@@ -42,8 +43,9 @@ export function discovery(key,state,stop,http=fetch,budget){
       }
       const data=await response.json();
       if(!Array.isArray(data.output))throw Error("service");
+      await budget?.settle?.(params,data.output,data.usage);
       return data.output;
-    }catch{usage.errors++;return null}
+    }catch{usage.errors++;await budget?.settle?.(params,null);return null}
   }
   async function search(q,dep,d,trial,personal=false){
     if(!safe(q.school)||!safe(dep)||!safe(q.name)||!d||!key)return;
@@ -52,6 +54,8 @@ export function discovery(key,state,stop,http=fetch,budget){
     const id=d+"|"+query;
     if(state.memo.has(id))return state.memo.get(id);
     if(inflight.has(id))return inflight.get(id);
+    const restored=refresh&&budget.replay?.(query,d);
+    if(restored)return restored;
     const work=(async()=>{
       const parts=await post("search",{
         input:query,instructions:refresh?
